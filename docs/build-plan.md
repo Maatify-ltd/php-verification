@@ -1,6 +1,6 @@
 # خطة بناء مكتبة `maatify/php-verification` (مرحلية)
 
-- **الحالة:** `PLAN v1.1` — المستودع أُنشئ (DEC-003، issue #1) وتبنّي المعايير Stage 1 في PR #2 قيد المراجعة؛ المتبقي من P0 هو Stage 2 (هيكل الحزمة وCI) و**G0 لم تتحقق بعد**. تعتمد على [`design.md`](design.md) (v21، قرارات D1–D22 معتمدة أساسًا للبناء).
+- **الحالة:** `PLAN v1.1` — المستودع أُنشئ (DEC-003، issue #1) وتبنّي المعايير Stage 1 مدموج (PR #2)؛ هيكل الحزمة (Stage 2، PR #3) تسليم وسيط قيد المراجعة و**P0/G0 ما زالتا مفتوحتين**. تعتمد على [`design.md`](design.md) (v21، قرارات D1–D22 معتمدة أساسًا للبناء).
 - **التاريخ:** 2026-12-17
 - **الحدود:** اعتماد التصميم للبناء **لا** يعني اعتماد التنفيذ للنشر. لا تُنشأ نماذج تجريبية موازية ولا تُعاد التجارب السابقة (`verification-package-evidence/` مرجع تاريخي فقط)؛ كل ما لم يثبت يُثبَّت **على كود المكتبة الفعلي** داخل المراحل أدناه. لا إعادة فتح للقرارات ولا تعديل للمعايير. **إنشاء المستودع وأي commit أو tag أو نشر أو PR لدى المستهلك صلاحيات منفصلة تُمنح صراحةً**.
 - **المسار والمعايير:** `maatify-package-development` (يستدعي `maatify-engineering-execution` و`maatify-testing-verification` و`maatify-contract-verification` و`maatify-documentation-verification` و`maatify-lead-engineering-review`؛ و`maatify-strict-release-acceptance` عند RC فقط). المعايير: Package Building §§1–5 و6 و10 و11 و21–25، Composer §§2–3 و7 و13–17 و24–25، CI Workflow §§2 و5–9، Testing §§3.4 و4، PHP Runtime Security §§2 و4، ومبدأ مصدر الزمن الواحد (`ClockInterface`). **الإقلاع الفعلي يبدأ بتحقق Lead من أن Manifest المستودع الجديد يغطي الوقائع (Adoption §10.1)؛ والتبنّي نفسه بمسار الـ Adoption المعتمد لا ذاتيًا.**
@@ -81,5 +81,19 @@
 | أمر المالك بإنشاء `Maatify-ltd/php-verification` (public، initial commit جديد) | **تم** (issue #1) |
 | تأكيد اسم الحزمة والـ namespace (`maatify/php-verification`، `Maatify\Verification\`) | **تم** (DEC-003) |
 | تبنّي المعايير بالـ pin المعتمد عبر مسار الـ Adoption | **Stage 1 مُسلَّم في PR #2**، بانتظار مراجعة Lead؛ الـ pin `8e44983ec6bdb63f53769f79ce137a1c530cad61` |
-| Stage 2: `composer.json` و`src/` و`tests/` و`schema/` وphpstan وphpunit وCI وscripts وCVH والوثائق المرجعية | **لم يبدأ**؛ يبدأ بعد دمج Stage 1 وبتكليف منفصل من `main` المدموج |
-| **G0** (CI أخضر على الهيكل، وManifest VALID، وتحقق Lead من الاعتماديات §15.1) | **غير متحققة** |
+| Stage 1 (تبنّي المعايير) | **مدموج** (PR #2، `bae5853`) |
+| Stage 2 — هيكل الحزمة (PR #3): `composer.json` وphpstan وphpunit وCI على PHP 8.4/8.5/8.6 وحارس أمان PHP ووثائق المجتمع وفحص روابط الأرشيف | **تسليم وسيط (intermediate skeleton) قيد المراجعة**، وليس إغلاقًا لـ P0 |
+| **G0** | **مفتوحة** مقابل معاييرها المعتمدة (الصف P0 أعلاه لم يتغيّر) |
+
+**معايير P0 المتبقية (لم تتحقق بعد، وتبعيتها):**
+
+| المعيار المتبقي | يعتمد على |
+|---|---|
+| `schema/` (الجداول الثلاثة) | قرار المخطط النهائي؛ تفصيل القيود في P2 |
+| Package Reference هيكلية (`VERIFICATION_PACKAGE_REFERENCE.md`) | العقد العام؛ يُثبَّت في P1 |
+| CI على MariaDB 11.4 (Integration) | وجود `schema/` وكود مستودعات يُختبر |
+| CVH من حالتين نظيفتين (Testing §3.4) | واجهة عامة قابلة للاستهلاك |
+| اعتماديات مستهلَكة فعليًا من `src/` | وجود كود runtime |
+| نقل/اكتمال وثيقة التصميم والتحقق من الاعتماديات §15.1 من Lead | مراجعة Lead |
+
+لا تُصطنع اختبارات أو هياكل فارغة لإغلاق G0 مبكرًا. إن رُئي إعادة توزيع بعض هذه المعايير على بوابات لاحقة (مثل G1/G2)، فهذا **طلب قرار من Lead/المالك** غير مفترض هنا، ولا تتغير D1–D22 ولا بوابات P1–P8.

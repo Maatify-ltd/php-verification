@@ -8,7 +8,7 @@ Select applicable operational Skills only from the locally pinned paths recorded
 
 Durable engineering decisions are discovered through the [Decision Index](docs/decisions/DECISIONS_INDEX.md); read the active decisions that apply before changing a concern they cover.
 
-This repository is an independent, reusable Composer library: it must build and verify standalone with no Host file, and must not depend on Host code, Host configuration or Host data. Host-specific seeds, wiring and migrations belong to the consuming Host. The build baseline is the design in `docs/design.md` and the staged plan in `docs/build-plan.md` (see `DEC-002`); verification commands are added with the package skeleton (Stage 2 of the foundation issue).
+This repository is an independent, reusable Composer library: it must build and verify standalone with no Host file, and must not depend on Host code, Host configuration or Host data. Host-specific seeds, wiring and migrations belong to the consuming Host. The build baseline is the design in `docs/design.md` and the staged plan in `docs/build-plan.md` (see `DEC-002`); verification commands are listed in the README "Development" section.
 
 Project-specific rules or approved exceptions belong in this file. None are currently recorded.
 

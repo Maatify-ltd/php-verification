@@ -1,0 +1,156 @@
+# Standalone verification for maatify/php-verification (CI_WORKFLOW_STANDARD 10.2.0).
+# Skeleton stage: Integration, the Consumer Verification Harness and example
+# execution are added together with the schema and public API they verify.
+#
+# Runs from a complete Git checkout of this standalone repository (including
+# its pinned governance assets, which are excluded from distributed consumer
+# archives via .gitattributes). Every job runs the vendor-independent PHP
+# security guard before Composer setup and calls the package's own entry points
+# (documented in README "Development"), so a developer can run the same
+# sequence locally from a Git checkout.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: php-verification-ci-${{ github.event.pull_request.number || github.ref }}
+  # Superseded pull-request runs are cancelled; default-branch runs never are.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  COMPOSER_NO_INTERACTION: "1"
+  PHP_EXTENSIONS: pdo, pdo_mysql, mbstring, xml, dom, xmlwriter, tokenizer, phar, openssl, curl
+
+jobs:
+  quality:
+    name: Quality (static, composer, audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: none
+          coverage: none
+
+      - name: Verify PHP runtime security floor before Composer setup
+        run: php scripts/verify-php-floor.php
+
+      - name: Install pinned Composer 2.11.4 and verify capability
+        run: |
+          scripts/install-composer.sh
+          scripts/verify-composer-capability.sh
+
+      - name: Validate and resolve latest compatible dependencies on effective actual PHP platform
+        run: |
+          composer validate --strict
+          composer config --unset platform.php
+          echo "Effective resolution platform: actual PHP $(php -r 'echo PHP_VERSION;')"
+          composer update --no-interaction --prefer-dist --no-progress
+          composer show --locked
+          composer check-platform-reqs
+
+      - name: Dependency-policy audit
+        run: composer audit --no-interaction --abandoned=fail
+
+      - name: Static checks (constraint boundary, syntax, whitespace, PHPStan max, code style)
+        run: composer check:static
+
+  workflow-lint:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Lint every workflow file (pinned, checksum-verified actionlint)
+        run: scripts/lint-workflows.sh .github/workflows
+
+  tests:
+    name: Tests (PHP ${{ matrix.php }}, ${{ matrix.dependencies }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { php: "8.4", dependencies: latest }
+          - { php: "8.4", dependencies: lowest }
+          - { php: "8.5", dependencies: latest }
+          - { php: "8.6", dependencies: latest }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: none
+          coverage: none
+
+      - name: Verify PHP runtime security floor before Composer setup
+        run: php scripts/verify-php-floor.php
+
+      - name: Install pinned Composer 2.11.4 and verify capability
+        run: |
+          scripts/install-composer.sh
+          scripts/verify-composer-capability.sh
+
+      - name: Validate, resolve dependencies, and verify actual platform and audit
+        env:
+          DEPENDENCIES: ${{ matrix.dependencies }}
+        run: |
+          composer validate --strict
+          if [ "$DEPENDENCIES" = "lowest" ]; then
+            echo "Effective resolution platform: config.platform.php=8.4.0 on actual PHP $(php -r 'echo PHP_VERSION;')"
+            composer update --prefer-lowest --prefer-stable --no-interaction --prefer-dist --no-progress
+          else
+            composer config --unset platform.php
+            echo "Effective resolution platform: actual PHP $(php -r 'echo PHP_VERSION;')"
+            composer update --no-interaction --prefer-dist --no-progress
+          fi
+          composer show --locked
+          composer check-platform-reqs
+          composer audit --no-interaction --abandoned=fail
+
+      - name: Static analysis (PHPStan max on resolved graph)
+        run: composer analyse
+
+      - name: Unit suite (no infrastructure)
+        run: composer test:unit
+
+  gate:
+    name: Package CI gate
+    if: always()
+    needs: [quality, workflow-lint, tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every upstream job to have succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Upstream results: ${RESULTS}"
+          for result in ${RESULTS}; do
+            if [ "$result" != "success" ]; then
+              echo "A required job did not succeed (${result})" >&2
+              exit 1
+            fi
+          done
