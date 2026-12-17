@@ -8,4 +8,15 @@
 
 - **Governance:** [`AGENTS.md`](AGENTS.md)، [Standards Manifest](docs/php-engineering-standards/STANDARDS_MANIFEST.md)، [Decision Index](docs/decisions/DECISIONS_INDEX.md).
 - **التصميم وخطة البناء:** [`docs/design.md`](docs/design.md) و[`docs/build-plan.md`](docs/build-plan.md).
-- أوامر التحقق (`composer check:static` وغيرها) تُضاف مع هيكل الحزمة في المرحلة التالية من التأسيس.
+- **الأوامر المحلية** (من نسخة Git كاملة؛ لا تُلتزم `composer.lock`):
+
+| الأمر | ما يتحقق منه | في CI |
+|---|---|---|
+| `php scripts/verify-php-floor.php` | حدّ أمان بيئة PHP قبل Composer | كل job |
+| `composer validate --strict` | سلامة `composer.json` | quality / tests |
+| `composer check:static` | حدود قيد PHP، syntax، المسافات، PHPStan max، تنسيق PER-CS | quality |
+| `composer analyse` | PHPStan max على الشجرة المحلولة | tests |
+| `composer test:unit` | اختبارات Unit (بما فيها تبنّي المعايير وسجلات القرارات) | tests |
+| `scripts/lint-workflows.sh .github/workflows` | فحص ملفات الـ workflows | workflow-lint |
+
+الـ Integration وConsumer Verification Harness وتنفيذ الأمثلة تُضاف مع الـ schema والواجهة العامة التي تتحقق منها (مراحل P2 وما بعدها)، ولا تُدّعى قبل وجودها.

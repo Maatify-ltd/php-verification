@@ -1,0 +1,99 @@
+{
+    "name": "maatify/php-verification",
+    "description": "Reusable PHP library for one-time verification flows (codes, scopes, issuance ledger) with a MariaDB-backed schema. In foundation: no public API yet.",
+    "keywords": [
+        "verification",
+        "otp",
+        "one-time-code",
+        "pdo",
+        "php",
+        "maatify"
+    ],
+    "homepage": "https://github.com/Maatify-ltd/php-verification",
+    "type": "library",
+    "license": "proprietary",
+    "authors": [
+        {
+            "name": "Maatify",
+            "email": "support@maatify.dev",
+            "homepage": "https://maatify.dev"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/Maatify-ltd/php-verification/issues",
+        "source": "https://github.com/Maatify-ltd/php-verification"
+    },
+    "autoload": {
+        "psr-4": {
+            "Maatify\\Verification\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Maatify\\Verification\\Tests\\": "tests/"
+        }
+    },
+    "require": {
+        "php": "^8.4",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*",
+        "maatify/exceptions": "^1.1",
+        "maatify/php-persistence": "^1.2",
+        "maatify/shared-common": "^1.0",
+        "psr/log": "^3.0"
+    },
+    "require-dev": {
+        "composer/semver": "^3.4",
+        "friendsofphp/php-cs-fixer": "^3.88",
+        "phpstan/phpstan": "^2.0",
+        "phpunit/phpunit": "^11.5"
+    },
+    "scripts": {
+        "analyse": "phpstan analyse --level=max --memory-limit=512M",
+        "check:static": [
+            "@composer validate --strict",
+            "@verify:php-constraint",
+            "@lint:php",
+            "@check:whitespace",
+            "@analyse",
+            "@format:check"
+        ],
+        "check:whitespace": "scripts/check-whitespace.sh",
+        "format": "php-cs-fixer fix",
+        "format:check": "php-cs-fixer fix --dry-run --diff",
+        "lint:php": "scripts/lint-php.sh",
+        "lint:workflows": "scripts/lint-workflows.sh .github/workflows",
+        "test": [
+            "@test:unit"
+        ],
+        "test:unit": "phpunit --testsuite Unit",
+        "verify:composer-capability": "scripts/verify-composer-capability.sh",
+        "verify:php-constraint": "@php scripts/verify-php-constraint.php",
+        "verify:php-floor": "@php scripts/verify-php-floor.php"
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true,
+        "platform": {
+            "php": "8.4.0"
+        },
+        "policy": {
+            "advisories": {
+                "block": true,
+                "audit": "fail"
+            },
+            "malware": {
+                "block": true,
+                "block-scope": "all",
+                "audit": "fail"
+            },
+            "abandoned": {
+                "block": false,
+                "audit": "fail"
+            }
+        },
+        "allow-plugins": false
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
