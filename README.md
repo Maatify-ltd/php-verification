@@ -6,7 +6,7 @@
 
 ## Development
 
-- **Governance:** [`AGENTS.md`](AGENTS.md)، [Standards Manifest](docs/php-engineering-standards/STANDARDS_MANIFEST.md)، [Decision Index](docs/decisions/DECISIONS_INDEX.md).
+- **Governance:** [`AGENTS.md`](https://github.com/Maatify-ltd/php-verification/blob/main/AGENTS.md)، [Standards Manifest](https://github.com/Maatify-ltd/php-verification/blob/main/docs/php-engineering-standards/STANDARDS_MANIFEST.md)، [Decision Index](https://github.com/Maatify-ltd/php-verification/blob/main/docs/decisions/DECISIONS_INDEX.md).
 - **التصميم وخطة البناء:** [`docs/design.md`](docs/design.md) و[`docs/build-plan.md`](docs/build-plan.md).
 - **الأوامر المحلية** (من نسخة Git كاملة؛ لا تُلتزم `composer.lock`):
 

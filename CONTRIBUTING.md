@@ -2,7 +2,7 @@
 
 `maatify/php-verification` is a reusable PHP library for one-time verification flows, built on a generic actor model. It is in foundation (P0): the public API is not fixed yet. The design baseline is [`docs/design.md`](docs/design.md) and the staged plan is [`docs/build-plan.md`](docs/build-plan.md).
 
-Discuss changes to architecture, public contracts, schema guarantees or package boundaries before implementation, and follow the decision process in [AGENTS.md](AGENTS.md).
+Discuss changes to architecture, public contracts, schema guarantees or package boundaries before implementation, and follow the decision process in [AGENTS.md](https://github.com/Maatify-ltd/php-verification/blob/main/AGENTS.md).
 
 ## Local verification
 
