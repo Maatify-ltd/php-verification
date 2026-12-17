@@ -1,0 +1,38 @@
+[
+    [
+        "L1",
+        "old design (budget reset inside finalize) blocks concurrent failure write for the whole consumer tx",
+        "PASS",
+        "failure write=err\/1205"
+    ],
+    [
+        "L2",
+        "lazy design: failure write proceeds during consumer tx (no scope lock)",
+        "PASS",
+        "write=ok\/1 count=4"
+    ],
+    [
+        "L3",
+        "consumer rollback: nothing to reset; count keeps the committed failure",
+        "PASS",
+        "count=4"
+    ],
+    [
+        "L4",
+        "after consumer COMMIT the next library op applies the pending reset (count 0)",
+        "PASS",
+        "pending=1 count=0"
+    ],
+    [
+        "L5",
+        "reset applied once: later failures are NOT erased by a stale consumed row",
+        "PASS",
+        "second=0 again=0 count=1"
+    ],
+    [
+        "L6",
+        "library op during uncommitted consumption sees no consumed row (snapshot) => no reset; rollback leaves budget intact",
+        "PASS",
+        "seenConsumed=0 count=3"
+    ]
+]

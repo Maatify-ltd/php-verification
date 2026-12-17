@@ -1,0 +1,188 @@
+[
+    [
+        "f01a",
+        "mark-based reset: failure recorded after consumption commit is NOT lost (effective=1)",
+        "PASS",
+        "effective=1"
+    ],
+    [
+        "f01b",
+        "negative control: the time-based reset erases the post-commit failure (effective=0)",
+        "PASS",
+        "effective=0"
+    ],
+    [
+        "f01c",
+        "failures between reservation and commit stay counted (3 old cleared, 2 new kept)",
+        "PASS",
+        "effective=2"
+    ],
+    [
+        "f01d",
+        "applying the pending reset repeatedly changes nothing",
+        "PASS",
+        "effective=2"
+    ],
+    [
+        "f01e",
+        "consumer rollback: budget untouched",
+        "PASS",
+        "effective=3"
+    ],
+    [
+        "f01f",
+        "release then re-verify: the mark is taken at the SECOND reservation (failures in between cleared)",
+        "PASS",
+        "effective=0"
+    ],
+    [
+        "f01g",
+        "window cleared when nothing is left",
+        "PASS",
+        ""
+    ],
+    [
+        "f01h",
+        "failure write proceeds while the consumer tx holds the finalized flow row",
+        "PASS",
+        "write=ok\/1"
+    ],
+    [
+        "f05a",
+        "purge skips a consumed flow whose reset is still pending",
+        "PASS",
+        "purged=[]"
+    ],
+    [
+        "f05b",
+        "after the reset is applied the consumed row becomes purgeable",
+        "PASS",
+        "purged=[\"F5\"]"
+    ],
+    [
+        "f05c",
+        "other terminal states are purgeable without a mark",
+        "PASS",
+        ""
+    ],
+    [
+        "f05d",
+        "purge does not wait on consumer-locked rows (SKIP LOCKED)",
+        "PASS",
+        "elapsed=0s purged=[]"
+    ],
+    [
+        "f02-bf2c",
+        "transition open->active accepted by CHECK",
+        "PASS",
+        ""
+    ],
+    [
+        "f02-ea26",
+        "transition active->consuming (reserve) accepted by CHECK",
+        "PASS",
+        ""
+    ],
+    [
+        "f02-1ffb",
+        "transition consuming->active (release) keeps slot accepted by CHECK",
+        "PASS",
+        ""
+    ],
+    [
+        "f02-0230",
+        "transition active->consuming again accepted by CHECK",
+        "PASS",
+        ""
+    ],
+    [
+        "f02-0d9e",
+        "transition consuming->consumed frees slot accepted by CHECK",
+        "PASS",
+        ""
+    ],
+    [
+        "f02-7c9d",
+        "CHECK rejects: release that frees the slot (forbidden by owner)",
+        "PASS",
+        "code=4025"
+    ],
+    [
+        "f02-97fa",
+        "CHECK rejects: terminal state that keeps the slot",
+        "PASS",
+        "code=4025"
+    ],
+    [
+        "f02-428e",
+        "CHECK rejects: consuming without a slot",
+        "PASS",
+        "code=4025"
+    ],
+    [
+        "f02-rel",
+        "a buggy release that also frees the slot is rejected by the database",
+        "PASS",
+        "code=4025"
+    ],
+    [
+        "f02-exp",
+        "lease expiry to a terminal state must free the slot (accepted together)",
+        "PASS",
+        "code=1"
+    ],
+    [
+        "f02-new",
+        "after the terminal transition a new live flow can take the slot",
+        "PASS",
+        ""
+    ],
+    [
+        "f02-lease",
+        "live lease blocks startFlow (AlreadyActive); after expiry startFlow itself frees it and starts",
+        "PASS",
+        "before=AlreadyActive after=Started D1=consume_unconfirmed"
+    ],
+    [
+        "f02-lock",
+        "overdue lease whose finalize is uncommitted: the slot insert WAITS on the uncommitted slot release (1205), never starts a 2nd live flow; library maps this to AlreadyActive\/busy; then consumed",
+        "PASS",
+        "startFlow=err1205 D2=consumed"
+    ],
+    [
+        "f02-exp2",
+        "finalize is refused after the flow itself expired (expires_at guard)",
+        "PASS",
+        "rows=0"
+    ],
+    [
+        "f03a",
+        "negative control: naive put after erase resurrects the entry",
+        "PASS",
+        ""
+    ],
+    [
+        "f03b",
+        "generation-checked put started before erase is rejected; nothing resurrected",
+        "PASS",
+        "accepted=false"
+    ],
+    [
+        "f03c",
+        "a read that began after the erase may populate again",
+        "PASS",
+        ""
+    ],
+    [
+        "f03d",
+        "composite keys are collision-free across type\/id combinations (20 distinct)",
+        "PASS",
+        "distinct=20"
+    ],
+    [
+        "f03e",
+        "erasing (admin,12) removes all its purposes and touches no other actor",
+        "PASS",
+        "left=4"
+    ]
+]
