@@ -1,0 +1,122 @@
+[
+    [
+        "a1",
+        "release blocked (lock wait timeout 1205) while consumer tx open after finalize",
+        "PASS",
+        "finalize rows=1, release=err\/1205 after 1s"
+    ],
+    [
+        "a1n",
+        "SELECT .. FOR UPDATE NOWAIT refuses immediately (no wait)",
+        "PASS",
+        "code 1205"
+    ],
+    [
+        "a2",
+        "after consumer COMMIT release affects 0 rows, state=consumed",
+        "PASS",
+        "release=ok\/0 state=consumed"
+    ],
+    [
+        "a3",
+        "after consumer ROLLBACK release restores active (1 row)",
+        "PASS",
+        "release=ok\/1 state=active"
+    ],
+    [
+        "a4",
+        "late finalize after release affects 0 rows (token\/state guard)",
+        "PASS",
+        "release=1 finalize=0 state=active"
+    ],
+    [
+        "e1",
+        "finalize after consume_until affects 0 rows",
+        "PASS",
+        "finalize=0"
+    ],
+    [
+        "e2",
+        "release after consume_until affects 0 rows (no resurrection)",
+        "PASS",
+        "release=ok\/0"
+    ],
+    [
+        "e3",
+        "expired unconfirmed reservation moved to terminal, not active",
+        "PASS",
+        "state=consume_unconfirmed"
+    ],
+    [
+        "c1",
+        "killed consumer connection: DB state stays consuming (finalize rolled back)",
+        "PASS",
+        "state=consuming"
+    ],
+    [
+        "c2",
+        "DB alone cannot tell confirmed rollback from unknown outcome (same row state); policy needs explicit confirmation",
+        "PASS",
+        "state identical in killed-before-commit and never-finalized cases"
+    ],
+    [
+        "d1",
+        "two concurrent finalizes: exactly one wins",
+        "PASS",
+        "first=1 second=ok:0"
+    ],
+    [
+        "d2",
+        "invalidate then finalize: finalize 0 rows, never re-activated",
+        "PASS",
+        "finalize=0 state=invalidated"
+    ],
+    [
+        "d3",
+        "invalidate while consumer holds finalized row: blocks (1205); after commit state stays consumed",
+        "PASS",
+        "invalidate=err\/1205 state=consumed"
+    ],
+    [
+        "f1",
+        "failure_count write on scope row commits independently and survives consumer ROLLBACK",
+        "PASS",
+        "write=ok\/1 failure_count=4"
+    ],
+    [
+        "f2",
+        "confirms hazard: if consumer tx locked the scope row, independent failure write blocks (1205) => M1 must not lock scope in consumer tx",
+        "PASS",
+        "write=err\/1205"
+    ],
+    [
+        "g1",
+        "budget reset inside finalize reverts on rollback (counter back to 3)",
+        "PASS",
+        "failure_count=3"
+    ],
+    [
+        "g2",
+        "budget reset persists on commit",
+        "PASS",
+        "failure_count=0"
+    ],
+    [
+        "b1",
+        "PdoOneShotTransactionAttempt joins host tx via savepoint, finalize runs, host still owns tx",
+        "PASS",
+        "rows=1 ownership=HostSavepoint op=PendingHost tx=NotOwnedPending"
+    ],
+    [
+        "b2",
+        "host ROLLBACK after attempt undoes finalize (state back to consuming)",
+        "PASS",
+        "state=consuming"
+    ],
+    [
+        "b3",
+        "receipt does NOT prove commit (transactionOutcome pending, not Committed)",
+        "PASS",
+        "transactionOutcome=NotOwnedPending"
+    ]
+]

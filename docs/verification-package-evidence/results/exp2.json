@@ -1,0 +1,134 @@
+[
+    [
+        "r1a",
+        "supersede statement does not cancel a consuming flow",
+        "PASS",
+        "rows=0 state=consuming"
+    ],
+    [
+        "r1b",
+        "new live flow insert blocked by unique active_slot while consuming (1062)",
+        "PASS",
+        "insert=err\/1062"
+    ],
+    [
+        "r1c",
+        "after consumer rollback + release, slot still held (new insert blocked)",
+        "PASS",
+        "release=1 insert=err\/1062"
+    ],
+    [
+        "r1d",
+        "insert during uncommitted finalize waits (1205); after commit slot is free and insert succeeds",
+        "PASS",
+        "during=err\/1205 after=ok\/1"
+    ],
+    [
+        "r2a",
+        "naive purge DELETE (state filter) blocked by consumer-held row? ",
+        "PASS",
+        "purge=err\/1205 after 1.01s (informational)"
+    ],
+    [
+        "r2b",
+        "purge via SELECT..FOR UPDATE SKIP LOCKED + delete by PK: no block, deletes only old terminal, consuming untouched",
+        "PASS",
+        "purged=[\"OLD\"] F1=consuming"
+    ],
+    [
+        "r3a",
+        "erase while consumer holds finalized row: waits\/1205; consumed row survives until retried",
+        "PASS",
+        "erase=err\/1205 state=consumed"
+    ],
+    [
+        "r3b",
+        "erase retried after commit removes the row",
+        "PASS",
+        "erase=ok\/1"
+    ],
+    [
+        "r3c",
+        "erase then finalize: finalize 0 rows (fail closed)",
+        "PASS",
+        "finalize=0"
+    ],
+    [
+        "r4",
+        "verify-style read of a flow row locked by consumer",
+        "PASS",
+        "FOR UPDATE=err1205 SKIP LOCKED=rows=0 plain-read=consuming"
+    ],
+    [
+        "r5-rel_inv",
+        "release\/invalidate order rel_inv: final state invalidated, never active",
+        "PASS",
+        "state=invalidated"
+    ],
+    [
+        "r5-inv_rel",
+        "release\/invalidate order inv_rel: final state invalidated, never active",
+        "PASS",
+        "state=invalidated"
+    ],
+    [
+        "r5-conc",
+        "concurrent release vs invalidate: final invalidated",
+        "PASS",
+        "state=invalidated"
+    ],
+    [
+        "r5-noresurrect",
+        "release after invalidate affects 0 rows",
+        "PASS",
+        "rows=0"
+    ],
+    [
+        "r6",
+        "finalize before until, commit after until: sweep waits (1205) during tx, then sees consumed and changes nothing",
+        "PASS",
+        "fin=1 sweepDuring=err\/1205 sweepAfter=ok\/0 state=consumed"
+    ],
+    [
+        "r7",
+        "finalize attempted after until (tx opened before): 0 rows",
+        "PASS",
+        "fin=0"
+    ],
+    [
+        "n-drop_before",
+        "COMMIT drop_before: client sees error (PDOException:2006); server truth=consuming",
+        "PASS",
+        "client=PDOException:2006 truth=consuming"
+    ],
+    [
+        "n-drop_before-rel",
+        "release after ambiguous-but-rolled-back: DB proves non-commit (lock free + state consuming) => restores; consumer must treat as allowed only if effect shared the same DB tx",
+        "PASS",
+        "release=ok\/1 state=active"
+    ],
+    [
+        "n-drop_after",
+        "COMMIT drop_after: client sees error (PDOException:2006); server truth=consumed",
+        "PASS",
+        "client=PDOException:2006 truth=consumed"
+    ],
+    [
+        "n-drop_after-rel",
+        "release after ambiguous-but-committed: refused (0 rows)",
+        "PASS",
+        "release=ok\/0"
+    ],
+    [
+        "n-delay",
+        "release while COMMIT is in flight: blocked (1205), then refused after it commits",
+        "PASS",
+        "during=err\/1205\/consuming after=ok\/0 final=consumed"
+    ],
+    [
+        "n-unconfirmed",
+        "ambiguous outcome with no consumer confirmation: reservation ends terminal after expiry, never restored",
+        "PASS",
+        "state=consume_unconfirmed"
+    ]
+]
