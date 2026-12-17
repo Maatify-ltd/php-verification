@@ -1,0 +1,28 @@
+# Package-owned Integration infrastructure for maatify/php-verification.
+#
+# Single canonical definition used by `composer test:integration` and
+# `composer verify:consumer` (via scripts/with-integration-db.sh). It provisions
+# only the real database the package persists to. The PHP runner stays on the
+# host/CI PHP runtime; nothing here is a consumer runtime dependency.
+#
+# - No fixed container_name: the orchestrator passes a unique Compose project.
+# - The port binds to loopback only, on a dynamic host port.
+# - Credentials are temporary and supplied per run by the orchestrator.
+# - The image tag is parameterised with a pinned default (never `latest`).
+services:
+  database:
+    image: ${VERIFICATION_INTEGRATION_MARIADB_IMAGE:-mariadb:11.4}
+    environment:
+      MARIADB_ROOT_PASSWORD: ${VERIFICATION_INTEGRATION_DB_PASSWORD:?set by scripts/with-integration-db.sh}
+      MARIADB_DATABASE: verification_integration
+      MARIADB_USER: verification_it
+      MARIADB_PASSWORD: ${VERIFICATION_INTEGRATION_DB_PASSWORD:?set by scripts/with-integration-db.sh}
+    ports:
+      - "127.0.0.1::3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
