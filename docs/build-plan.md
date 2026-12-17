@@ -1,6 +1,6 @@
 # خطة بناء مكتبة `maatify/php-verification` (مرحلية)
 
-- **الحالة:** `PLAN v1` — للمراجعة قبل إنشاء المستودع. تعتمد على [`design.md`](design.md) (v21، قرارات D1–D22 معتمدة أساسًا للبناء).
+- **الحالة:** `PLAN v1.1` — المستودع أُنشئ (DEC-003، issue #1) وتبنّي المعايير Stage 1 في PR #2 قيد المراجعة؛ المتبقي من P0 هو Stage 2 (هيكل الحزمة وCI) و**G0 لم تتحقق بعد**. تعتمد على [`design.md`](design.md) (v21، قرارات D1–D22 معتمدة أساسًا للبناء).
 - **التاريخ:** 2026-12-17
 - **الحدود:** اعتماد التصميم للبناء **لا** يعني اعتماد التنفيذ للنشر. لا تُنشأ نماذج تجريبية موازية ولا تُعاد التجارب السابقة (`verification-package-evidence/` مرجع تاريخي فقط)؛ كل ما لم يثبت يُثبَّت **على كود المكتبة الفعلي** داخل المراحل أدناه. لا إعادة فتح للقرارات ولا تعديل للمعايير. **إنشاء المستودع وأي commit أو tag أو نشر أو PR لدى المستهلك صلاحيات منفصلة تُمنح صراحةً**.
 - **المسار والمعايير:** `maatify-package-development` (يستدعي `maatify-engineering-execution` و`maatify-testing-verification` و`maatify-contract-verification` و`maatify-documentation-verification` و`maatify-lead-engineering-review`؛ و`maatify-strict-release-acceptance` عند RC فقط). المعايير: Package Building §§1–5 و6 و10 و11 و21–25، Composer §§2–3 و7 و13–17 و24–25، CI Workflow §§2 و5–9، Testing §§3.4 و4، PHP Runtime Security §§2 و4، ومبدأ مصدر الزمن الواحد (`ClockInterface`). **الإقلاع الفعلي يبدأ بتحقق Lead من أن Manifest المستودع الجديد يغطي الوقائع (Adoption §10.1)؛ والتبنّي نفسه بمسار الـ Adoption المعتمد لا ذاتيًا.**
@@ -74,8 +74,12 @@
 - **تعارض بين المعيار والتصميم أو ثغرة في Manifest:** إيقاف الخطوة المتأثرة والإبلاغ (Adoption §10.1/§16) لا تفسير منفرد.
 - **قرار جديد من المالك مطلوب:** يظهر في أي مرحلة فقط إن اقتضت الأدلة تغيير ضمان معتمد؛ عندها يُعرض ولا يُنفَّذ.
 
-## 7. المطلوب لبدء P0
+## 7. حالة P0 وما تبقّى منها
 
-1. أمر المالك الصريح بإنشاء `Maatify-ltd/php-verification` (الرؤية والتاريخ كما في السابقة: public، initial commit جديد، إن لم يُغيَّر).
-2. تأكيد مسار/اسم الحزمة (`maatify/php-verification`، namespace `Maatify\Verification\`).
-3. تحديد تبنّي الـ Standards في المستودع الجديد بالـ pin المعتمد (مسار الـ Adoption، لا ذاتي).
+| البند | الحالة |
+|---|---|
+| أمر المالك بإنشاء `Maatify-ltd/php-verification` (public، initial commit جديد) | **تم** (issue #1) |
+| تأكيد اسم الحزمة والـ namespace (`maatify/php-verification`، `Maatify\Verification\`) | **تم** (DEC-003) |
+| تبنّي المعايير بالـ pin المعتمد عبر مسار الـ Adoption | **Stage 1 مُسلَّم في PR #2**، بانتظار مراجعة Lead؛ الـ pin `8e44983ec6bdb63f53769f79ce137a1c530cad61` |
+| Stage 2: `composer.json` و`src/` و`tests/` و`schema/` وphpstan وphpunit وCI وscripts وCVH والوثائق المرجعية | **لم يبدأ**؛ يبدأ بعد دمج Stage 1 وبتكليف منفصل من `main` المدموج |
+| **G0** (CI أخضر على الهيكل، وManifest VALID، وتحقق Lead من الاعتماديات §15.1) | **غير متحققة** |
