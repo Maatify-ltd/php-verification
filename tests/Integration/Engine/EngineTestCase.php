@@ -70,6 +70,7 @@ abstract class EngineTestCase extends TestCase
         ?IssuanceThrottleInterface $throttle = null,
         ?PDO $pdo = null,
         ?VerificationReadCacheInterface $cache = null,
+        int $reservationSeconds = 30,
     ): CoreVerificationService {
         return new CoreVerificationService(
             $pdo ?? $this->pdo,
@@ -78,6 +79,7 @@ abstract class EngineTestCase extends TestCase
             $this->clock,
             $throttle,
             cache: $cache,
+            consumeReservationSeconds: $reservationSeconds,
         );
     }
 
