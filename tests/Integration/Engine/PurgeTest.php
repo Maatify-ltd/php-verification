@@ -342,6 +342,93 @@ final class PurgeTest extends EngineTestCase
         self::assertCount(1, $this->rows('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ' . $locked->flowId->value));
     }
 
+    /**
+     * F8-R2-01: with one row per batch, a locked earlier candidate must not hide eligible work behind it. The
+     * traversal advances past what it could not touch, in the same run and without waiting.
+     */
+    public function testALockedDueReservationDoesNotStarveALaterScopeWithOneRowPerBatch(): void
+    {
+        $locked = $this->row($this->bareScope(), 'consuming', 400);
+        $later = $this->started('9');
+        $this->clock->advance('+11 minutes');
+        $this->holdFlowLock($locked);
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 3');
+
+        $started = microtime(true);
+        $report = $this->purge(1)->run(self::DAY);
+
+        self::assertLessThan(2.0, microtime(true) - $started);
+        self::assertSame(FlowState::Consuming, $this->stateOf($locked));
+        self::assertSame(FlowState::Expired, $this->stateOf($later), 'The later scope is reached in the same run.');
+        self::assertSame(1, $report->flowsExpired);
+    }
+
+    public function testALockedCodeInTheFirstBatchDoesNotStarveALaterDeletableFlowWithOneRowPerBatch(): void
+    {
+        $locked = $this->issued();
+        $this->clock->advance('+2 minutes');
+        $later = $this->issued('7');
+        $this->pdo->exec('UPDATE `' . Tables::LEDGER . "` SET `state` = 'expired', `active_slot` = NULL, `ended_at` = `created_at`");
+        $this->clock->advance('+3 days');
+        $this->holdCodeLock($locked->flowId->value);
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 3');
+
+        $started = microtime(true);
+        $report = $this->purge(1)->run(self::DAY);
+
+        self::assertLessThan(2.0, microtime(true) - $started);
+        self::assertSame(1, $report->flowsDeleted);
+        self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $later->flowId->value));
+        self::assertSame(FlowState::Expired, $this->stateOf($locked->flowId), 'The deferred flow keeps its code.');
+        self::assertCount(1, $this->rows('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ' . $locked->flowId->value));
+    }
+
+    public function testDueScopesBeyondOneBatchAreAllEndedInOneRunAndTheWalkTerminates(): void
+    {
+        for ($i = 1; $i <= 25; ++$i) {
+            $this->started('s' . $i);
+        }
+
+        $this->clock->advance('+11 minutes');
+        $report = $this->purge(10)->run(self::DAY);
+
+        self::assertSame(25, $report->flowsExpired);
+        self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::LEDGER . "` WHERE `state` <> 'expired'"));
+    }
+
+    public function testTheWalkIsBoundedByTheBatchCeiling(): void
+    {
+        for ($i = 1; $i <= 12; ++$i) {
+            $this->started('c' . $i);
+        }
+
+        $this->clock->advance('+11 minutes');
+        $capped = new PurgeExpiredCodes(
+            $this->pdo,
+            new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
+            $this->clock,
+            batchSize: 5,
+            maxBatches: 2,
+        );
+
+        self::assertSame(10, $capped->run(self::DAY)->flowsExpired, 'Two batches of five; the rest waits for the next run.');
+        self::assertSame(2, $capped->run(self::DAY)->flowsExpired);
+    }
+
+    public function testALockedLedgerRowInTheFirstBatchDoesNotStarveALaterDeletableFlowWithOneRowPerBatch(): void
+    {
+        $scope = $this->bareScope();
+        $locked = $this->row($scope, 'expired', 5 * self::DAY);
+        $later = $this->row($scope, 'expired', 5 * self::DAY);
+        $this->holdFlowLock($locked);
+
+        $report = $this->purge(1)->run(self::DAY);
+
+        self::assertSame(1, $report->flowsDeleted);
+        self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $later));
+        self::assertSame(FlowState::Expired, $this->stateOf($locked));
+    }
+
     public function testAScopeLockedByAnotherTransactionIsSkippedForTheDueFlowsAndLeftAlone(): void
     {
         $issued = $this->issued();

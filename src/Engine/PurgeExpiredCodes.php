@@ -138,21 +138,25 @@ final class PurgeExpiredCodes
         $expired = 0;
         $unconfirmed = 0;
 
+        $after = 0;
+
+        // Pages forward by scope id: a scope that was skipped (locked elsewhere) is passed, never revisited in
+        // this run, so it cannot hide the due scopes behind it. A scope has at most one live flow, so one visit
+        // is enough.
         for ($batch = 0; $batch < $this->maxBatches; ++$batch) {
-            $scopeIds = $this->flows->scopesWithDueFlows($now, $this->batchSize);
-            $progress = 0;
+            $scopeIds = $this->flows->scopesWithDueFlows($now, $after, $this->batchSize);
 
             foreach ($scopeIds as $scopeId) {
-                $result = $this->runner->run(fn(): array => $this->endDueFlowsOf($scopeId, $now));
-                $counts = $result;
+                $counts = $this->runner->run(fn(): array => $this->endDueFlowsOf($scopeId, $now));
                 $expired += $counts[0];
                 $unconfirmed += $counts[1];
-                $progress += $counts[0] + $counts[1];
             }
 
-            if ($progress === 0) {
+            if ($scopeIds === [] || count($scopeIds) < $this->batchSize) {
                 break;
             }
+
+            $after = max($scopeIds);
         }
 
         return [$expired, $unconfirmed];
@@ -195,20 +199,26 @@ final class PurgeExpiredCodes
         $flows = 0;
         $codes = 0;
 
+        $after = 0;
+
+        // Pages forward by flow id: candidates deferred because their code row is held elsewhere are passed, so
+        // they cannot hide the deletable ones behind them; the walk ends when no candidate is left.
         for ($batch = 0; $batch < $this->maxBatches; ++$batch) {
-            $result = $this->runner->run(function () use ($cutoff): array {
-                $ids = $this->flows->lockPurgeable($cutoff, $this->batchSize);
+            $result = $this->runner->run(function () use ($cutoff, $after): array {
+                $ids = $this->flows->lockPurgeable($cutoff, $after, $this->batchSize);
+                [$deleted, $codeCount] = $this->flows->deleteWithCodes($ids);
 
-                return $this->flows->deleteWithCodes($ids);
+                return [$deleted, $codeCount, $ids === [] ? 0 : max($ids), count($ids)];
             });
-            $counts = $result;
 
-            if ($counts[0] === 0) {
+            $flows += $result[0];
+            $codes += $result[1];
+
+            if ($result[3] < $this->batchSize) {
                 break;
             }
 
-            $flows += $counts[0];
-            $codes += $counts[1];
+            $after = $result[2];
         }
 
         return [$flows, $codes];

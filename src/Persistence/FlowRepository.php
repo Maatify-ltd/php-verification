@@ -280,21 +280,23 @@ final readonly class FlowRepository
 
     /**
      * The scopes that hold a live flow whose time is up: an `open` or `active` flow past its expiry, or a
-     * `consuming` flow past its reservation end. Plain read, oldest scope first.
+     * `consuming` flow past its reservation end. Plain read, in scope order, only scopes after `$afterScopeId` so
+     * that a caller pages forward past scopes it could not touch.
      *
      * @return list<int>
      */
-    public function scopesWithDueFlows(DateTimeImmutable $now, int $limit): array
+    public function scopesWithDueFlows(DateTimeImmutable $now, int $afterScopeId, int $limit): array
     {
         $statement = $this->pdo->prepare(
             'SELECT DISTINCT `scope_id` FROM `' . Tables::LEDGER . '` WHERE '
-            . '((`state` IN (:open, :active) AND `expires_at` <= :now_a) OR (`state` = :consuming AND `consume_until` <= :now_b)) '
+            . '`scope_id` > :after AND ((`state` IN (:open, :active) AND `expires_at` <= :now_a) OR (`state` = :consuming AND `consume_until` <= :now_b)) '
             . 'ORDER BY `scope_id` ASC LIMIT ' . $limit,
         );
         $statement->execute([
             'open' => FlowState::Open->value,
             'active' => FlowState::Active->value,
             'consuming' => FlowState::Consuming->value,
+            'after' => $afterScopeId,
             'now_a' => Timestamp::toStorage($now),
             'now_b' => Timestamp::toStorage($now),
         ]);
@@ -334,18 +336,20 @@ final readonly class FlowRepository
      * Locks, skipping rows another transaction holds, up to `$limit` ended flows old enough to delete: terminal,
      * created before `$createdBefore`, and (for `consumed`) with no pending budget reset left, that is a
      * `budget_mark` that is `NULL` or already at or below the scope's `failure_base`. Locks only ledger rows.
+     * Only ids after `$afterId` are taken, so that a caller pages forward past candidates it had to defer.
      *
      * @return list<int>
      */
-    public function lockPurgeable(DateTimeImmutable $createdBefore, int $limit): array
+    public function lockPurgeable(DateTimeImmutable $createdBefore, int $afterId, int $limit): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT l.`id` FROM `' . Tables::LEDGER . '` l WHERE l.`active_slot` IS NULL AND l.`created_at` < :created_before '
+            'SELECT l.`id` FROM `' . Tables::LEDGER . '` l WHERE l.`id` > :after AND l.`active_slot` IS NULL AND l.`created_at` < :created_before '
             . 'AND (l.`state` <> :consumed OR l.`budget_mark` IS NULL OR l.`budget_mark` <= '
             . '(SELECT s.`failure_base` FROM `' . Tables::SCOPES . '` s WHERE s.`id` = l.`scope_id`)) '
             . 'ORDER BY l.`id` ASC LIMIT ' . $limit . ' FOR UPDATE SKIP LOCKED',
         );
         $statement->execute([
+            'after' => $afterId,
             'created_before' => Timestamp::toStorage($createdBefore),
             'consumed' => FlowState::Consumed->value,
         ]);
