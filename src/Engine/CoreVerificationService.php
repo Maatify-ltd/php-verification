@@ -344,9 +344,19 @@ final class CoreVerificationService
 
         $invalidated = 0;
 
-        foreach ($scopeIds as $scopeId) {
-            $count = $this->transact($ownership, 'invalidateAllFor', fn(): int => $this->invalidateScope($scopeId));
-            $invalidated += is_int($count) ? $count : throw new LogicException('Unexpected invalidation count.');
+        try {
+            foreach ($scopeIds as $scopeId) {
+                $count = $this->transact($ownership, 'invalidateAllFor', fn(): int => $this->invalidateScope($scopeId));
+                $invalidated += is_int($count) ? $count : throw new LogicException('Unexpected invalidation count.');
+            }
+        } catch (Throwable $failure) {
+            // Scopes already committed stay invalidated, so their cached views are dropped even though a later
+            // scope failed; the original failure is the one the caller sees.
+            if ($invalidated > 0 && $ownership === TransactionOwnership::Library && $this->cache !== null) {
+                $this->dropCache($actor, 'invalidateAllFor');
+            }
+
+            throw $failure;
         }
 
         $cacheFailed = false;

@@ -131,6 +131,35 @@ final class EraseTest extends EngineTestCase
         self::assertSame(0, count($this->rows('SELECT `id` FROM `' . Tables::SCOPES . "` WHERE `actor_id` = '42'")));
     }
 
+    /**
+     * F8-R1-02: a consumer holds a code row while its flow row is free. The erasure does not wait, defers that
+     * whole flow (no half-erased pair), reports `Failed` rather than a false `Erased`, and a rerun finishes.
+     */
+    public function testAFlowWhoseCodeRowIsLockedIsDeferredWholeReportedAndErasedOnARerun(): void
+    {
+        $locked = $this->issued();
+        $this->clock->advance('+2 minutes');
+        $newer = $this->issued();
+        $holder = $this->holdCodeLock($locked->flowId->value);
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 3');
+
+        $started = microtime(true);
+        $report = $this->service->eraseActor($this->actor());
+
+        self::assertLessThan(2.0, microtime(true) - $started, 'No wait on a locked code row.');
+        self::assertSame(ErasureStatus::Failed, $report->database);
+        self::assertFalse($report->isComplete());
+        self::assertSame(1, $this->rowsOf('42'), 'Only the deferred flow is left.');
+        self::assertCount(1, $this->rows('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ' . $locked->flowId->value), 'Its code stays with it.');
+        self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ' . $newer->flowId->value));
+
+        $holder->rollBack();
+
+        self::assertTrue($this->service->eraseActor($this->actor())->isComplete());
+        self::assertSame(0, $this->rowsOf('42'));
+        self::assertSame(0, $this->countRows(Tables::CODES));
+    }
+
     public function testTheCacheIsDroppedAndAFailureIsReportedWithoutClaimingCompleteErasure(): void
     {
         $cache = new RecordingCache();

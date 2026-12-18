@@ -146,6 +146,29 @@ final readonly class FlowRepository
     }
 
     /**
+     * The scope's live flows like {@see self::findLive()}, but locking each row with `FOR UPDATE SKIP LOCKED`: a
+     * row another transaction holds (a consumer's pending reservation) is left out instead of waited for. The
+     * caller holds the scope lock.
+     *
+     * @return list<FlowRow>
+     */
+    public function lockLiveSkipLocked(int $scopeId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT ' . self::COLUMNS . ' FROM `' . Tables::LEDGER . '` '
+            . 'WHERE `scope_id` = :scope_id AND `active_slot` IS NOT NULL ORDER BY `id` ASC FOR UPDATE SKIP LOCKED',
+        );
+        $statement->execute(['scope_id' => $scopeId]);
+
+        $flows = [];
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $flows[] = is_array($row) ? $this->hydrate($row) : throw new RuntimeException('The ledger returned a row of an unexpected shape.');
+        }
+
+        return $flows;
+    }
+
+    /**
      * Invalidates a live flow of any live state, `consuming` included: the flow becomes `invalidated`, releases
      * the slot, is stamped ended and loses any reservation proof. Succeeds only while the flow is still live,
      * so an ended flow is never touched.
@@ -196,6 +219,10 @@ final readonly class FlowRepository
     /**
      * Deletes the given flows, which the caller holds locked, after their stored codes, all by primary key.
      *
+     * The code rows are locked with `FOR UPDATE SKIP LOCKED` first. A flow whose code row another transaction
+     * holds is deferred whole (neither its code nor its ledger entry is deleted), so no half-erased pair is
+     * left and nothing waits.
+     *
      * @param list<int> $flowIds
      *
      * @return array{int, int} The number of flows and the number of stored codes deleted.
@@ -208,17 +235,43 @@ final readonly class FlowRepository
 
         $marks = implode(', ', array_fill(0, count($flowIds), '?'));
 
-        $codes = $this->pdo->prepare('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` IN (' . $marks . ')');
-        $codes->execute($flowIds);
+        $existing = $this->pdo->prepare('SELECT `flow_id` FROM `' . Tables::CODES . '` WHERE `flow_id` IN (' . $marks . ')');
+        $existing->execute($flowIds);
+        $withCode = [];
+
+        foreach ($existing->fetchAll(PDO::FETCH_COLUMN) as $flowId) {
+            $withCode[] = is_int($flowId) || (is_string($flowId) && ctype_digit($flowId)) ? (int) $flowId : throw new RuntimeException('The codes table returned an unexpected flow id.');
+        }
+
+        $locked = $this->pdo->prepare('SELECT `id`, `flow_id` FROM `' . Tables::CODES . '` WHERE `flow_id` IN (' . $marks . ') FOR UPDATE SKIP LOCKED');
+        $locked->execute($flowIds);
+        $codeIds = [];
+        $lockedFlows = [];
+
+        foreach ($locked->fetchAll(PDO::FETCH_NUM) as $row) {
+            $pair = is_array($row) ? $row : throw new RuntimeException('The codes table returned a row of an unexpected shape.');
+            $codeId = $pair[0] ?? null;
+            $flowId = $pair[1] ?? null;
+            $codeIds[] = is_int($codeId) || (is_string($codeId) && ctype_digit($codeId)) ? (int) $codeId : throw new RuntimeException('The codes table returned an unexpected id.');
+            $lockedFlows[] = is_int($flowId) || (is_string($flowId) && ctype_digit($flowId)) ? (int) $flowId : throw new RuntimeException('The codes table returned an unexpected flow id.');
+        }
+
+        $deferred = array_diff($withCode, $lockedFlows);
+        $flowIds = array_values(array_diff($flowIds, $deferred));
+
+        if ($flowIds === []) {
+            return [0, 0];
+        }
 
         $codesDeleted = 0;
 
-        foreach ($codes->fetchAll(PDO::FETCH_COLUMN) as $codeId) {
+        foreach ($codeIds as $codeId) {
             $delete = $this->pdo->prepare('DELETE FROM `' . Tables::CODES . '` WHERE `id` = ?');
             $delete->execute([$codeId]);
             $codesDeleted += $delete->rowCount();
         }
 
+        $marks = implode(', ', array_fill(0, count($flowIds), '?'));
         $deleted = $this->pdo->prepare('DELETE FROM `' . Tables::LEDGER . '` WHERE `id` IN (' . $marks . ')');
         $deleted->execute($flowIds);
 

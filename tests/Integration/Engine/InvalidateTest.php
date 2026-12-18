@@ -10,6 +10,7 @@ use Maatify\Verification\Exception\ActiveTransactionException;
 use Maatify\Verification\Exception\FlowInvalidatedException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Exception\NoActiveTransactionException;
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Persistence\Tables;
 use Maatify\Verification\Result\CooldownActive;
 use Maatify\Verification\Result\Issued;
@@ -193,6 +194,40 @@ final class InvalidateTest extends EngineTestCase
             ['invalidated'],
             array_map(fn(array $row): string => (string) $this->strCol($row, 'state'), $this->rows('SELECT `state` FROM `' . Tables::LEDGER . '`')),
         );
+    }
+
+    /**
+     * F8-R1-03: scope A commits its invalidation, then scope B fails on a lock. The change in A is permanent, so
+     * the cache is still dropped, and the original failure is the one the caller sees.
+     */
+    public function testACommittedScopeStillDropsTheCacheWhenALaterScopeFails(): void
+    {
+        $cache = new RecordingCache();
+        $service = $this->build(cache: $cache);
+        $first = $service->issue($this->actor(), $this->email());
+        $second = $service->issue($this->actor(), $this->reset());
+        self::assertInstanceOf(Issued::class, $first);
+        self::assertInstanceOf(Issued::class, $second);
+        $this->holdOneScopeLock($this->intCol($this->scopeRow('42', 'password_reset'), 'id'));
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+
+        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $service->invalidateAllFor($this->actor())));
+
+        self::assertSame(FlowState::Invalidated, $this->stateOf($first->code->flowId), 'Scope A committed.');
+        self::assertSame(FlowState::Active, $this->stateOf($second->code->flowId), 'Scope B did not.');
+        self::assertSame([$this->actor()->canonical()], $cache->dropped, 'The cache is dropped for what did commit.');
+    }
+
+    public function testAFailureBeforeAnyCommitDropsNoCache(): void
+    {
+        $cache = new RecordingCache();
+        $service = $this->build(cache: $cache);
+        $service->issue($this->actor(), $this->email());
+        $this->holdOneScopeLock($this->intCol($this->scopeRow(), 'id'));
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+
+        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $service->invalidateAllFor($this->actor())));
+        self::assertSame([], $cache->dropped);
     }
 
     public function testConsumerOwnershipLeavesTheCacheToTheConsumer(): void

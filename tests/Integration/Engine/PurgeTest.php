@@ -294,6 +294,54 @@ final class PurgeTest extends EngineTestCase
         self::assertSame(0, $report->scopesDeleted, 'The locked row still refers to the scope.');
     }
 
+    /**
+     * F8-R1-01: the scope is free but a consumer holds the due reservation's flow row. The purge skips that row
+     * instead of waiting for it, leaves it untouched and still does the unrelated eligible work.
+     */
+    public function testADueReservationWhoseFlowRowIsLockedIsSkippedWithoutWaiting(): void
+    {
+        $locked = $this->row($this->bareScope(), 'consuming', 400);
+        $unrelated = $this->started('9');
+        $this->clock->advance('+11 minutes');
+        $this->holdFlowLock($locked);
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 3');
+
+        $started = microtime(true);
+        $report = $this->purge()->run(self::DAY);
+
+        self::assertLessThan(2.0, microtime(true) - $started, 'The purge never waits on a consumer-held flow row.');
+        self::assertSame(FlowState::Consuming, $this->stateOf($locked), 'The locked reservation is untouched.');
+        self::assertSame(0, $report->reservationsUnconfirmed);
+        self::assertSame(FlowState::Expired, $this->stateOf($unrelated), 'Unrelated eligible work still progresses.');
+        self::assertSame(1, $report->flowsExpired);
+    }
+
+    /**
+     * F8-R1-02: a consumer holds a stored code row while its flow row is free. The purge defers that whole flow
+     * (code and ledger entry together) instead of waiting, and deletes the rest.
+     */
+    public function testAFlowWhoseCodeRowIsLockedIsDeferredWholeAndNeverWaitedFor(): void
+    {
+        $locked = $this->issued();
+        $this->clock->advance('+11 minutes');
+        $free = $this->issued('7');
+        $this->service->invalidateAllFor($this->actor('7'));
+        $this->pdo->exec('UPDATE `' . Tables::LEDGER . "` SET `state` = 'expired', `active_slot` = NULL, `ended_at` = `created_at` WHERE `id` = " . $locked->flowId->value);
+        $this->clock->advance('+3 days');
+        $this->holdCodeLock($locked->flowId->value);
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 3');
+
+        $started = microtime(true);
+        $report = $this->purge()->run(self::DAY);
+
+        self::assertLessThan(2.0, microtime(true) - $started, 'No wait on a locked code row.');
+        self::assertSame(1, $report->flowsDeleted);
+        self::assertSame(1, $report->codesDeleted);
+        self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $free->flowId->value));
+        self::assertSame(FlowState::Expired, $this->stateOf($locked->flowId), 'The flow stays with its code.');
+        self::assertCount(1, $this->rows('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ' . $locked->flowId->value));
+    }
+
     public function testAScopeLockedByAnotherTransactionIsSkippedForTheDueFlowsAndLeftAlone(): void
     {
         $issued = $this->issued();

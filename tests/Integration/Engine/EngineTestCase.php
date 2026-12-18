@@ -114,6 +114,32 @@ abstract class EngineTestCase extends TestCase
         return $holder;
     }
 
+    /** A consumer holding one stored code row locked while the flow row and the scope stay free. */
+    protected function holdCodeLock(int $flowId): PDO
+    {
+        $holder = IntegrationDatabase::connect();
+        $this->holders[] = $holder;
+        $holder->beginTransaction();
+        $locked = $holder->query('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ' . $flowId . ' FOR UPDATE');
+        self::assertNotFalse($locked);
+        self::assertCount(1, $locked->fetchAll(), 'The witness must really hold a code row.');
+
+        return $holder;
+    }
+
+    /** A second connection holding exactly one scope row locked. */
+    protected function holdOneScopeLock(int $scopeId): PDO
+    {
+        $holder = IntegrationDatabase::connect();
+        $this->holders[] = $holder;
+        $holder->beginTransaction();
+        $locked = $holder->query('SELECT `id` FROM `' . Tables::SCOPES . '` WHERE `id` = ' . $scopeId . ' FOR UPDATE');
+        self::assertNotFalse($locked);
+        $locked->fetchAll();
+
+        return $holder;
+    }
+
     protected function actor(string $id = '42', string $type = 'customer'): ActorKey
     {
         return new ActorKey(new ActorType($type), $id);

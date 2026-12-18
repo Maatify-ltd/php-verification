@@ -170,7 +170,7 @@ final class PurgeExpiredCodes
         $expired = 0;
         $unconfirmed = 0;
 
-        foreach ($this->flows->findLive($scopeId) as $flow) {
+        foreach ($this->flows->lockLiveSkipLocked($scopeId) as $flow) {
             if ($flow->state === FlowState::Consuming) {
                 if ($flow->consumeUntil !== null && $flow->consumeUntil <= $now && $this->flows->markUnconfirmed($flow->id, $now)) {
                     ++$unconfirmed;
