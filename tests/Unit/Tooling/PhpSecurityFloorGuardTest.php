@@ -14,7 +14,7 @@ require_once dirname(__DIR__, 3) . '/scripts/lib/PhpSecurityFloorGuard.php';
 /**
  * Positive and negative verification of the vendor-independent PHP runtime
  * security guard against the locally pinned std-php-runtime-security 1.0.0
- * floors and reviewed PHP 8.6.0 branch evidence.
+ * floors and reviewed PHP 8.6.1 branch evidence.
  */
 final class PhpSecurityFloorGuardTest extends TestCase
 {
@@ -35,7 +35,7 @@ final class PhpSecurityFloorGuardTest extends TestCase
             '8.4 above floor' => ['8.4.29', 80429, 'canonical floor 8.4.28'],
             '8.5 exact floor' => ['8.5.13', 80513, 'canonical floor 8.5.13'],
             '8.5 above floor' => ['8.5.14', 80514, 'canonical floor 8.5.13'],
-            '8.6 exact reviewed patch' => ['8.6.0', 80600, 'reviewed official branch evidence for exact patch 8.6.0'],
+            '8.6 exact reviewed patch' => ['8.6.1', 80601, 'reviewed official branch evidence for exact patch 8.6.1'],
         ];
     }
 
@@ -68,7 +68,8 @@ final class PhpSecurityFloorGuardTest extends TestCase
             'PHP_VERSION and PHP_VERSION_ID mismatch' => ['8.4.28', 80427, 'does not match PHP_VERSION_ID'],
             'below technical minimum / unsupported package minor 8.3' => ['8.3.37', 80337, 'below the package technical minimum PHP 8.4 (unsupported minor)'],
             'future minor without basis 8.7' => ['8.7.0', 80700, 'no canonical security floor'],
-            '8.6 unreviewed newer patch 8.6.1' => ['8.6.1', 80601, 'does not match the exact reviewed PHP 8.6 evidence patch 8.6.0'],
+            '8.6 older patch 8.6.0 (affected by the 8.6.1 advisories)' => ['8.6.0', 80600, 'does not match the exact reviewed PHP 8.6 evidence patch 8.6.1'],
+            '8.6 unreviewed newer patch 8.6.2' => ['8.6.2', 80602, 'does not match the exact reviewed PHP 8.6 evidence patch 8.6.1'],
         ];
     }
 
@@ -87,7 +88,7 @@ final class PhpSecurityFloorGuardTest extends TestCase
     public function testPhp86FailsClosedWhenEvidenceFileIsMissing(): void
     {
         $missing = sys_get_temp_dir() . '/maatify-missing-php-8.6-' . bin2hex(random_bytes(6)) . '.json';
-        $result = $this->guard->evaluate('8.6.0', 80600, $this->repoRoot, $missing);
+        $result = $this->guard->evaluate('8.6.1', 80601, $this->repoRoot, $missing);
 
         self::assertFalse($result['ok']);
         self::assertNotNull($result['error']);
@@ -101,14 +102,14 @@ final class PhpSecurityFloorGuardTest extends TestCase
 
         try {
             file_put_contents($tmp, '{not valid json');
-            $corrupt = $this->guard->evaluate('8.6.0', 80600, $this->repoRoot, $tmp);
+            $corrupt = $this->guard->evaluate('8.6.1', 80601, $this->repoRoot, $tmp);
             self::assertFalse($corrupt['ok']);
             self::assertStringContainsString('SHA-256 mismatch', (string) $corrupt['error']);
 
             $mismatched = json_encode([
                 'reviewed_on' => '2026-12-17',
-                'php_version' => '8.6.0',
-                'release_date' => '2026-11-19',
+                'php_version' => '8.6.1',
+                'release_date' => '2026-12-17',
                 'advisory_count' => 1,
                 'range_count' => 1,
                 'advisories' => [
@@ -117,7 +118,7 @@ final class PhpSecurityFloorGuardTest extends TestCase
             ], JSON_THROW_ON_ERROR);
             file_put_contents($tmp, $mismatched);
 
-            $advisoryHit = $this->guard->evaluate('8.6.0', 80600, $this->repoRoot, $tmp);
+            $advisoryHit = $this->guard->evaluate('8.6.1', 80601, $this->repoRoot, $tmp);
             self::assertFalse($advisoryHit['ok']);
             self::assertStringContainsString('SHA-256 mismatch', (string) $advisoryHit['error']);
         } finally {
@@ -133,15 +134,15 @@ final class PhpSecurityFloorGuardTest extends TestCase
         try {
             $empty = json_encode([
                 'reviewed_on' => '2026-12-05',
-                'php_version' => '8.6.0',
-                'release_date' => '2026-11-19',
+                'php_version' => '8.6.1',
+                'release_date' => '2026-12-17',
                 'advisory_count' => 0,
                 'range_count' => 0,
                 'advisories' => [],
             ], JSON_THROW_ON_ERROR);
             file_put_contents($tmp, $empty);
 
-            $result = $this->guard->evaluate('8.6.0', 80600, $this->repoRoot, $tmp);
+            $result = $this->guard->evaluate('8.6.1', 80601, $this->repoRoot, $tmp);
             self::assertFalse($result['ok'], 'A structurally valid empty evidence file must be rejected.');
             self::assertStringContainsString('SHA-256 mismatch', (string) $result['error']);
         } finally {
@@ -167,7 +168,7 @@ final class PhpSecurityFloorGuardTest extends TestCase
 
             file_put_contents($tmp, json_encode($data, JSON_THROW_ON_ERROR));
 
-            $result = $this->guard->evaluate('8.6.0', 80600, $this->repoRoot, $tmp);
+            $result = $this->guard->evaluate('8.6.1', 80601, $this->repoRoot, $tmp);
             self::assertFalse($result['ok'], 'Deleting an advisory and reconciling counts must be rejected.');
             self::assertStringContainsString('SHA-256 mismatch', (string) $result['error']);
         } finally {
@@ -175,7 +176,7 @@ final class PhpSecurityFloorGuardTest extends TestCase
         }
     }
 
-    public function testPhp86FailsClosedWhenEvidenceVersionSubstitutedTo861(): void
+    public function testPhp86FailsClosedWhenEvidenceVersionSubstitutedTo862(): void
     {
         $tmp = tempnam(sys_get_temp_dir(), 'maatify-php86-sub-');
         self::assertIsString($tmp);
@@ -183,16 +184,56 @@ final class PhpSecurityFloorGuardTest extends TestCase
         try {
             $raw = file_get_contents($this->repoRoot . '/docs/verification/php-8.6-security.json');
             self::assertIsString($raw);
-            $substituted = str_replace('"php_version": "8.6.0"', '"php_version": "8.6.1"', $raw);
+            $substituted = str_replace('"php_version": "8.6.1"', '"php_version": "8.6.2"', $raw);
             self::assertNotSame($raw, $substituted);
             file_put_contents($tmp, $substituted);
 
-            $result = $this->guard->evaluate('8.6.1', 80601, $this->repoRoot, $tmp);
-            self::assertFalse($result['ok'], 'Substituting php_version to 8.6.1 in the evidence file must be rejected.');
-            self::assertStringContainsString('8.6.0', (string) $result['error']);
+            $result = $this->guard->evaluate('8.6.2', 80602, $this->repoRoot, $tmp);
+            self::assertFalse($result['ok'], 'Substituting php_version to 8.6.2 in the evidence file must be rejected.');
+            self::assertStringContainsString('8.6.1', (string) $result['error']);
         } finally {
             @unlink($tmp);
         }
+    }
+
+    /** @return array<string, array{string, string, ?bool}> */
+    public static function advisoryRanges(): array
+    {
+        return [
+            'fixed in the installed patch (excluded)' => ['>= 8.6.0, < 8.6.1', '8.6.1', false],
+            'open upper bound fixed before installed' => ['< 8.6.1', '8.6.1', false],
+            'installed patch inside the range' => ['>= 8.6.0, < 8.6.1', '8.6.0', true],
+            'inclusive upper bound hits installed' => ['<=8.6.1', '8.6.1', true],
+            'single lower bound' => ['>= 8.6.0', '8.6.1', true],
+            'other branch range' => ['>= 8.5.0, < 8.5.14', '8.6.1', false],
+            'unparsable range fails closed' => ['affects 8.6 somehow', '8.6.1', null],
+            'unparsable operator' => ['~> 8.6', '8.6.1', null],
+        ];
+    }
+
+    #[DataProvider('advisoryRanges')]
+    public function testAdvisoryRangesAreEvaluatedAgainstTheExactInstalledPatch(string $range, string $version, ?bool $expected): void
+    {
+        self::assertSame($expected, PhpSecurityFloorGuard::rangeCoversVersion($range, $version));
+    }
+
+    public function testEveryAdvisoryNamingPhp86IsFixedBeforeTheReviewedPatch(): void
+    {
+        $raw = file_get_contents($this->repoRoot . '/docs/verification/php-8.6-security.json');
+        self::assertIsString($raw);
+        /** @var array{php_version: string, advisories: list<array{ghsa_id: string, ranges: list<string>}>} $data */
+        $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+
+        $naming86 = 0;
+        foreach ($data['advisories'] as $advisory) {
+            foreach ($advisory['ranges'] as $range) {
+                if (str_contains($range, '8.6')) {
+                    $naming86++;
+                    self::assertFalse(PhpSecurityFloorGuard::rangeCoversVersion($range, $data['php_version']), $advisory['ghsa_id'] . ' ' . $range);
+                }
+            }
+        }
+        self::assertGreaterThan(0, $naming86, 'The evidence must record the advisories fixed in the reviewed patch.');
     }
 
     public function testCliScriptRunsWithoutVendorAndPassesOnQualifiedInterpreter(): void

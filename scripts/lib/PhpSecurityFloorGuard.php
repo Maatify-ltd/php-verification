@@ -29,8 +29,8 @@ final class PhpSecurityFloorGuard
 
     private const EXPECTED_STANDARD_ID = 'std-php-runtime-security';
     private const EXPECTED_STANDARD_VERSION = '1.0.0';
-    private const APPROVED_PHP86_PATCH = '8.6.0';
-    private const APPROVED_PHP86_EVIDENCE_SHA256 = 'bda74b4c90cef82e4ce3c794e77e237de5858bea5aadcda23c5b375b5d0ac1e5';
+    private const APPROVED_PHP86_PATCH = '8.6.1';
+    private const APPROVED_PHP86_EVIDENCE_SHA256 = '945ac7933e6ccdcefd4b237e173cb261611352229b5793012b53fc151ea20a73';
 
     /**
      * @return array{ok: bool, lines: list<string>, error: ?string}
@@ -316,12 +316,21 @@ final class PhpSecurityFloorGuard
                     return $this->fail($lines, 'Reviewed PHP 8.6 security evidence contains a non-string advisory range.');
                 }
                 $countedRanges++;
-                if (str_contains($range, '8.6')) {
+                if (!str_contains($range, '8.6')) {
+                    continue;
+                }
+                // An advisory range that names 8.6 stops qualification only when it covers the
+                // exact installed patch (a range fixed before it, such as "< 8.6.1" for 8.6.1,
+                // does not). A range that cannot be parsed fails closed.
+                $covers = self::rangeCoversVersion($range, $phpVersion);
+                if ($covers !== false) {
                     return $this->fail(
                         $lines,
                         sprintf(
-                            'Reviewed PHP 8.6 security evidence advisory %s references 8.6 (%s); qualification must stop for Lead review.',
+                            'Reviewed PHP 8.6 security evidence advisory %s %s PHP %s via range "%s"; qualification must stop for Lead review.',
                             $entry['ghsa_id'],
+                            $covers === null ? 'has an unparsable range that may affect' : 'affects',
+                            $phpVersion,
                             $range,
                         ),
                     );
@@ -352,6 +361,29 @@ final class PhpSecurityFloorGuard
         $lines[] = 'Outcome: PASS (reviewed official PHP 8.6 branch evidence satisfied).';
 
         return ['ok' => true, 'lines' => $lines, 'error' => null];
+    }
+
+    /**
+     * Evaluates a GitHub advisory range (comma-separated comparator terms such as
+     * ">= 8.6.0, < 8.6.1" or "<=8.2.2") against an exact version.
+     *
+     * @return bool|null true when the version is inside the range, false when outside,
+     *                   null when the range cannot be parsed (callers must fail closed)
+     */
+    public static function rangeCoversVersion(string $range, string $version): ?bool
+    {
+        $terms = explode(',', $range);
+        foreach ($terms as $term) {
+            if (preg_match('/^\s*(<=|>=|<|>|=)?\s*(\d+(?:\.\d+){0,2})\s*$/', $term, $m) !== 1) {
+                return null;
+            }
+            $operator = $m[1] === '' ? '=' : $m[1];
+            if (!version_compare($version, $m[2], $operator === '=' ? '==' : $operator)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
