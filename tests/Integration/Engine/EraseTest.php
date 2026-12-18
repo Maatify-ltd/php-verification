@@ -160,6 +160,60 @@ final class EraseTest extends EngineTestCase
         self::assertSame(0, $this->countRows(Tables::CODES));
     }
 
+    /**
+     * F8-R3-01: the codes of the first batch's worth of flows are locked while their ledger rows are free, so a
+     * traversal that re-reads the lowest ids each batch picks the same deferred rows forever. The erasure must
+     * move past them, delete the later pairs, report `Failed` and leave the locked pairs intact; a rerun after
+     * the locks clear finishes.
+     */
+    public function testALockedPrefixOfFlowsDoesNotHideLaterEligibleFlows(): void
+    {
+        $this->issued();
+        $this->pdo->exec('UPDATE `' . Tables::LEDGER . "` SET `state` = 'consumed', `active_slot` = NULL, `ended_at` = `created_at` + INTERVAL 1 SECOND");
+        $scopeId = $this->intCol($this->scopeRow(), 'id');
+        $this->pdo->exec('DELETE FROM `' . Tables::CODES . '`');
+
+        $flowIds = [];
+
+        for ($i = 0; $i < 105; ++$i) {
+            $this->pdo->exec(
+                'INSERT INTO `' . Tables::LEDGER . '` (`scope_id`, `state`, `created_at`, `expires_at`, `ended_at`, `max_attempts`) '
+                . "VALUES ({$scopeId}, 'expired', '2026-05-01 10:00:00.000000', '2026-05-01 10:10:00.000000', '2026-05-01 10:10:00.000000', 5)",
+            );
+            $flowId = (int) $this->pdo->lastInsertId();
+            $flowIds[] = $flowId;
+            $this->pdo->exec(
+                'INSERT INTO `' . Tables::CODES . '` (`flow_id`, `fingerprint`, `kind`, `key_version`, `created_at`, `expires_at`) '
+                . "VALUES ({$flowId}, UNHEX(REPEAT('ab', 32)), 'otp', 1, '2026-05-01 10:00:00.000000', '2026-05-01 10:10:00.000000')",
+            );
+        }
+
+        $lockedIds = array_slice($flowIds, 0, 100);
+        $holder = $this->holdCodeLocks($lockedIds);
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 3');
+
+        $started = microtime(true);
+        $report = $this->service->eraseActor($this->actor());
+
+        self::assertLessThan(2.0, microtime(true) - $started, 'No wait on a locked code row.');
+        self::assertSame(ErasureStatus::Failed, $report->database, 'Deferred rows remain, so the erasure is not claimed.');
+        self::assertSame(
+            $lockedIds,
+            array_map(
+                fn(array $row): int => $this->intCol($row, 'id'),
+                $this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` IN (' . implode(', ', $flowIds) . ') ORDER BY `id`'),
+            ),
+            'Every later eligible flow is erased and every locked pair is intact.',
+        );
+        self::assertSame(100, $this->countRows(Tables::CODES), 'Only the locked codes remain.');
+
+        $holder->rollBack();
+
+        self::assertTrue($this->service->eraseActor($this->actor())->isComplete());
+        self::assertSame(0, $this->rowsOf('42'));
+        self::assertSame(0, $this->countRows(Tables::CODES));
+    }
+
     public function testTheCacheIsDroppedAndAFailureIsReportedWithoutClaimingCompleteErasure(): void
     {
         $cache = new RecordingCache();

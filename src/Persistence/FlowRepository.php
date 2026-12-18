@@ -193,19 +193,24 @@ final readonly class FlowRepository
     }
 
     /**
-     * Erases up to `$limit` flows of one scope together with their stored codes, skipping rows another
-     * transaction has locked (`FOR UPDATE SKIP LOCKED`) and deleting by primary key only. The caller holds the
-     * scope lock.
+     * Erases the flows of one scope whose id is above `$afterId`, at most `$limit` candidates, together with their
+     * stored codes, skipping rows another transaction has locked (`FOR UPDATE SKIP LOCKED`) and deleting by
+     * primary key only. The caller holds the scope lock.
      *
-     * @return int The number of flows deleted; fewer than the scope holds when some rows were locked elsewhere.
+     * The caller pages forward with the returned highest candidate id, so a page whose rows are all deferred
+     * (a code row locked elsewhere) cannot hide eligible rows behind it.
+     *
+     * @return array{int, int, int} The flows deleted, the highest candidate id read (`$afterId` when none) and
+     *                              the number of candidates read; fewer than `$limit` means the scope has no
+     *                              candidate above that id.
      */
-    public function eraseBatch(int $scopeId, int $limit): int
+    public function eraseBatch(int $scopeId, int $afterId, int $limit): array
     {
         $select = $this->pdo->prepare(
-            'SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `scope_id` = :scope_id ORDER BY `id` ASC LIMIT ' . $limit
+            'SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `scope_id` = :scope_id AND `id` > :after_id ORDER BY `id` ASC LIMIT ' . $limit
             . ' FOR UPDATE SKIP LOCKED',
         );
-        $select->execute(['scope_id' => $scopeId]);
+        $select->execute(['scope_id' => $scopeId, 'after_id' => $afterId]);
 
         $flowIds = [];
 
@@ -213,7 +218,7 @@ final readonly class FlowRepository
             $flowIds[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The ledger returned an unexpected id.');
         }
 
-        return $this->deleteWithCodes($flowIds)[0];
+        return [$this->deleteWithCodes($flowIds)[0], $flowIds === [] ? $afterId : max($flowIds), count($flowIds)];
     }
 
     /**

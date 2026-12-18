@@ -127,6 +127,27 @@ abstract class EngineTestCase extends TestCase
         return $holder;
     }
 
+    /**
+     * A second connection holding the code rows of the given flows locked, whose ledger rows stay free.
+     *
+     * @param list<int> $flowIds
+     */
+    protected function holdCodeLocks(array $flowIds): PDO
+    {
+        $holder = IntegrationDatabase::connect();
+        $this->holders[] = $holder;
+        $holder->beginTransaction();
+        // One equality lock per row: an IN-list over many values can scan, and so lock, the whole table.
+        $statement = $holder->prepare('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ? FOR UPDATE');
+
+        foreach ($flowIds as $flowId) {
+            $statement->execute([$flowId]);
+            self::assertCount(1, $statement->fetchAll(), 'The witness must really hold the code row.');
+        }
+
+        return $holder;
+    }
+
     /** A second connection holding exactly one scope row locked. */
     protected function holdOneScopeLock(int $scopeId): PDO
     {

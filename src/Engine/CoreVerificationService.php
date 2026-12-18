@@ -374,7 +374,7 @@ final class CoreVerificationService
      *
      * Idempotent and safe to rerun. A scope row that a consumer holds locked is waited for up to the connection's
      * lock timeout (an infrastructure error then, to rerun); flow rows locked by a consumer are skipped, and when
-     * they stay locked the report's `database` is `Failed` and the rows remain until a rerun. The built-in
+     * they stay locked the report's `database` is `Failed` and the rows remain until a rerun; the passes page forward by id, so locked rows never hide eligible rows behind them. The built-in
      * throttle keeps its data in the library's tables and `NullThrottle` keeps none, so both are `NotApplicable`;
      * a replacement throttle is asked through `ErasableIssuanceThrottleInterface` and is `NotErasable` without it.
      * The cache is dropped after the database is clear.
@@ -400,10 +400,7 @@ final class CoreVerificationService
             $stalls = 0;
 
             while (true) {
-                $result = $this->transact(TransactionOwnership::Library, 'eraseActor', fn(): array => $this->eraseScopeBatch($scopeId));
-                [$deleted, $remaining] = is_array($result) && count($result) === 2 && is_int($result[0]) && is_int($result[1])
-                    ? [$result[0], $result[1]]
-                    : throw new LogicException('Unexpected erase batch result.');
+                [$deleted, $remaining] = $this->erasePass($scopeId);
 
                 if ($remaining === 0) {
                     break;
@@ -441,25 +438,54 @@ final class CoreVerificationService
     }
 
     /**
-     * One batch of erasing a scope under its lock.
+     * One pass over a scope: batches, each in its own transaction under the scope lock, paging forward by id so
+     * rows deferred because another transaction holds them are passed over, not re-read. Ends when no candidate is
+     * left above the cursor.
      *
-     * @return array{int, int} The flows deleted by this batch and the flows the scope still holds afterwards (`0`
+     * @return array{int, int} The flows deleted by the pass and the flows the scope still holds afterwards (`0`
      *                         once the scope row itself is deleted).
      */
-    private function eraseScopeBatch(int $scopeId): array
+    private function erasePass(int $scopeId): array
+    {
+        $deletedInPass = 0;
+        $cursor = 0;
+
+        while (true) {
+            $result = $this->transact(TransactionOwnership::Library, 'eraseActor', fn(): array => $this->eraseScopeBatch($scopeId, $cursor));
+
+            if (!is_array($result) || count($result) !== 4 || !is_int($result[0]) || !is_int($result[1]) || !is_int($result[2]) || !is_int($result[3])) {
+                throw new LogicException('Unexpected erase batch result.');
+            }
+
+            [$deleted, $cursor, $candidates, $remaining] = $result;
+            $deletedInPass += $deleted;
+
+            if ($remaining === 0 || $candidates < self::ERASE_BATCH) {
+                return [$deletedInPass, $remaining];
+            }
+        }
+    }
+
+    /**
+     * One batch of erasing a scope under its lock.
+     *
+     * @return array{int, int, int, int} The flows deleted, the new cursor, the candidates read and the flows the
+     *                                   scope still holds afterwards (`0` once the scope row itself is deleted).
+     */
+    private function eraseScopeBatch(int $scopeId, int $afterId): array
     {
         if ($this->scopes->lockById($scopeId) === null) {
-            return [0, 0];
+            return [0, $afterId, 0, 0];
         }
 
-        $deleted = $this->flows->eraseBatch($scopeId, self::ERASE_BATCH);
+        [$deleted, $cursor, $candidates] = $this->flows->eraseBatch($scopeId, $afterId, self::ERASE_BATCH);
         $remaining = $this->flows->countFor($scopeId);
 
         if ($remaining === 0) {
             $this->scopes->delete($scopeId);
         }
 
-        return [$deleted, $remaining];
+        return [$deleted, $cursor, $candidates, $remaining];
     }
 
     private function dropCache(ActorKey $actor, string $operation): ErasureStatus
