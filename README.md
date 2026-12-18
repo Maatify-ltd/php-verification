@@ -2,7 +2,7 @@
 
 مكتبة PHP مستقلة لإصدار رموز التحقق (OTP/Tokens) والتحقق منها بنموذج actors عام `(actor_type, actor_id)`.
 
-**الحالة:** بناء مرحلي. P0 (التأسيس) مقبولة كأساس؛ P1 (العقد العام) مقبولة ومدموجة؛ P2 (المخطط والمستودعات الداخلية) مقبولة ومدموجة؛ P3 (المحرك الأساسي بوضع `ImmediateConsume` في `CoreVerificationService`) مقبولة ومدموجة؛ P4 (الإبطال `invalidateAllFor` والمحو `eraseActor` والتنضيف `PurgeExpiredCodes` وملكية المعاملات) قيد المراجعة. لم تُبنَ بعد `finalizeConsumption` و`releaseConsumption` و`TransactionalConsume` والكاش. **لا إصدار ولا نشر**، والعقد غير مدعوم ولا يُعتمد عليه قبل أول إصدار.
+**الحالة:** بناء مرحلي. P0 (التأسيس) مقبولة كأساس؛ P1 (العقد العام) مقبولة ومدموجة؛ P2 (المخطط والمستودعات الداخلية) مقبولة ومدموجة؛ P3 (المحرك الأساسي بوضع `ImmediateConsume` في `CoreVerificationService`) مقبولة ومدموجة؛ P4 (الإبطال `invalidateAllFor` والمحو `eraseActor` والتنضيف `PurgeExpiredCodes` وملكية المعاملات) مقبولة ومدموجة؛ P5 (`TransactionalConsume` و`finalizeConsumption` و`releaseConsumption`) قيد المراجعة. لم يُبنَ بعد الكاش. **لا إصدار ولا نشر**، والعقد غير مدعوم ولا يُعتمد عليه قبل أول إصدار.
 
 ## Development
 

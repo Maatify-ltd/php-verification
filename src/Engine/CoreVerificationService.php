@@ -12,12 +12,15 @@ use Maatify\SharedCommon\Contracts\ClockInterface;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Crypto\CodeFingerprinter;
+use Maatify\Verification\Contract\CacheInvalidationHandle;
 use Maatify\Verification\Crypto\CodeGenerator;
+use Maatify\Verification\Enum\ConsumeMode;
 use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Enum\IssueMode;
 use Maatify\Verification\Enum\ReadConsistency;
 use Maatify\Verification\Enum\TransactionOwnership;
 use Maatify\Verification\Exception\ActiveTransactionException;
+use Maatify\Verification\Exception\ConsumptionNotReservedException;
 use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
 use Maatify\Verification\Exception\FlowExhaustedException;
 use Maatify\Verification\Exception\FlowInvalidatedException;
@@ -41,6 +44,7 @@ use Maatify\Verification\Persistence\ScopeVanishedException;
 use Maatify\Verification\Policy\VerificationPolicy;
 use Maatify\Verification\Policy\VerificationPolicyRegistry;
 use Maatify\Verification\Result\AlreadyActive;
+use Maatify\Verification\Result\ConsumeReservation;
 use Maatify\Verification\Result\CooldownActive;
 use Maatify\Verification\Result\FlowView;
 use Maatify\Verification\Result\Issued;
@@ -61,6 +65,7 @@ use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Enum\ErasureStatus;
 use Maatify\Verification\Result\ErasureReport;
 use Maatify\Verification\Result\InvalidationReport;
+use Maatify\Verification\VerificationServiceInterface;
 use PDO;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -68,8 +73,7 @@ use SensitiveParameter;
 use Throwable;
 
 /**
- * The core engine in `ImmediateConsume` mode: `startFlow`, `materialize`, `issue`, `verify`, `inspect` and
- * `releaseIssuance`.
+ * The core engine: the ten operations of {@see VerificationServiceInterface}, in both consume modes.
  *
  * Every decision is made under the scope lock inside one transaction (design 3.7, 3.8): the scope row is
  * created if missing and locked first, then flow and code rows are read, so the lock order is fixed and
@@ -79,15 +83,23 @@ use Throwable;
  * (database error, missing key, lock timeout, failed commit) rolls back everything and reaches the caller as an
  * infrastructure error, with nothing charged and no raw code returned.
  *
- * This class implements the operations of the core stage only. It deliberately does not implement
- * {@see \Maatify\Verification\VerificationServiceInterface}: `finalizeConsumption`, `releaseConsumption`,
- * `invalidateAllFor` and `eraseActor` arrive in later stages, and there is no `TransactionalConsume` yet, so
- * `verify` takes no consume mode. Each operation reads the injected clock once and uses that instant throughout,
- * the built-in throttle included; `issue` is two operations (`startFlow`, then `materialize`), each with its own read.
+ * `TransactionalConsume` (design 3.8a, D19-D22): `verify` reserves the flow (`consuming`, with a token, a bounded
+ * end and a budget mark) in its own library transaction; the consumer calls `finalizeConsumption` inside its own
+ * transaction, which touches only the flow's row, and `releaseConsumption` after a confirmed rollback. Nothing in
+ * the library learns the consumer's commit outcome: the flow's row state is the only truth. Reservations that run
+ * out are ended as `consume_unconfirmed` by the operations that hold the scope lock, never waiting for a row a
+ * consumer holds, and a successful reserved consumption leaves a pending budget reset (the flow's budget mark)
+ * that the next write under the scope lock applies.
+ *
+ * Each operation reads the injected clock once and uses that instant throughout, the built-in throttle
+ * included; `issue` is two operations (`startFlow`, then `materialize`), each with its own read.
  */
-final class CoreVerificationService
+final class CoreVerificationService implements VerificationServiceInterface
 {
     private const int MAX_SCOPE_RETRIES = 3;
+
+    /** The longest reservation a consumer may configure, in seconds. */
+    public const int MAX_RESERVATION_SECONDS = 3600;
 
     private const int ERASE_BATCH = 100;
 
@@ -110,8 +122,10 @@ final class CoreVerificationService
      *                                                   `inspect` would show, and after erasure.
      * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3; the replay itself is done
      *                                by `php-persistence`, and a value outside the range is refused by it.
+     * @param int $consumeReservationSeconds How long a `TransactionalConsume` reservation lasts, 1 to
+     *                                       {@see self::MAX_RESERVATION_SECONDS}; never beyond the flow's own expiry.
      *
-     * @throws LogicException When `$pdo` is not in `PDO::ERRMODE_EXCEPTION`.
+     * @throws LogicException When `$pdo` is not in `PDO::ERRMODE_EXCEPTION` or the reservation length is out of range.
      * @throws InvalidTransactionConfigurationException When `$maxDeadlockRetries` is outside 0 to 3.
      */
     public function __construct(
@@ -123,8 +137,13 @@ final class CoreVerificationService
         ?LoggerInterface $logger = null,
         int $maxDeadlockRetries = 2,
         private readonly ?VerificationReadCacheInterface $cache = null,
+        private readonly int $consumeReservationSeconds = 30,
     ) {
         Connection::requireExceptionMode($pdo);
+
+        if ($consumeReservationSeconds < 1 || $consumeReservationSeconds > self::MAX_RESERVATION_SECONDS) {
+            throw new LogicException('The reservation length must be between 1 and ' . self::MAX_RESERVATION_SECONDS . ' seconds.');
+        }
 
         $this->scopes = new ScopeRepository($pdo);
         $this->flows = new FlowRepository($pdo);
@@ -220,6 +239,7 @@ final class CoreVerificationService
         #[SensitiveParameter]
         string $code,
         ?FlowId $flowId = null,
+        ConsumeMode $mode = ConsumeMode::ImmediateConsume,
     ): VerificationSuccess {
         $policy = $this->policies->get($actor->type, $purpose);
         $this->assertOwnership(TransactionOwnership::Library);
@@ -227,7 +247,7 @@ final class CoreVerificationService
         $result = $this->transact(
             TransactionOwnership::Library,
             'verify',
-            fn(): VerificationSuccess|Throwable => $this->verifyUnderLock($actor, $purpose, $policy, $code, $flowId),
+            fn(): VerificationSuccess|Throwable => $this->verifyUnderLock($actor, $purpose, $policy, $code, $flowId, $mode),
         );
 
         if ($result instanceof Throwable) {
@@ -262,8 +282,12 @@ final class CoreVerificationService
 
             $live = [];
 
+            $scope = $this->withPendingResetView($scope);
+
             foreach ($this->flows->findLive($scope->id) as $flow) {
-                if ($flow->expiresAt > $now) {
+                $reservationOver = $flow->state === FlowState::Consuming && $flow->consumeUntil !== null && $flow->consumeUntil <= $now;
+
+                if ($flow->expiresAt > $now && !$reservationOver) {
                     $live[] = new LiveFlow(new FlowId($flow->id), $flow->expiresAt, max(0, $flow->maxAttempts - $flow->flowAttempts));
                 }
             }
@@ -419,6 +443,142 @@ final class CoreVerificationService
         return new ErasureReport($database, $this->dropCacheForErasure($actor), $this->eraseThrottle($actor));
     }
 
+    /**
+     * @see \Maatify\Verification\VerificationServiceInterface::finalizeConsumption()
+     *
+     * @throws VerificationInfrastructureException When storage fails; the consumer must roll back.
+     */
+    public function finalizeConsumption(
+        #[SensitiveParameter]
+        ConsumeReservation $reservation,
+    ): CacheInvalidationHandle {
+        $this->assertOwnership(TransactionOwnership::Consumer);
+
+        $result = $this->transact(
+            TransactionOwnership::Consumer,
+            'finalizeConsumption',
+            function () use ($reservation): CacheInvalidationHandle|Throwable {
+                $now = $this->clock->now();
+
+                if (!$this->flows->finalize($reservation->flowId->value, $reservation->token(), $now)) {
+                    return new ConsumptionNotReservedException('The reservation is no longer valid.');
+                }
+
+                $owner = $this->cache === null ? null : $this->flows->ownerOf($reservation->flowId->value);
+                $actor = $owner === null ? null : new ActorKey(new ActorType($owner[0]), $owner[1]);
+
+                return new ReservationCacheHandle($this->cache, $actor, $this->logger);
+            },
+        );
+
+        if ($result instanceof Throwable) {
+            throw $result;
+        }
+
+        return $result instanceof CacheInvalidationHandle ? $result : throw new LogicException('Unexpected finalize result.');
+    }
+
+    /**
+     * @see \Maatify\Verification\VerificationServiceInterface::releaseConsumption()
+     *
+     * @throws VerificationInfrastructureException When storage or the commit fails; nothing is restored.
+     */
+    public function releaseConsumption(
+        #[SensitiveParameter]
+        ConsumeReservation $reservation,
+    ): bool {
+        $this->assertOwnership(TransactionOwnership::Library);
+
+        $restored = $this->transact(
+            TransactionOwnership::Library,
+            'releaseConsumption',
+            function () use ($reservation): bool {
+                // Skip a row another transaction holds: a consumer that ran `finalize` and has not ended its
+                // transaction holds it, and the answer then is "not restored", without waiting.
+                if ($this->flows->findForUpdateSkipLocked($reservation->flowId->value) === null) {
+                    return false;
+                }
+
+                return $this->flows->restore($reservation->flowId->value, $reservation->token(), $this->clock->now());
+            },
+        );
+
+        return $restored === true;
+    }
+
+    /**
+     * Reserves a verified flow for a consumer's transaction: no budget write and no attempt charged, because a
+     * successful check is not a guess. The reservation never outlives the flow itself.
+     */
+    private function reserve(ScopeRow $scope, FlowRow $flow, DateTimeImmutable $now): VerificationSuccess
+    {
+        $until = $now->modify('+' . $this->consumeReservationSeconds . ' seconds');
+        $until = $until > $flow->expiresAt ? $flow->expiresAt : $until;
+        $token = bin2hex(random_bytes(24));
+
+        if (!$this->flows->reserve($flow->id, $token, $until, $scope->failureTotal)) {
+            throw new LogicException('An active flow under the scope lock could not be reserved.');
+        }
+
+        $id = new FlowId($flow->id);
+
+        return new VerificationSuccess($id, new ConsumeReservation($id, $token, $until));
+    }
+
+    /**
+     * Applies the pending budget reset left by reserved consumptions that committed: the base rises to the highest
+     * budget mark of a `consumed` flow, so failures recorded after the reservation stay counted. Idempotent; runs
+     * under the scope lock before the budget is read or written.
+     */
+    private function withPendingReset(ScopeRow $scope): ScopeRow
+    {
+        $reset = $this->withPendingResetView($scope);
+
+        if ($reset->failureBase !== $scope->failureBase) {
+            $this->scopes->writeBudget($scope->id, $reset->failureTotal, $reset->failureBase, $reset->failureWindowStartedAt);
+        }
+
+        return $reset;
+    }
+
+    /** The scope as it reads once the pending budget reset is applied, without writing it. */
+    private function withPendingResetView(ScopeRow $scope): ScopeRow
+    {
+        $mark = $this->flows->highestConsumedMark($scope->id);
+
+        if ($mark === null || $mark <= $scope->failureBase) {
+            return $scope;
+        }
+
+        return new ScopeRow(
+            $scope->id,
+            $scope->actorType,
+            $scope->actorId,
+            $scope->purpose,
+            $scope->latestFlowId,
+            $scope->failureTotal,
+            min($mark, $scope->failureTotal),
+            $scope->failureWindowStartedAt,
+            $scope->createdAt,
+        );
+    }
+
+    /**
+     * Reads and locks a flow row, except a reserved one: a `consuming` flow's row may be held by a consumer's
+     * pending finalize, so it is returned from a plain read and never waited for. Called with the scope lock held,
+     * under which a flow cannot become reserved.
+     */
+    private function lockUnlessReserved(int $flowId): ?FlowRow
+    {
+        $flow = $this->flows->find($flowId);
+
+        if ($flow === null || $flow->state === FlowState::Consuming) {
+            return $flow;
+        }
+
+        return $this->flows->findForUpdate($flowId);
+    }
+
     private function invalidateScope(int $scopeId): int
     {
         if ($this->scopes->lockById($scopeId) === null) {
@@ -540,11 +700,14 @@ final class CoreVerificationService
     {
         $now = $this->clock->now();
         $scope = $this->scopes->lock($actor, $purpose, $now);
+        $this->flows->endDueReservations($scope->id, $now);
 
         $live = [];
 
         foreach ($this->flows->findLive($scope->id) as $flow) {
-            if ($flow->expiresAt <= $now && $this->flows->end($flow->id, [FlowState::Open, FlowState::Active], FlowState::Expired, $now)) {
+            // A reserved flow is never updated here: its row may be held by a consumer's pending finalize, and a
+            // reservation that ran out was already ended above unless that consumer holds it.
+            if ($flow->state !== FlowState::Consuming && $flow->expiresAt <= $now && $this->flows->end($flow->id, [FlowState::Open, FlowState::Active], FlowState::Expired, $now)) {
                 continue;
             }
 
@@ -569,7 +732,7 @@ final class CoreVerificationService
 
             $oldest = $live[0];
 
-            if (!$this->flows->end($oldest->id, [FlowState::Open, FlowState::Active], FlowState::Superseded, $now)) {
+            if ($oldest->state === FlowState::Consuming || !$this->flows->end($oldest->id, [FlowState::Open, FlowState::Active], FlowState::Superseded, $now)) {
                 return new AlreadyActive(new FlowId($oldest->id));
             }
         }
@@ -590,7 +753,7 @@ final class CoreVerificationService
         }
 
         $scope = $this->scopes->lockById($probe->scopeId);
-        $flow = $scope === null ? null : $this->flows->findForUpdate($flowId->value);
+        $flow = $scope === null ? null : $this->lockUnlessReserved($flowId->value);
 
         if ($scope === null || $flow === null) {
             return new ReservationExpiredException('The flow no longer exists.');
@@ -649,9 +812,12 @@ final class CoreVerificationService
         #[SensitiveParameter]
         string $code,
         ?FlowId $flowId,
+        ConsumeMode $mode,
     ): VerificationSuccess|Throwable {
         $now = $this->clock->now();
         $scope = $this->scopes->lock($actor, $purpose, $now);
+        $this->flows->endDueReservations($scope->id, $now);
+        $scope = $this->withPendingReset($scope);
 
         if (GuessBudget::isExhausted($scope, $policy, $now)) {
             return new VerificationBudgetExhaustedException(GuessBudget::retryAfterSeconds($scope, $policy, $now));
@@ -694,6 +860,10 @@ final class CoreVerificationService
             $matches = hash_equals($stored->fingerprint, $candidate);
         }
 
+        if ($matches && $mode === ConsumeMode::TransactionalConsume) {
+            return $this->reserve($scope, $flow, $now);
+        }
+
         if ($matches) {
             if (!$this->flows->end($flow->id, [FlowState::Active], FlowState::Consumed, $now)) {
                 throw new LogicException('An active flow under the scope lock could not be consumed.');
@@ -725,7 +895,7 @@ final class CoreVerificationService
         if ($flowId !== null) {
             $flow = $this->flows->find($flowId->value);
 
-            return $flow !== null && $flow->scopeId === $scope->id ? $this->flows->findForUpdate($flowId->value) : null;
+            return $flow !== null && $flow->scopeId === $scope->id ? $this->lockUnlessReserved($flowId->value) : null;
         }
 
         return $this->flows->findLive($scope->id)[0] ?? null;
@@ -798,7 +968,7 @@ final class CoreVerificationService
             return new ReleaseNotAllowedException('This policy does not accept releasing an issuance.');
         }
 
-        $flow = $this->flows->findForUpdate($issued->flowId->value);
+        $flow = $this->lockUnlessReserved($issued->flowId->value);
         $now = $this->clock->now();
 
         if ($flow === null || $flow->state !== FlowState::Active || $flow->expiresAt <= $now) {

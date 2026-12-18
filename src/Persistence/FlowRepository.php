@@ -169,6 +169,143 @@ final readonly class FlowRepository
     }
 
     /**
+     * `active` to `consuming`: reserves the flow's consumption under a token until `$until`, recording the scope's
+     * `failure_total` as the budget mark. The flow keeps its slot and its stored code. Succeeds only for a flow
+     * still `active`. The caller holds the scope lock.
+     */
+    public function reserve(int $flowId, string $token, DateTimeImmutable $until, int $budgetMark): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE `' . Tables::LEDGER . '` SET `state` = :to_state, `consume_token` = :token, `consume_until` = :until, '
+            . '`budget_mark` = :mark WHERE `id` = :id AND `state` = :from_state',
+        );
+        $statement->execute([
+            'to_state' => FlowState::Consuming->value,
+            'token' => $token,
+            'until' => Timestamp::toStorage($until),
+            'mark' => $budgetMark,
+            'id' => $flowId,
+            'from_state' => FlowState::Active->value,
+        ]);
+
+        return $statement->rowCount() === 1;
+    }
+
+    /**
+     * `consuming` to `consumed` inside the consumer's transaction: frees the slot and stamps the end time, only
+     * while the flow is still `consuming` under this token, the reservation has not ended and the flow has not
+     * expired. Touches this one row; the budget mark stays for the pending budget reset.
+     */
+    public function finalize(int $flowId, string $token, DateTimeImmutable $now): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE `' . Tables::LEDGER . '` SET `state` = :to_state, `active_slot` = NULL, `ended_at` = :ended_at, '
+            . '`consume_token` = NULL, `consume_until` = NULL '
+            . 'WHERE `id` = :id AND `state` = :from_state AND `consume_token` = :token '
+            . 'AND `consume_until` > :now_a AND `expires_at` > :now_b',
+        );
+        $statement->execute([
+            'to_state' => FlowState::Consumed->value,
+            'ended_at' => Timestamp::toStorage($now),
+            'id' => $flowId,
+            'from_state' => FlowState::Consuming->value,
+            'token' => $token,
+            'now_a' => Timestamp::toStorage($now),
+            'now_b' => Timestamp::toStorage($now),
+        ]);
+
+        return $statement->rowCount() === 1;
+    }
+
+    /**
+     * Locks one flow row without waiting (`FOR UPDATE SKIP LOCKED`): `null` when the row does not exist or
+     * another transaction holds it, which the caller reads as "not now".
+     */
+    public function findForUpdateSkipLocked(int $flowId): ?FlowRow
+    {
+        return $this->fetchOne('WHERE `id` = :id FOR UPDATE SKIP LOCKED', ['id' => $flowId]);
+    }
+
+    /**
+     * `consuming` back to `active` after a confirmed rollback: the flow keeps its slot and code, and loses the
+     * reservation proof and mark. Only while the flow is still `consuming` under this token, the reservation has
+     * not ended and the flow has not expired.
+     */
+    public function restore(int $flowId, string $token, DateTimeImmutable $now): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE `' . Tables::LEDGER . '` SET `state` = :to_state, `consume_token` = NULL, `consume_until` = NULL, '
+            . '`budget_mark` = NULL WHERE `id` = :id AND `state` = :from_state AND `consume_token` = :token '
+            . 'AND `consume_until` > :now_a AND `expires_at` > :now_b',
+        );
+        $statement->execute([
+            'to_state' => FlowState::Active->value,
+            'id' => $flowId,
+            'from_state' => FlowState::Consuming->value,
+            'token' => $token,
+            'now_a' => Timestamp::toStorage($now),
+            'now_b' => Timestamp::toStorage($now),
+        ]);
+
+        return $statement->rowCount() === 1;
+    }
+
+    /**
+     * Ends the scope's reservations whose time is over (`consuming` to `consume_unconfirmed`, slot freed),
+     * locking each with `FOR UPDATE SKIP LOCKED`: a reservation a consumer holds is left alone, never waited for.
+     * The caller holds the scope lock.
+     *
+     * @return int The reservations ended.
+     */
+    public function endDueReservations(int $scopeId, DateTimeImmutable $now): int
+    {
+        $ended = 0;
+
+        foreach ($this->lockLiveSkipLocked($scopeId) as $flow) {
+            if ($flow->state === FlowState::Consuming && $flow->consumeUntil !== null && $flow->consumeUntil <= $now && $this->markUnconfirmed($flow->id, $now)) {
+                ++$ended;
+            }
+        }
+
+        return $ended;
+    }
+
+    /**
+     * The highest budget mark among the scope's `consumed` flows, or `null` when none carries one: the pending
+     * budget reset a successful reserved consumption leaves for the next write under the scope lock.
+     */
+    public function highestConsumedMark(int $scopeId): ?int
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT MAX(`budget_mark`) FROM `' . Tables::LEDGER . '` WHERE `scope_id` = :scope_id AND `state` = :consumed',
+        );
+        $statement->execute(['scope_id' => $scopeId, 'consumed' => FlowState::Consumed->value]);
+        $mark = $statement->fetchColumn();
+
+        if ($mark === false || $mark === null) {
+            return null;
+        }
+
+        return is_int($mark) || ctype_digit((string) $mark) ? (int) $mark : throw new RuntimeException('The ledger returned an unexpected mark.');
+    }
+
+    /**
+     * The actor and purpose a flow belongs to, as a plain read, or `null` when the flow or its scope is gone.
+     *
+     * @return array{string, string, string}|null Actor type, actor id, purpose.
+     */
+    public function ownerOf(int $flowId): ?array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT s.`actor_type`, s.`actor_id`, s.`purpose` FROM `' . Tables::LEDGER . '` l JOIN `' . Tables::SCOPES . '` s ON s.`id` = l.`scope_id` WHERE l.`id` = :id',
+        );
+        $statement->execute(['id' => $flowId]);
+        $row = Column::row($statement->fetch(PDO::FETCH_ASSOC));
+
+        return $row === null ? null : [Column::string($row, 'actor_type'), Column::string($row, 'actor_id'), Column::string($row, 'purpose')];
+    }
+
+    /**
      * Invalidates a live flow of any live state, `consuming` included: the flow becomes `invalidated`, releases
      * the slot, is stamped ended and loses any reservation proof. Succeeds only while the flow is still live,
      * so an ended flow is never touched.
