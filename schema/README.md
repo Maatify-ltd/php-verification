@@ -1,12 +1,12 @@
 # Schema
 
-Install assets for `maatify/php-verification`. This stage fixes the **logical names and the state representation** the three approved tables will use. The DDL itself (column types, collation, indexes, `CHECK` constraints) and its tests against a real MariaDB 11.4 arrive in the persistence stage (P2); until then no SQL file ships here and nothing below is an installable schema.
+Install assets for `maatify/php-verification`. [`001_verification_tables.sql`](001_verification_tables.sql) creates the three tables on **MariaDB 11.4** (the only engine verified so far; other engines and versions are qualified in a later stage). The package ships no migration runner: the host applies the file with its own install tooling, once, outside any consumer transaction (MySQL/MariaDB DDL commits implicitly). Every constraint below has a RED/GREEN integration test (`tests/Integration/SchemaConstraintsTest.php`).
 
-The three tables are fixed by the approved design: `verification_codes`, `verification_scopes` and `verification_issuance_ledger`. There is no fourth table and no foreign key or join to any host table.
+The three tables are fixed by the approved design: `verification_codes`, `verification_scopes` and `verification_issuance_ledger`. The physical names carry the standard's `maa_verification_` prefix (`maa_verification_codes`, `maa_verification_scopes`, `maa_verification_issuance_ledger`); the logical names below are the unprefixed ones. There is no fourth table and no relation to any host table.
 
 ## Logical names (reconciled in the public-contract stage)
 
-One name per concept, used by the design, the code and the future DDL. A column listed here may only change through a documented contract change.
+One name per concept, used by the design, the code and the DDL. A column listed here may only change through a documented contract change.
 
 ### `verification_scopes` — one row per `(actor_type, actor_id, purpose)`; the lock point of every operation
 
@@ -64,4 +64,24 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 
 `consume_unconfirmed` is reached only from `consuming`. The database invariant the DDL must enforce is `(state IN ('open','active','consuming')) = (active_slot IS NOT NULL)` together with `UNIQUE(scope_id, active_slot)` and `active_slot` limited to `1` in this contract version.
 
-This directory ships with the distributed artifact so the install path is stable from the first release.
+## Database guarantees (verified on MariaDB 11.4)
+
+| Guarantee | Enforced by |
+|---|---|
+| Identity is byte-exact: `ascii_bin`; `actor_type` and `purpose` match `[a-z][a-z0-9_]*`, `actor_id` matches `[A-Za-z0-9._:-]{1,64}`; widths 32, 64 and 64 | column types and `chk_maa_verification_scopes_actor_type`, `_actor_id`, `_purpose`; unique key `uq_maa_verification_scopes_key` |
+| `failure_base` never exceeds `failure_total` | `chk_maa_verification_scopes_budget` |
+| Only a known state is stored | `chk_maa_verification_ledger_state` |
+| `active_slot` is `1` or `NULL` | `chk_maa_verification_ledger_slot_value` |
+| A live flow holds the slot and a terminal one never does | `chk_maa_verification_ledger_live_holds_slot` |
+| At most one live flow per scope; terminal rows never conflict | `uq_maa_verification_ledger_live_slot` over `(scope_id, active_slot)` |
+| A terminal state carries an end time and a live one does not | `chk_maa_verification_ledger_ended` |
+| Attempts never exceed a limit of at least one | `chk_maa_verification_ledger_attempts` |
+| A flow expires after it starts | `chk_maa_verification_ledger_expiry` |
+| `open` has no code and `active` has one | `chk_maa_verification_ledger_code_link` |
+| Reservation columns come as a pair, and `consuming` carries a token and a budget mark | `chk_maa_verification_ledger_reservation` |
+| A code is a 32-byte fingerprint of a known kind and key version, expiring after issue | `chk_maa_verification_codes_fingerprint`, `_kind`, `_key_version`, `_expiry` |
+| One code per flow, and one flow per code | `uq_maa_verification_codes_flow`, `uq_maa_verification_ledger_code` |
+
+Decisions taken in this stage that go beyond the design text, for review: the physical table prefix; no foreign keys (the design's concurrency evidence used none, and a foreign key adds parent-row locks that evidence does not cover); `DATETIME(6)` UTC columns written from the library's clock; `consume_token` as `VARCHAR(64)`; the fingerprint as a raw 32-byte `VARBINARY(32)` (HMAC-SHA256); and the `ended_at`, `code_link` and `reservation` invariants above.
+
+The state transitions themselves are statements of the repositories (`src/Persistence/`, internal): each is a conditional `UPDATE` naming the state it leaves, and the constraints above make a half-done transition impossible. Reservation transitions are added with the transactional-consume stage.

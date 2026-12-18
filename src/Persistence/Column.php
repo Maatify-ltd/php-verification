@@ -1,0 +1,78 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\Verification\Persistence;
+
+use DateTimeImmutable;
+use RuntimeException;
+
+/**
+ * Typed reads from a fetched row. A value of the wrong shape means the stored data or the schema is not what
+ * the library installed, which is a storage fault, never a caller error.
+ *
+ * @internal
+ */
+final class Column
+{
+    private function __construct() {}
+
+    /** @param array<mixed> $row */
+    public static function int(array $row, string $name): int
+    {
+        $value = self::value($row, $name);
+
+        if (is_int($value)) {
+            return $value;
+        }
+
+        if (is_string($value) && preg_match('/\A(?:0|[1-9]\d{0,18})\z/', $value) === 1 && (string) (int) $value === $value) {
+            return (int) $value;
+        }
+
+        throw self::fault($name);
+    }
+
+    /** @param array<mixed> $row */
+    public static function nullableInt(array $row, string $name): ?int
+    {
+        return self::value($row, $name) === null ? null : self::int($row, $name);
+    }
+
+    /** @param array<mixed> $row */
+    public static function string(array $row, string $name): string
+    {
+        $value = self::value($row, $name);
+
+        return is_string($value) ? $value : throw self::fault($name);
+    }
+
+    /** @param array<mixed> $row */
+    public static function nullableString(array $row, string $name): ?string
+    {
+        return self::value($row, $name) === null ? null : self::string($row, $name);
+    }
+
+    /** @param array<mixed> $row */
+    public static function time(array $row, string $name): DateTimeImmutable
+    {
+        return Timestamp::fromStorage(self::string($row, $name));
+    }
+
+    /** @param array<mixed> $row */
+    public static function nullableTime(array $row, string $name): ?DateTimeImmutable
+    {
+        return self::value($row, $name) === null ? null : self::time($row, $name);
+    }
+
+    /** @param array<mixed> $row */
+    private static function value(array $row, string $name): mixed
+    {
+        return array_key_exists($name, $row) ? $row[$name] : throw self::fault($name);
+    }
+
+    private static function fault(string $name): RuntimeException
+    {
+        return new RuntimeException('Stored column `' . $name . '` is missing or has an unexpected shape.');
+    }
+}

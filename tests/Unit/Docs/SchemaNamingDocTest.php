@@ -62,9 +62,71 @@ final class SchemaNamingDocTest extends TestCase
         }
     }
 
-    public function testNoDdlShipsInThisStage(): void
+    public function testTheShippedDdlUsesEveryDocumentedColumn(): void
     {
-        self::assertSame([], glob(dirname(__DIR__, 3) . '/schema/*.sql') ?: []);
+        $sql = self::ddl();
+        $columns = [];
+        foreach (explode("\n", self::readme()) as $line) {
+            if (preg_match('/^\| ((?:`[a-z_]+`(?:, )?)+) \|/', $line, $match) === 1) {
+                preg_match_all('/`([a-z_]+)`/', $match[1], $names);
+                foreach ($names[1] as $name) {
+                    $columns[$name] = true;
+                }
+            }
+        }
+
+        foreach (array_keys($columns) as $column) {
+            if (in_array($column, ['otp', 'token'], true) || FlowState::tryFrom($column) !== null) {
+                continue;
+            }
+
+            self::assertStringContainsString('`' . $column . '`', $sql, $column);
+        }
+
+        foreach (['id', 'scope_id', 'actor_type', 'actor_id', 'purpose', 'created_at', 'expires_at', 'flow_id'] as $column) {
+            self::assertStringContainsString('`' . $column . '`', $sql, $column);
+        }
+    }
+
+    public function testTheDdlStateListEqualsTheEnumAndItsLiveSetEqualsTheLiveStates(): void
+    {
+        $sql = self::ddl();
+
+        $expected = array_map(static fn(FlowState $s): string => $s->value, FlowState::cases());
+        $liveExpected = array_values(array_map(
+            static fn(FlowState $s): string => $s->value,
+            array_filter(FlowState::cases(), static fn(FlowState $s): bool => $s->isLive()),
+        ));
+        sort($expected);
+        sort($liveExpected);
+
+        self::assertSame($expected, self::sqlList($sql, "/chk_maa_verification_ledger_state` CHECK \\(\\s*`state` IN \\(([^)]*)\\)/"));
+        self::assertSame($liveExpected, self::sqlList($sql, "/live_holds_slot` CHECK \\(\\s*\\(`state` IN \\(([^)]*)\\)\\)/"));
+        self::assertSame(['otp', 'token'], self::sqlList($sql, "/codes_kind` CHECK \\(`kind` IN \\(([^)]*)\\)/"));
+    }
+
+    /**
+     * @return list<string> The sorted quoted values of the first capture group.
+     */
+    private static function sqlList(string $sql, string $pattern): array
+    {
+        $match = [];
+        self::assertSame(1, preg_match($pattern, $sql, $match), $pattern);
+        $values = array_map(static fn(string $v): string => trim($v, " '\n"), explode(',', $match[1] ?? ''));
+        sort($values);
+
+        return $values;
+    }
+
+    public function testTheReadmeIndexesTheShippedFileAndStaysFreeOfDdl(): void
+    {
+        self::assertFileExists(dirname(__DIR__, 3) . '/schema/001_verification_tables.sql');
+        self::assertStringContainsString('001_verification_tables.sql', self::readme());
         self::assertStringNotContainsString('CREATE TABLE', self::readme());
+    }
+
+    private static function ddl(): string
+    {
+        return (string) file_get_contents(dirname(__DIR__, 3) . '/schema/001_verification_tables.sql');
     }
 }
