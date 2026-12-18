@@ -146,6 +146,239 @@ final readonly class FlowRepository
     }
 
     /**
+     * The scope's live flows like {@see self::findLive()}, but locking each row with `FOR UPDATE SKIP LOCKED`: a
+     * row another transaction holds (a consumer's pending reservation) is left out instead of waited for. The
+     * caller holds the scope lock.
+     *
+     * @return list<FlowRow>
+     */
+    public function lockLiveSkipLocked(int $scopeId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT ' . self::COLUMNS . ' FROM `' . Tables::LEDGER . '` '
+            . 'WHERE `scope_id` = :scope_id AND `active_slot` IS NOT NULL ORDER BY `id` ASC FOR UPDATE SKIP LOCKED',
+        );
+        $statement->execute(['scope_id' => $scopeId]);
+
+        $flows = [];
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $flows[] = is_array($row) ? $this->hydrate($row) : throw new RuntimeException('The ledger returned a row of an unexpected shape.');
+        }
+
+        return $flows;
+    }
+
+    /**
+     * Invalidates a live flow of any live state, `consuming` included: the flow becomes `invalidated`, releases
+     * the slot, is stamped ended and loses any reservation proof. Succeeds only while the flow is still live,
+     * so an ended flow is never touched.
+     */
+    public function invalidate(int $flowId, DateTimeImmutable $endedAt): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE `' . Tables::LEDGER . '` SET `state` = :to_state, `active_slot` = NULL, `ended_at` = :ended_at, '
+            . '`consume_token` = NULL, `consume_until` = NULL '
+            . 'WHERE `id` = :id AND `state` IN (:open, :active, :consuming)',
+        );
+        $statement->execute([
+            'to_state' => FlowState::Invalidated->value,
+            'ended_at' => Timestamp::toStorage($endedAt),
+            'id' => $flowId,
+            'open' => FlowState::Open->value,
+            'active' => FlowState::Active->value,
+            'consuming' => FlowState::Consuming->value,
+        ]);
+
+        return $statement->rowCount() === 1;
+    }
+
+    /**
+     * Erases the flows of one scope whose id is above `$afterId`, at most `$limit` candidates, together with their
+     * stored codes, skipping rows another transaction has locked (`FOR UPDATE SKIP LOCKED`) and deleting by
+     * primary key only. The caller holds the scope lock.
+     *
+     * The caller pages forward with the returned highest candidate id, so a page whose rows are all deferred
+     * (a code row locked elsewhere) cannot hide eligible rows behind it.
+     *
+     * @return array{int, int, int} The flows deleted, the highest candidate id read (`$afterId` when none) and
+     *                              the number of candidates read; fewer than `$limit` means the scope has no
+     *                              candidate above that id.
+     */
+    public function eraseBatch(int $scopeId, int $afterId, int $limit): array
+    {
+        $select = $this->pdo->prepare(
+            'SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `scope_id` = :scope_id AND `id` > :after_id ORDER BY `id` ASC LIMIT ' . $limit
+            . ' FOR UPDATE SKIP LOCKED',
+        );
+        $select->execute(['scope_id' => $scopeId, 'after_id' => $afterId]);
+
+        $flowIds = [];
+
+        foreach ($select->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            $flowIds[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The ledger returned an unexpected id.');
+        }
+
+        return [$this->deleteWithCodes($flowIds)[0], $flowIds === [] ? $afterId : max($flowIds), count($flowIds)];
+    }
+
+    /**
+     * Deletes the given flows, which the caller holds locked, after their stored codes, all by primary key.
+     *
+     * The code rows are locked with `FOR UPDATE SKIP LOCKED` first. A flow whose code row another transaction
+     * holds is deferred whole (neither its code nor its ledger entry is deleted), so no half-erased pair is
+     * left and nothing waits.
+     *
+     * @param list<int> $flowIds
+     *
+     * @return array{int, int} The number of flows and the number of stored codes deleted.
+     */
+    public function deleteWithCodes(array $flowIds): array
+    {
+        if ($flowIds === []) {
+            return [0, 0];
+        }
+
+        $marks = implode(', ', array_fill(0, count($flowIds), '?'));
+
+        $existing = $this->pdo->prepare('SELECT `flow_id` FROM `' . Tables::CODES . '` WHERE `flow_id` IN (' . $marks . ')');
+        $existing->execute($flowIds);
+        $withCode = [];
+
+        foreach ($existing->fetchAll(PDO::FETCH_COLUMN) as $flowId) {
+            $withCode[] = is_int($flowId) || (is_string($flowId) && ctype_digit($flowId)) ? (int) $flowId : throw new RuntimeException('The codes table returned an unexpected flow id.');
+        }
+
+        $locked = $this->pdo->prepare('SELECT `id`, `flow_id` FROM `' . Tables::CODES . '` WHERE `flow_id` IN (' . $marks . ') FOR UPDATE SKIP LOCKED');
+        $locked->execute($flowIds);
+        $codeIds = [];
+        $lockedFlows = [];
+
+        foreach ($locked->fetchAll(PDO::FETCH_NUM) as $row) {
+            $pair = is_array($row) ? $row : throw new RuntimeException('The codes table returned a row of an unexpected shape.');
+            $codeId = $pair[0] ?? null;
+            $flowId = $pair[1] ?? null;
+            $codeIds[] = is_int($codeId) || (is_string($codeId) && ctype_digit($codeId)) ? (int) $codeId : throw new RuntimeException('The codes table returned an unexpected id.');
+            $lockedFlows[] = is_int($flowId) || (is_string($flowId) && ctype_digit($flowId)) ? (int) $flowId : throw new RuntimeException('The codes table returned an unexpected flow id.');
+        }
+
+        $deferred = array_diff($withCode, $lockedFlows);
+        $flowIds = array_values(array_diff($flowIds, $deferred));
+
+        if ($flowIds === []) {
+            return [0, 0];
+        }
+
+        $codesDeleted = 0;
+
+        foreach ($codeIds as $codeId) {
+            $delete = $this->pdo->prepare('DELETE FROM `' . Tables::CODES . '` WHERE `id` = ?');
+            $delete->execute([$codeId]);
+            $codesDeleted += $delete->rowCount();
+        }
+
+        $marks = implode(', ', array_fill(0, count($flowIds), '?'));
+        $deleted = $this->pdo->prepare('DELETE FROM `' . Tables::LEDGER . '` WHERE `id` IN (' . $marks . ')');
+        $deleted->execute($flowIds);
+
+        return [$deleted->rowCount(), $codesDeleted];
+    }
+
+    /**
+     * The scopes that hold a live flow whose time is up: an `open` or `active` flow past its expiry, or a
+     * `consuming` flow past its reservation end. Plain read, in scope order, only scopes after `$afterScopeId` so
+     * that a caller pages forward past scopes it could not touch.
+     *
+     * @return list<int>
+     */
+    public function scopesWithDueFlows(DateTimeImmutable $now, int $afterScopeId, int $limit): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT DISTINCT `scope_id` FROM `' . Tables::LEDGER . '` WHERE '
+            . '`scope_id` > :after AND ((`state` IN (:open, :active) AND `expires_at` <= :now_a) OR (`state` = :consuming AND `consume_until` <= :now_b)) '
+            . 'ORDER BY `scope_id` ASC LIMIT ' . $limit,
+        );
+        $statement->execute([
+            'open' => FlowState::Open->value,
+            'active' => FlowState::Active->value,
+            'consuming' => FlowState::Consuming->value,
+            'after' => $afterScopeId,
+            'now_a' => Timestamp::toStorage($now),
+            'now_b' => Timestamp::toStorage($now),
+        ]);
+
+        $ids = [];
+
+        foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The ledger returned an unexpected id.');
+        }
+
+        return $ids;
+    }
+
+    /**
+     * A reserved flow whose reservation ended: `consuming` becomes `consume_unconfirmed`, releasing the slot. It
+     * succeeds only while the flow is still `consuming` and its reservation is over.
+     */
+    public function markUnconfirmed(int $flowId, DateTimeImmutable $now): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE `' . Tables::LEDGER . '` SET `state` = :to_state, `active_slot` = NULL, `ended_at` = :ended_at, '
+            . '`consume_token` = NULL, `consume_until` = NULL '
+            . 'WHERE `id` = :id AND `state` = :consuming AND `consume_until` <= :now',
+        );
+        $statement->execute([
+            'to_state' => FlowState::ConsumeUnconfirmed->value,
+            'ended_at' => Timestamp::toStorage($now),
+            'id' => $flowId,
+            'consuming' => FlowState::Consuming->value,
+            'now' => Timestamp::toStorage($now),
+        ]);
+
+        return $statement->rowCount() === 1;
+    }
+
+    /**
+     * Locks, skipping rows another transaction holds, up to `$limit` ended flows old enough to delete: terminal,
+     * created before `$createdBefore`, and (for `consumed`) with no pending budget reset left, that is a
+     * `budget_mark` that is `NULL` or already at or below the scope's `failure_base`. Locks only ledger rows.
+     * Only ids after `$afterId` are taken, so that a caller pages forward past candidates it had to defer.
+     *
+     * @return list<int>
+     */
+    public function lockPurgeable(DateTimeImmutable $createdBefore, int $afterId, int $limit): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT l.`id` FROM `' . Tables::LEDGER . '` l WHERE l.`id` > :after AND l.`active_slot` IS NULL AND l.`created_at` < :created_before '
+            . 'AND (l.`state` <> :consumed OR l.`budget_mark` IS NULL OR l.`budget_mark` <= '
+            . '(SELECT s.`failure_base` FROM `' . Tables::SCOPES . '` s WHERE s.`id` = l.`scope_id`)) '
+            . 'ORDER BY l.`id` ASC LIMIT ' . $limit . ' FOR UPDATE SKIP LOCKED',
+        );
+        $statement->execute([
+            'after' => $afterId,
+            'created_before' => Timestamp::toStorage($createdBefore),
+            'consumed' => FlowState::Consumed->value,
+        ]);
+
+        $ids = [];
+
+        foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The ledger returned an unexpected id.');
+        }
+
+        return $ids;
+    }
+
+    /** How many ledger rows the scope still has, in any state; the plain read of a caller holding the scope lock. */
+    public function countFor(int $scopeId): int
+    {
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM `' . Tables::LEDGER . '` WHERE `scope_id` = :scope_id');
+        $statement->execute(['scope_id' => $scopeId]);
+        $count = $statement->fetchColumn();
+
+        return is_int($count) || (is_string($count) && ctype_digit($count)) ? (int) $count : throw new RuntimeException('The ledger returned an unexpected count.');
+    }
+
+    /**
      * The scope's ledger entries created after `$since`, oldest first, in any state: the input of the cooldown
      * ladder and the floor.
      *

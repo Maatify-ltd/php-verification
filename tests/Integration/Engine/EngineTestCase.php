@@ -6,6 +6,7 @@ namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
+use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Engine\CoreVerificationService;
 use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Persistence\Tables;
@@ -68,6 +69,7 @@ abstract class EngineTestCase extends TestCase
         ?HashKeyProviderInterface $keys = null,
         ?IssuanceThrottleInterface $throttle = null,
         ?PDO $pdo = null,
+        ?VerificationReadCacheInterface $cache = null,
     ): CoreVerificationService {
         return new CoreVerificationService(
             $pdo ?? $this->pdo,
@@ -75,6 +77,7 @@ abstract class EngineTestCase extends TestCase
             $keys ?? StaticKeys::single(),
             $this->clock,
             $throttle,
+            cache: $cache,
         );
     }
 
@@ -89,6 +92,69 @@ abstract class EngineTestCase extends TestCase
         $this->holders[] = $holder;
         $holder->beginTransaction();
         $locked = $holder->query('SELECT * FROM `' . Tables::SCOPES . '` FOR UPDATE');
+        self::assertNotFalse($locked);
+        $locked->fetchAll();
+
+        return $holder;
+    }
+
+    /**
+     * A second connection standing for a consumer: it holds one flow row locked inside an open transaction, so
+     * an operation that touches the row waits for it (or skips it). Rolled back in `tearDown` at the latest.
+     */
+    protected function holdFlowLock(int $flowId): PDO
+    {
+        $holder = IntegrationDatabase::connect();
+        $this->holders[] = $holder;
+        $holder->beginTransaction();
+        $locked = $holder->query('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $flowId . ' FOR UPDATE');
+        self::assertNotFalse($locked);
+        $locked->fetchAll();
+
+        return $holder;
+    }
+
+    /** A consumer holding one stored code row locked while the flow row and the scope stay free. */
+    protected function holdCodeLock(int $flowId): PDO
+    {
+        $holder = IntegrationDatabase::connect();
+        $this->holders[] = $holder;
+        $holder->beginTransaction();
+        $locked = $holder->query('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ' . $flowId . ' FOR UPDATE');
+        self::assertNotFalse($locked);
+        self::assertCount(1, $locked->fetchAll(), 'The witness must really hold a code row.');
+
+        return $holder;
+    }
+
+    /**
+     * A second connection holding the code rows of the given flows locked, whose ledger rows stay free.
+     *
+     * @param list<int> $flowIds
+     */
+    protected function holdCodeLocks(array $flowIds): PDO
+    {
+        $holder = IntegrationDatabase::connect();
+        $this->holders[] = $holder;
+        $holder->beginTransaction();
+        // One equality lock per row: an IN-list over many values can scan, and so lock, the whole table.
+        $statement = $holder->prepare('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ? FOR UPDATE');
+
+        foreach ($flowIds as $flowId) {
+            $statement->execute([$flowId]);
+            self::assertCount(1, $statement->fetchAll(), 'The witness must really hold the code row.');
+        }
+
+        return $holder;
+    }
+
+    /** A second connection holding exactly one scope row locked. */
+    protected function holdOneScopeLock(int $scopeId): PDO
+    {
+        $holder = IntegrationDatabase::connect();
+        $this->holders[] = $holder;
+        $holder->beginTransaction();
+        $locked = $holder->query('SELECT `id` FROM `' . Tables::SCOPES . '` WHERE `id` = ' . $scopeId . ' FOR UPDATE');
         self::assertNotFalse($locked);
         $locked->fetchAll();
 

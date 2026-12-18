@@ -1,6 +1,6 @@
 {
     "name": "maatify/php-verification",
-    "description": "Reusable PHP library for one-time verification flows (codes, scopes, issuance ledger) with a MariaDB-backed schema. Staged build: contract, schema and the core engine (ImmediateConsume); other operations pending.",
+    "description": "Reusable PHP library for one-time verification flows (codes, scopes, issuance ledger) with a MariaDB-backed schema. Staged build: contract, schema, the core engine (ImmediateConsume), invalidation, erasure and purge; TransactionalConsume pending.",
     "keywords": [
         "verification",
         "otp",

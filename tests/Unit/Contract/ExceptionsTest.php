@@ -21,6 +21,7 @@ use Maatify\Verification\Exception\NoActiveTransactionException;
 use Maatify\Verification\Exception\PolicyNotRegisteredException;
 use Maatify\Verification\Exception\ReleaseNotAllowedException;
 use Maatify\Verification\Exception\ReservationExpiredException;
+use Maatify\Verification\Exception\RetentionTooShortException;
 use Maatify\Verification\Exception\ReservationSupersededException;
 use Maatify\Verification\Exception\UnsupportedPolicyException;
 use Maatify\Verification\Exception\VerificationAttemptsExhaustedException;
@@ -53,6 +54,7 @@ final class ExceptionsTest extends TestCase
         NoActiveTransactionException::class => ['category' => ErrorCategoryEnum::BUSINESS_RULE, 'status' => 422],
         ReservationSupersededException::class => ['category' => ErrorCategoryEnum::CONFLICT, 'status' => 409],
         ReservationExpiredException::class => ['category' => ErrorCategoryEnum::CONFLICT, 'status' => 409],
+        RetentionTooShortException::class => ['category' => ErrorCategoryEnum::BUSINESS_RULE, 'status' => 422],
         FlowInvalidatedException::class => ['category' => ErrorCategoryEnum::CONFLICT, 'status' => 409],
         FlowExhaustedException::class => ['category' => ErrorCategoryEnum::CONFLICT, 'status' => 409],
         FlowAlreadyMaterializedException::class => ['category' => ErrorCategoryEnum::CONFLICT, 'status' => 409],
