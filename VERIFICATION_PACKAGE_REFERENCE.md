@@ -10,20 +10,20 @@ A reusable PHP library for one-time verification flows built on a generic actor 
 
 | Area | State | Filled by |
 |---|---|---|
-| Public contract: operations, value objects, policy, results, enums, exceptions, extension points | **Declared** (interfaces and types, pinned by `PublicSurfaceTest`); not published, not exposed to any consumer, not a supported commitment | P1 |
+| Public contract: operations, value objects, policy, results, enums, exceptions, extension points | **Declared and installable** as public symbols (autoloaded from an installed package and consumed by the CVH); signatures frozen at the interface level by `PublicSurfaceTest` for gate G1 review. **Provisional, unreleased**: no supported release exists and there is no compatibility commitment | P1 |
 | Schema: logical names and the `consume_unconfirmed` state | **Reconciled** in [`schema/README.md`](schema/README.md); no DDL | P1 |
 | Schema DDL, repositories, constraints | Not defined | P2 |
 | Behavior of the operations (flows, cooldown ladder, guess budget, consume modes) | **Not implemented** | P3–P5 |
 | Optional Redis read cache adapters | Not implemented | P6 |
 | Runtime security and Host responsibilities | Not defined | P7 |
 
-The contract fixes the shape and the documented semantics so the engine can be built against it. It is unpublished and unexposed, so no compatibility commitment exists yet; the applicability of the public-contract evolution rules is reconciled at the first supported or available contract and is not assumed here.
+The contract fixes the shape and the documented semantics so the engine can be built against it. Three things are kept distinct: (1) the symbols are **available and installable** now, which is why the CVH proves their loading and consumability; (2) the contract is **provisional and unreleased**: it is declared to no consumer as supported, and no silent or retroactive reclassification applies (Package Building §3, `PROVISIONAL_EXPOSURE` terminology); (3) **gate G1** is the review that freezes the interface shape for the build, not a release or a compatibility commitment. The pinned Public Contract Evolution rules are applied as they become applicable at the first supported release; no separate compatibility policy is invented here.
 
 ## Requirements
 
 - PHP `^8.4`; `ext-pdo` and `ext-pdo_mysql`.
 - Primary database: MariaDB 11.4 (verified in CI as an environment capability).
-- Declared dependencies: `maatify/exceptions` (consumed now: every exception extends its hierarchy), `maatify/php-persistence`, `maatify/shared-common`, `psr/log` (declared, **not consumed by package code yet**; they are consumed when the engine that needs them exists, and a dependency with no runtime reason is removed then). `maatify/shared-common` (`ClockInterface`) is not referenced by any contract type: the clock is injected where the engine is constructed (P3), where its consumption is first proven.
+- Declared dependencies: `maatify/exceptions` (consumed now: every exception extends its hierarchy), `maatify/php-persistence`, `maatify/shared-common`, `psr/log` (declared, **not consumed by package code yet**; they are consumed when the engine that needs them exists, and a dependency with no runtime reason is removed then). `maatify/shared-common` (`ClockInterface`) is not referenced by any contract type: the plan lists it as a P1 type, but its runtime consumption is deferred to the engine's construction (P3, plan §3), where it is first proven; no placeholder import is added.
 
 ## Public contract
 
@@ -43,14 +43,14 @@ A verification flow is the unit managed for one scope `(actor type, actor id, pu
 | `releaseConsumption(ConsumeReservation)` | `bool` | `Library` only | P5 |
 | `inspect(ActorKey, VerificationPurpose, ReadConsistency)` | `FlowView` | read | P3 (`Fresh`), P6 (`Cached`) |
 | `releaseIssuance(IssuedCode, TransactionOwnership)` | `bool` | `Library` (default) or `Consumer` | P3 |
-| `invalidateAllFor(ActorKey, ?VerificationPurpose, TransactionOwnership)` | `InvalidationReport` (flows invalidated, cache cleanup status) | `Library` (default) or `Consumer` | P3 |
-| `eraseActor(ActorKey)` | `ErasureReport` | `Library` only | P3 |
+| `invalidateAllFor(ActorKey, ?VerificationPurpose, TransactionOwnership)` | `InvalidationReport` (flows invalidated, cache cleanup status) | `Library` (default) or `Consumer` | P4 |
+| `eraseActor(ActorKey)` | `ErasureReport` | `Library` only | P4 |
 
 The full semantics (failure model, charging rules, neutrality, ownership) are in the DocBlocks of the interface; the design in [`docs/design.md`](docs/design.md) §3 is the rationale.
 
 ### Value types
 
-- `ActorType` (`[a-z][a-z0-9_]*`, at most 32 bytes), `VerificationPurpose` (same pattern, at most 64 bytes), `ActorKey` (type plus an id matching `[A-Za-z0-9._:-]{1,64}`), `FlowId` (positive integer). Comparison is byte-exact and case-sensitive; nothing is normalized silently. `ActorKey::canonical()` is the length-prefixed form `v1:<len(type)>:<type>:<len(id)>:<id>` that is unambiguous across actors.
+- `ActorKeyFactory` (D11 default resolution, see below), `ActorType` (`[a-z][a-z0-9_]*`, at most 32 bytes), `VerificationPurpose` (same pattern, at most 64 bytes), `ActorKey` (type plus an id matching `[A-Za-z0-9._:-]{1,64}`), `FlowId` (positive integer). Comparison is byte-exact and case-sensitive; nothing is normalized silently. `ActorKey::canonical()` is the length-prefixed form `v1:<len(type)>:<type>:<len(id)>:<id>` that is unambiguous across actors.
 - `VerificationPolicy` (immutable, validated on construction) and `VerificationPolicyRegistry` keyed by `(actor type, purpose)`; an unregistered pair fails closed. The constructor refuses a policy that would cancel a protection (descending or empty cooldown ladder, a ladder step over 900 seconds, a cooldown window shorter than the ladder, a budget below the attempt limit, a release allowance on an eligibility-neutral policy, a live-flow limit other than 1).
 
 ### Results and enums
@@ -72,7 +72,7 @@ All extend the `maatify/exceptions` hierarchy and implement `VerificationExcepti
 
 | Family | Exceptions |
 |---|---|
-| Format and policy | `InvalidIdentifierException`, `InvalidPolicyException`, `UnsupportedPolicyException`, `PolicyNotRegisteredException` |
+| Format and policy | `ActorTypeRequiredException`, `InvalidIdentifierException`, `InvalidPolicyException`, `UnsupportedPolicyException`, `PolicyNotRegisteredException` |
 | Verification outcome | `InvalidVerificationCodeException`, `VerificationCodeExpiredException`, `VerificationAttemptsExhaustedException`, `VerificationBudgetExhaustedException` (with `retryAfterSeconds`), `FlowIdRequiredException` (reserved) |
 | Throttle | `VerificationRateLimitedException` (with `retryAfterSeconds`) |
 | Flow state | `ConsumptionNotReservedException`, `ReservationSupersededException`, `ReservationExpiredException`, `FlowInvalidatedException`, `FlowExhaustedException`, `FlowAlreadyMaterializedException`, `ReleaseNotAllowedException` |
@@ -81,7 +81,7 @@ All extend the `maatify/exceptions` hierarchy and implement `VerificationExcepti
 
 ### Not decided in this stage
 
-The design (D11) allows a configurable default actor type resolved by the service before the core, with a fail-closed exception when neither a type nor a default exists. Every operation here takes an explicit `ActorKey`, so that configuration and its exception belong to the service implementation (P3) and are **not part of this declared contract**; the contract is therefore provisional on that point and no consumer should depend on a default type yet. The fingerprint scheme is defined by the stage that implements it (P3).
+**Default actor type (D11), decided at this stage.** The service entrypoint stays explicit: every operation takes an `ActorKey`, so the core always works with an explicit type and a stored row always carries its type. The optional default is applied by one pure resolver, `ActorKeyFactory::make($actorId, ?ActorType)`, which fails closed with `ActorTypeRequiredException` when no type and no default exist, and (when given the policy registry) refuses a default that no policy registers. It is not a second engine and reads or writes nothing. The default is safe only when all consumers share one id space. The fingerprint scheme is defined by the stage that implements it (P3).
 
 ## Verification of the contract
 

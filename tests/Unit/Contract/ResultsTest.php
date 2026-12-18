@@ -172,6 +172,11 @@ final class ResultsTest extends TestCase
         self::assertFalse((new FlowView([], false, $now))->isLive());
         self::assertTrue((new FlowView([$flow], false, null))->isLive());
         self::assertTrue(self::refuses(static fn() => new FlowView([$flow, $flow], false, null)));
+        self::assertTrue(self::refuses(static fn() => new FlowView(['not-a-live-flow'], false, null)));
+        self::assertTrue(self::refuses(static fn() => new FlowView([new \stdClass()], false, null)));
+        self::assertTrue(self::refuses(static fn() => new FlowView([7 => $flow], false, null)));
+        self::assertTrue(self::refuses(static fn() => new FlowView(['a' => $flow], false, null)));
+        self::assertSame([$flow], (new FlowView([$flow], false, null))->liveFlows);
         self::assertTrue(self::refuses(static fn() => new LiveFlow(new FlowId(2), $now, -1)));
     }
 

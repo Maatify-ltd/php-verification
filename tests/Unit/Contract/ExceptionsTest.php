@@ -8,6 +8,7 @@ use Maatify\Exceptions\Contracts\ApiAwareExceptionInterface;
 use Maatify\Exceptions\Enum\ErrorCategoryEnum;
 use Maatify\Exceptions\Exception\MaatifyException;
 use Maatify\Verification\Exception\ActiveTransactionException;
+use Maatify\Verification\Exception\ActorTypeRequiredException;
 use Maatify\Verification\Exception\ConsumptionNotReservedException;
 use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
 use Maatify\Verification\Exception\FlowExhaustedException;
@@ -38,6 +39,7 @@ final class ExceptionsTest extends TestCase
 {
     /** @var array<class-string<MaatifyException>, array{category: ErrorCategoryEnum, status: int}> */
     private const EXPECTED = [
+        ActorTypeRequiredException::class => ['category' => ErrorCategoryEnum::BUSINESS_RULE, 'status' => 422],
         InvalidIdentifierException::class => ['category' => ErrorCategoryEnum::VALIDATION, 'status' => 400],
         InvalidPolicyException::class => ['category' => ErrorCategoryEnum::VALIDATION, 'status' => 400],
         UnsupportedPolicyException::class => ['category' => ErrorCategoryEnum::UNSUPPORTED, 'status' => 409],

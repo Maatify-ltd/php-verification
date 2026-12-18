@@ -98,7 +98,9 @@ use Maatify\Verification\Exception\VerificationRateLimitedException;
 use Maatify\Verification\Policy\VerificationPolicy;
 use Maatify\Verification\Policy\VerificationPolicyRegistry;
 use Maatify\Verification\Result\IssuedCode;
+use Maatify\Verification\Exception\ActorTypeRequiredException;
 use Maatify\Verification\Value\ActorKey;
+use Maatify\Verification\Value\ActorKeyFactory;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\FlowId;
 use Maatify\Verification\Value\VerificationPurpose;
@@ -195,6 +197,15 @@ try {
     check(false, 'a policy with a cooldown window shorter than its ladder is refused');
 } catch (InvalidPolicyException) {
     check(true, 'a policy with a cooldown window shorter than its ladder is refused');
+}
+
+// The optional default actor type resolves to an explicit key; with none it fails closed.
+check((new ActorKeyFactory(new ActorType('customer')))->make('42')->canonical() === 'v1:8:customer:2:42', 'a default actor type resolves to an explicit actor key');
+try {
+    (new ActorKeyFactory())->make('42');
+    check(false, 'no actor type and no default fails closed');
+} catch (ActorTypeRequiredException) {
+    check(true, 'no actor type and no default fails closed');
 }
 
 // A raw code never leaves an issued code through serialization.

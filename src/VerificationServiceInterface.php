@@ -216,7 +216,9 @@ interface VerificationServiceInterface
      * The flow keeps its slot. The database, not the consumer's claim, decides: it succeeds only if the flow is
      * still `consuming` under this reservation and still valid (not invalidated, expired or superseded, and
      * before `consumeUntil`). A flow that was consumed, or whose outcome cannot be established, is never
-     * restored.
+     * restored. The restoration is justified only when the consumption and the consumer's functional effect were
+     * in the same database transaction (design D20); an exception reaching the consumer does not by itself prove
+     * the rollback, and the library cannot verify that the effect shared the transaction.
      *
      * @param ConsumeReservation $reservation The reservation returned by `verify`; kept out of stack traces.
      *

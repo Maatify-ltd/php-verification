@@ -18,20 +18,39 @@ use LogicException;
  */
 final readonly class FlowView
 {
+    /** @var list<LiveFlow> */
+    public array $liveFlows;
+
     /**
-     * @param list<LiveFlow> $liveFlows The live flows, oldest first; empty when none; at most one in this version.
+     * @param array<mixed> $liveFlows The live flows, oldest first; empty when none; at most one in this version.
      * @param bool $exhausted Whether the scope's shared guess budget is currently exhausted.
      * @param DateTimeImmutable|null $nextStartAllowedAt Earliest time a new flow can start, or `null` when one can
      *                                                   start now.
      */
     public function __construct(
-        public array $liveFlows,
+        array $liveFlows,
         public bool $exhausted,
         public ?DateTimeImmutable $nextStartAllowedAt,
     ) {
+        if (!array_is_list($liveFlows)) {
+            throw new LogicException('Live flows must be a dense list.');
+        }
+
+        $validated = [];
+
+        foreach ($liveFlows as $flow) {
+            if (!$flow instanceof LiveFlow) {
+                throw new LogicException('Every live flow must be a LiveFlow.');
+            }
+
+            $validated[] = $flow;
+        }
+
         if (count($liveFlows) > 1) {
             throw new LogicException('This contract version allows at most one live flow.');
         }
+
+        $this->liveFlows = $validated;
     }
 
     /**
