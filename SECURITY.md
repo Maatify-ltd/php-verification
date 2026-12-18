@@ -5,7 +5,7 @@
 
 ## Supported versions
 
-`maatify/php-verification` is in foundation and is not published. It has no public API yet, no supported Stable release line, and no release candidate.
+`maatify/php-verification` is in foundation and is not published. Its public contract is declared (interfaces and types only) with no implementation, and it has no supported Stable release line and no release candidate.
 
 ## Reporting a vulnerability
 

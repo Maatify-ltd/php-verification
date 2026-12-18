@@ -2,7 +2,7 @@
 
 مكتبة PHP مستقلة لإصدار رموز التحقق (OTP/Tokens) والتحقق منها بنموذج actors عام `(actor_type, actor_id)`.
 
-**الحالة:** قيد التأسيس (P0). لا إصدار ولا نشر؛ الواجهة غير مثبّتة بعد.
+**الحالة:** بناء مرحلي. P0 (التأسيس) مقبولة كأساس؛ P1 (العقد العام: واجهات وأنواع فقط) قيد المراجعة. **لا محرك ولا schema بعد**، ولا إصدار ولا نشر، والعقد غير مدعوم ولا يُعتمد عليه قبل بوابة G1 وأول إصدار.
 
 ## Development
 
@@ -18,7 +18,7 @@
 | `composer analyse` | PHPStan max على الشجرة المحلولة | tests |
 | `composer test:unit` | اختبارات Unit (بما فيها تبنّي المعايير وسجلات القرارات) | tests |
 | `composer test:integration` | MariaDB 11.4 حقيقي عبر Docker Compose (تأهيل البيئة: InnoDB وCHECK وcollation ثنائي وSKIP LOCKED)، مرتين مع فحص عدم بقاء مخلفات | tests |
-| `composer verify:consumer` | Consumer Verification Harness من حالتين نظيفتين: تثبيت الحزمة كاعتمادية، autoload الإنتاج، حدّ قاعدة البيانات (مرحلة حدّ التثبيت) | tests |
+| `composer verify:consumer` | Consumer Verification Harness من حالتين نظيفتين: تثبيت الحزمة كاعتمادية، autoload الإنتاج، حدّ قاعدة البيانات، وتحميل العقد العام واستهلاكه وتنفيذ نقاط توسعته من خارج الحزمة (لا سلوك محرك) | tests |
 | `scripts/lint-workflows.sh .github/workflows` | فحص ملفات الـ workflows | workflow-lint |
 
-سير عمل الـ CVH عبر الواجهة العامة وتنفيذ الأمثلة يُضافان مع العقد العام والمحرك (P1/P3)، ولا يُدّعيان قبل وجودهما. المرجع الهيكلي: [`VERIFICATION_PACKAGE_REFERENCE.md`](VERIFICATION_PACKAGE_REFERENCE.md).
+سير عمل الـ CVH الواقعي (تخزين ونتيجة قابلة للرصد) وتنفيذ الأمثلة يُضافان مع المحرك (P3)، ولا يُدّعيان قبل وجودهما. مرجع العقد: [`VERIFICATION_PACKAGE_REFERENCE.md`](VERIFICATION_PACKAGE_REFERENCE.md).

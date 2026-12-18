@@ -1,8 +1,8 @@
 # Standalone verification for maatify/php-verification (CI_WORKFLOW_STANDARD 10.2.0).
-# Foundation stage: Integration verifies the MariaDB 11.4 environment and the
-# Consumer Verification Harness verifies the installation boundary. Schema,
-# public-API workflow and example execution are added with the stages that
-# create them.
+# Staged build: Integration verifies the MariaDB 11.4 environment and the
+# Consumer Verification Harness verifies the installation boundary and the
+# public contract from outside the package. Schema, engine workflow and
+# example execution are added with the stages that create them.
 #
 # Runs from a complete Git checkout of this standalone repository (including
 # its pinned governance assets, which are excluded from distributed consumer
