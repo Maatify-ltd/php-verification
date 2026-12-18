@@ -1,6 +1,6 @@
 # Package Reference — maatify/php-verification
 
-> **Status: public contract declared, no implementation.** This reference describes the interfaces, types and documented semantics that exist in `src/`. Nothing here is a behavior a consumer can rely on yet: there is no engine, no schema DDL and no release. Each operation is marked below with the stage that will implement it; a behavior is documented as working only after that stage proves it.
+> **Status: public contract declared and schema defined; no engine.** This reference describes the interfaces, types and documented semantics that exist in `src/`. Nothing here is a behavior a consumer can rely on yet: there is no engine and no release. The schema DDL exists (see the status table) and is verified only for its constraints. Each operation is marked below with the stage that will implement it; a behavior is documented as working only after that stage proves it.
 
 ## Scope
 
@@ -11,8 +11,9 @@ A reusable PHP library for one-time verification flows built on a generic actor 
 | Area | State | Filled by |
 |---|---|---|
 | Public contract: operations, value objects, policy, results, enums, exceptions, extension points | **Declared and installable** as public symbols (autoloaded from an installed package and consumed by the CVH); signatures frozen at the interface level by `PublicSurfaceTest` for gate G1 review. **Provisional, unreleased**: no supported release exists and there is no compatibility commitment | P1 |
-| Schema: logical names and the `consume_unconfirmed` state | **Reconciled** in [`schema/README.md`](schema/README.md); no DDL | P1 |
-| Schema DDL, repositories, constraints | Not defined | P2 |
+| Schema: logical names and the `consume_unconfirmed` state | **Reconciled** in [`schema/README.md`](schema/README.md) | P1 |
+| Schema DDL and constraints (`schema/001_verification_tables.sql`) | **Defined and verified on MariaDB 11.4**: every constraint has a RED and a GREEN integration test; applied by the host, no migration runner; other engines not claimed | P2 |
+| Repositories (`src/Persistence/`, `@internal`): named PDO SQL for scopes, flows and codes | **Defined and verified** as storage primitives only (conditional transitions, scope lock, typed reads); they are not public API and carry no flow logic | P2 |
 | Behavior of the operations (flows, cooldown ladder, guess budget, consume modes) | **Not implemented** | P3–P5 |
 | Optional Redis read cache adapters | Not implemented | P6 |
 | Runtime security and Host responsibilities | Not defined | P7 |

@@ -1,0 +1,77 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\Verification\Persistence;
+
+use DateTimeImmutable;
+use Maatify\Verification\Enum\CodeKind;
+use PDO;
+
+/**
+ * Named SQL over `verification_codes`: the stored fingerprint, bound to one flow.
+ *
+ * Only fingerprints are stored; the raw code never reaches this class. Storage failures propagate as the
+ * original `PDOException`; transactions belong to the caller.
+ *
+ * @internal
+ */
+final readonly class CodeRepository
+{
+    public function __construct(private PDO $pdo)
+    {
+        Connection::requireExceptionMode($pdo);
+    }
+
+    /**
+     * Stores the fingerprint of the code issued for a flow and returns the code row id. A second code for the
+     * same flow raises the original duplicate-key `PDOException`.
+     */
+    public function insert(
+        int $flowId,
+        #[\SensitiveParameter]
+        string $fingerprint,
+        CodeKind $kind,
+        int $keyVersion,
+        DateTimeImmutable $createdAt,
+        DateTimeImmutable $expiresAt,
+    ): int {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO `' . Tables::CODES . '` (`flow_id`, `fingerprint`, `kind`, `key_version`, `created_at`, `expires_at`) '
+            . 'VALUES (:flow_id, :fingerprint, :kind, :key_version, :created_at, :expires_at)',
+        );
+        $statement->bindValue(':flow_id', $flowId, PDO::PARAM_INT);
+        $statement->bindValue(':fingerprint', $fingerprint, PDO::PARAM_LOB);
+        $statement->bindValue(':kind', $kind->value);
+        $statement->bindValue(':key_version', $keyVersion, PDO::PARAM_INT);
+        $statement->bindValue(':created_at', Timestamp::toStorage($createdAt));
+        $statement->bindValue(':expires_at', Timestamp::toStorage($expiresAt));
+        $statement->execute();
+
+        return Connection::insertedId($this->pdo);
+    }
+
+    public function findByFlow(int $flowId): ?CodeRow
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT `id`, `flow_id`, `fingerprint`, `kind`, `key_version`, `created_at`, `expires_at` '
+            . 'FROM `' . Tables::CODES . '` WHERE `flow_id` = :flow_id',
+        );
+        $statement->execute(['flow_id' => $flowId]);
+        $row = Column::row($statement->fetch(PDO::FETCH_ASSOC));
+
+        if ($row === null) {
+            return null;
+        }
+
+        return new CodeRow(
+            Column::int($row, 'id'),
+            Column::int($row, 'flow_id'),
+            Column::string($row, 'fingerprint'),
+            CodeKind::from(Column::string($row, 'kind')),
+            Column::int($row, 'key_version'),
+            Column::time($row, 'created_at'),
+            Column::time($row, 'expires_at'),
+        );
+    }
+}
