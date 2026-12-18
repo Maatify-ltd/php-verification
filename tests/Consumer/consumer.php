@@ -2,15 +2,17 @@
 
 declare(strict_types=1);
 
-// Consumer Verification Harness, installation-boundary stage (P0).
+// Consumer Verification Harness, installation-boundary and public-contract stage (P0, P1).
 //
 // Runs in a clean consumer project that installed maatify/php-verification as a
 // Composer dependency (scripts/verify-consumer.sh). Only the Composer
 // autoloader is used; nothing is required from the package's src/, autoload-dev
-// or test bootstrap. The package has no public API yet, so this stage proves the
-// installation boundary and the real database boundary only. The realistic
-// public-API workflow is added together with the public contract and engine
-// (P1/P3); this file is not evidence of that workflow.
+// or test bootstrap. It proves the installation boundary, the real database
+// boundary, and that the public contract (interfaces, value objects, policy,
+// exceptions) loads through the production autoloader and can be consumed and
+// implemented from outside the package. No engine exists yet: nothing here is
+// evidence of a behavioral workflow (flows, storage, cooldown, budget); that
+// workflow is added with the core engine (P3).
 
 use Composer\InstalledVersions;
 
@@ -80,4 +82,140 @@ check(!class_exists('Maatify\\Verification\\Tests\\Support\\ProcessRunner', true
 $versionStatement = $pdo->query('SELECT VERSION()');
 $version = $versionStatement === false ? '' : (string) $versionStatement->fetchColumn();
 check(str_starts_with($version, '11.4.'), 'real database boundary reachable: MariaDB ' . $version);
-echo 'Consumer installation-boundary workflow completed.' . PHP_EOL;
+
+// ---- Public contract consumed from outside the package (P1) -------------------------------------
+
+use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
+use Maatify\Verification\Contract\HashKeyProviderInterface;
+use Maatify\Verification\Contract\IssuanceThrottleInterface;
+use Maatify\Verification\Enum\CodeKind;
+use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Exception\InvalidPolicyException;
+use Maatify\Verification\Exception\PolicyNotRegisteredException;
+use Maatify\Verification\Exception\VerificationExceptionInterface;
+use Maatify\Verification\Exception\VerificationKeyUnavailableException;
+use Maatify\Verification\Exception\VerificationRateLimitedException;
+use Maatify\Verification\Policy\VerificationPolicy;
+use Maatify\Verification\Policy\VerificationPolicyRegistry;
+use Maatify\Verification\Result\IssuedCode;
+use Maatify\Verification\Exception\ActorTypeRequiredException;
+use Maatify\Verification\Value\ActorKey;
+use Maatify\Verification\Value\ActorKeyFactory;
+use Maatify\Verification\Value\ActorType;
+use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\VerificationServiceInterface;
+
+foreach ([
+    VerificationServiceInterface::class,
+    IssuanceThrottleInterface::class,
+    ErasableIssuanceThrottleInterface::class,
+    HashKeyProviderInterface::class,
+    ActorKey::class,
+    VerificationPolicy::class,
+    IssuedCode::class,
+    FlowState::class,
+] as $contractType) {
+    $reflection = new ReflectionClass($contractType);
+    check(
+        is_string($path) && str_starts_with((string) $reflection->getFileName(), realpath($path) . '/src/'),
+        'contract type loads from the installed package through the production autoloader: ' . $reflection->getShortName(),
+    );
+}
+check(count((new ReflectionClass(VerificationServiceInterface::class))->getMethods()) === 10, 'the service exposes the ten operations');
+
+// A consumer-supplied throttle and key provider implement the published interfaces.
+$throttle = new class implements ErasableIssuanceThrottleInterface {
+    public int $erased = 0;
+
+    public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
+    {
+        throw new VerificationRateLimitedException(30);
+    }
+
+    public function eraseActor(ActorType $actorType, string $actorId): void
+    {
+        ++$this->erased;
+    }
+};
+$keys = new class implements HashKeyProviderInterface {
+    public function currentKeyVersion(): int
+    {
+        return 1;
+    }
+
+    public function masterKey(int $keyVersion): string
+    {
+        return $keyVersion === 1 ? str_repeat("\x01", self::MIN_KEY_BYTES) : throw new VerificationKeyUnavailableException();
+    }
+};
+
+$actor = new ActorKey(new ActorType('customer'), '42');
+$purpose = new VerificationPurpose('email_verification');
+try {
+    $throttle->assertAllowed($actor->type, $actor->id, $purpose);
+    check(false, 'a refusing throttle throws');
+} catch (VerificationExceptionInterface $refusal) {
+    check(
+        $refusal instanceof VerificationRateLimitedException && $refusal->retryAfterSeconds === 30
+            && $refusal->getHttpStatus() === 429,
+        'a throttle refusal is a library exception carrying retryAfterSeconds and its HTTP status',
+    );
+}
+$throttle->eraseActor($actor->type, $actor->id);
+check($throttle->erased === 1 && strlen($keys->masterKey($keys->currentKeyVersion())) === 32, 'consumer implementations of the extension points run');
+try {
+    $keys->masterKey(2);
+    check(false, 'a withdrawn key version throws');
+} catch (VerificationKeyUnavailableException $unavailable) {
+    check($unavailable->getHttpStatus() === 503 && !$unavailable->isSafe(), 'an unavailable key is an infrastructure exception');
+}
+
+// Policy and registry fail closed.
+$policy = new VerificationPolicy(
+    actorType: $actor->type,
+    purpose: $purpose,
+    codeKind: CodeKind::Otp,
+    codeLength: 6,
+    ttlSeconds: 600,
+    maxAttempts: 5,
+    verificationFailureBudget: 10,
+    failureBudgetWindowSeconds: 3600,
+    resendCooldownSchedule: [60, 120, 300],
+    resendCooldownWindowSeconds: 3600,
+);
+$registry = new VerificationPolicyRegistry([$policy]);
+check($registry->get($actor->type, $purpose) === $policy, 'a registered policy resolves by actor type and purpose');
+try {
+    $registry->get(new ActorType('operator'), $purpose);
+    check(false, 'an unregistered pair fails closed');
+} catch (PolicyNotRegisteredException) {
+    check(true, 'an unregistered pair fails closed');
+}
+try {
+    new VerificationPolicy($actor->type, $purpose, CodeKind::Otp, 6, 600, 5, 10, 3600, [60, 120, 300], 30);
+    check(false, 'a policy with a cooldown window shorter than its ladder is refused');
+} catch (InvalidPolicyException) {
+    check(true, 'a policy with a cooldown window shorter than its ladder is refused');
+}
+
+// The optional default actor type resolves to an explicit key; with none it fails closed.
+check((new ActorKeyFactory(new ActorType('customer')))->make('42')->canonical() === 'v1:8:customer:2:42', 'a default actor type resolves to an explicit actor key');
+try {
+    (new ActorKeyFactory())->make('42');
+    check(false, 'no actor type and no default fails closed');
+} catch (ActorTypeRequiredException) {
+    check(true, 'no actor type and no default fails closed');
+}
+
+// A raw code never leaves an issued code through serialization.
+$issued = new IssuedCode(new FlowId(1), '123456', CodeKind::Otp, new DateTimeImmutable('2030-01-01T00:00:00+00:00'), 'fp');
+try {
+    serialize($issued);
+    check(false, 'an issued code cannot be serialized');
+} catch (LogicException) {
+    check(true, 'an issued code cannot be serialized');
+}
+check($issued->reveal() === '123456', 'the raw code is reachable only through reveal()');
+
+echo 'Consumer installation-boundary and public-contract workflow completed.' . PHP_EOL;
