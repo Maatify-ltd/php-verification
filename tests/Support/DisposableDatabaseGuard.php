@@ -12,8 +12,9 @@ use RuntimeException;
  * calls this before its first DROP and refuses everything else.
  *
  * A connection is accepted only when ALL hold:
- *  - the DSN host is loopback;
- *  - the DSN database is `verification_integration`;
+ *  - the DSN is exactly the canonical shape
+ *    `mysql:host=<loopback>;port=<port>;dbname=verification_integration;charset=utf8mb4`
+ *    (any duplicate key, `unix_socket`, extra parameter or reordering is refused);
  *  - the user is `verification_it`;
  *  - the instance contains the marker database `maatify_it_<run token>`, which
  *    the orchestrator creates only inside the disposable instance.
@@ -26,11 +27,14 @@ final class DisposableDatabaseGuard
     /** @param list<string> $visibleDatabases result of SHOW DATABASES for the connection */
     public static function assertDisposable(string $dsn, string $user, ?string $runToken, array $visibleDatabases): void
     {
-        if (preg_match('/[:;]host=([^;]+)/', $dsn, $host) !== 1 || !in_array($host[1], ['127.0.0.1', '::1', 'localhost'], true)) {
-            throw self::refuse('the DSN host is not loopback');
+        // The DSN must be exactly one canonical shape, so the validated fields are the
+        // very fields PDO interprets: no duplicate keys, no unix_socket or other
+        // parameters, no reordering, no surrounding characters.
+        if (preg_match('/\Amysql:host=(127\.0\.0\.1|::1|localhost);port=([0-9]{1,5});dbname=' . self::DATABASE . ';charset=utf8mb4\z/D', $dsn, $parts) !== 1) {
+            throw self::refuse('the DSN is not the single canonical loopback shape mysql:host=<loopback>;port=<port>;dbname=' . self::DATABASE . ';charset=utf8mb4');
         }
-        if (preg_match('/[:;]dbname=([^;]+)/', $dsn, $name) !== 1 || $name[1] !== self::DATABASE) {
-            throw self::refuse('the DSN database is not ' . self::DATABASE);
+        if ((int) $parts[2] < 1 || (int) $parts[2] > 65535) {
+            throw self::refuse('the DSN port is out of range');
         }
         if ($user !== self::USER) {
             throw self::refuse('the user is not ' . self::USER);

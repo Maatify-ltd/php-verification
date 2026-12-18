@@ -35,11 +35,13 @@ $dsn = (string) getenv('VERIFICATION_INTEGRATION_DB_DSN');
 $user = (string) getenv('VERIFICATION_INTEGRATION_DB_USER');
 $token = (string) getenv('VERIFICATION_INTEGRATION_RUN_TOKEN');
 
-if (preg_match('/[:;]host=([^;]+)/', $dsn, $host) !== 1 || !in_array($host[1], ['127.0.0.1', '::1', 'localhost'], true)) {
-    refuse('the DSN host is not loopback');
+// Exactly one canonical DSN shape, so the validated fields are the fields PDO uses
+// (no duplicate keys, unix_socket, extra parameters or reordering).
+if (preg_match('/\Amysql:host=(127\.0\.0\.1|::1|localhost);port=([0-9]{1,5});dbname=verification_integration;charset=utf8mb4\z/D', $dsn, $parts) !== 1) {
+    refuse('the DSN is not the single canonical loopback shape mysql:host=<loopback>;port=<port>;dbname=verification_integration;charset=utf8mb4');
 }
-if (preg_match('/[:;]dbname=([^;]+)/', $dsn, $name) !== 1 || $name[1] !== 'verification_integration') {
-    refuse('the DSN database is not verification_integration');
+if ((int) $parts[2] < 1 || (int) $parts[2] > 65535) {
+    refuse('the DSN port is out of range');
 }
 if ($user !== 'verification_it') {
     refuse('the user is not verification_it');
