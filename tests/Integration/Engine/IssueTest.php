@@ -20,6 +20,8 @@ use Maatify\Verification\Persistence\Tables;
 use Maatify\Verification\Result\AlreadyActive;
 use Maatify\Verification\Result\CooldownActive;
 use Maatify\Verification\Result\Issued;
+use Maatify\Verification\Tests\Integration\Support\FaultingPdo;
+use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\StaticKeys;
 use Maatify\Verification\Value\FlowId;
@@ -192,6 +194,42 @@ final class IssueTest extends EngineTestCase
 
         $issued = $this->service->materialize($flow);
         self::assertSame($flow->value, $issued->flowId->value, 'With the key back the same flow issues normally.');
+    }
+
+    /**
+     * The second stage's commit outcome is unknown and the work DID commit: the flow is `active` with its code, so
+     * the best-effort cleanup (which only ends a flow still `open`) cannot undo it. The caller gets the
+     * infrastructure error and never the raw code; the committed issuance stays, counted by the cooldown.
+     */
+    public function testAnUnknownMaterializeCommitThatDidCommitIsNeverUndoneByTheCleanup(): void
+    {
+        $pdo = IntegrationDatabase::connect(FaultingPdo::class);
+        self::assertInstanceOf(FaultingPdo::class, $pdo);
+        $pdo->failCommit(2, true);
+        $service = $this->build(pdo: $pdo);
+
+        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $service->issue($this->actor(), $this->email())));
+
+        $flow = $this->rows('SELECT `id`, `state` FROM `' . Tables::LEDGER . '`');
+        self::assertCount(1, $flow);
+        self::assertSame('active', $this->strCol($flow[0], 'state'), 'The committed issuance must not be released.');
+        self::assertSame(1, $this->countRows(Tables::CODES), 'Its code row is kept.');
+    }
+
+    /** The commit never reached the server: nothing was issued, so the flow that stayed `open` is released. */
+    public function testAnUnknownMaterializeCommitThatDidNotCommitReleasesTheUnissuedFlow(): void
+    {
+        $pdo = IntegrationDatabase::connect(FaultingPdo::class);
+        self::assertInstanceOf(FaultingPdo::class, $pdo);
+        $pdo->failCommit(2, false);
+        $service = $this->build(pdo: $pdo);
+
+        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $service->issue($this->actor(), $this->email())));
+
+        $flow = $this->rows('SELECT `state` FROM `' . Tables::LEDGER . '`');
+        self::assertCount(1, $flow);
+        self::assertSame('released', $this->strCol($flow[0], 'state'));
+        self::assertSame(0, $this->countRows(Tables::CODES), 'No code was stored.');
     }
 
     public function testNewIssuanceUsesTheCurrentKeyVersion(): void

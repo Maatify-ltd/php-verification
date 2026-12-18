@@ -262,10 +262,12 @@ interface VerificationServiceInterface
      * @param IssuedCode $issued The issuance to release; kept out of stack traces because it holds the raw code.
      * @param TransactionOwnership $ownership `Library` (default) or `Consumer`.
      *
-     * @return bool `true` when the issuance was released; `false` when it was not (for example already consumed
-     *              or no longer the live flow).
+     * @return bool `true` when the issuance was released; `false` when it was not (for example already consumed,
+     *              no longer the live flow, or not a genuine issuance: its raw code must re-derive the stored
+     *              fingerprint, so a copied fingerprint alone releases nothing).
      *
      * @throws ReleaseNotAllowedException For an eligibility-neutral policy.
+     * @throws VerificationKeyUnavailableException When the key of the stored fingerprint is unavailable; nothing is released.
      * @throws ActiveTransactionException With `Library` ownership inside an open transaction.
      * @throws NoActiveTransactionException With `Consumer` ownership without an open transaction.
      */

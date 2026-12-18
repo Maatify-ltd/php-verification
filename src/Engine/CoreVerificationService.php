@@ -569,12 +569,28 @@ final class CoreVerificationService
             return false;
         }
 
+        // The fingerprint is not a capability: the proof is the raw code that produced it, re-derived from the
+        // stored kind and key version (never the ones the caller states). A missing key is an infrastructure
+        // fault, as in `verify`: nothing is released.
+        $actor = new ActorKey(new ActorType($scope->actorType), $scope->actorId);
+        $purpose = new VerificationPurpose($scope->purpose);
+        $derived = $this->fingerprinter->fingerprint($actor, $purpose, $flow->id, $stored->kind, $stored->keyVersion, $issued->reveal());
+
+        if (!hash_equals($stored->fingerprint, $derived)) {
+            return false;
+        }
+
         return $this->flows->end($flow->id, [FlowState::Active], FlowState::Released, $now);
     }
 
     /**
-     * Best effort after a failed second stage of `issue`: no secret left the library, so the flow may be released.
-     * Failing here leaves it `open` until it expires, counted by the ladder and the floor (conservative).
+     * Best effort after a failed second stage of `issue`, safe whatever the outcome of that stage's commit.
+     *
+     * A raw code is returned only after its transaction commits, and that same transaction moves the flow from
+     * `open` to `active`. A flow still `open` therefore never had a code issued, and only such a flow is ended
+     * (the update is conditional on `open`): when the failed commit in fact went through, the flow is `active`
+     * and stays untouched, an undelivered but committed issuance that the ladder, the floor and the throttle keep
+     * counting. Failing here leaves the flow `open` until it expires, equally counted (conservative).
      */
     private function releaseUnissued(FlowId $flowId): void
     {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
+use Maatify\Verification\Enum\CodeKind;
 use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Enum\ReadConsistency;
 use Maatify\Verification\Enum\TransactionOwnership;
@@ -11,11 +12,13 @@ use Maatify\Verification\Exception\ActiveTransactionException;
 use Maatify\Verification\Exception\NoActiveTransactionException;
 use Maatify\Verification\Exception\PolicyNotRegisteredException;
 use Maatify\Verification\Exception\ReleaseNotAllowedException;
+use Maatify\Verification\Exception\VerificationKeyUnavailableException;
 use Maatify\Verification\Persistence\Tables;
 use Maatify\Verification\Result\CooldownActive;
 use Maatify\Verification\Result\IssuedCode;
 use Maatify\Verification\Result\Issued;
 use Maatify\Verification\Result\Started;
+use Maatify\Verification\Tests\Support\StaticKeys;
 use Maatify\Verification\Value\VerificationPurpose;
 
 /**
@@ -77,6 +80,57 @@ final class ReleaseAndInspectTest extends EngineTestCase
         $forged = new IssuedCode($issued->flowId, $issued->reveal(), $issued->kind, $issued->expiresAt, str_repeat('x', 32));
 
         self::assertFalse($this->service->releaseIssuance($forged));
+        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
+    }
+
+    /**
+     * The fingerprint alone is not a capability: release also needs the raw code that produced it, re-derived with
+     * the stored kind and key version. An issuance with the right flow and fingerprint but another code is refused.
+     */
+    public function testAnIssuanceWithTheRightFingerprintButAnotherCodeIsNotReleased(): void
+    {
+        $issued = $this->issued();
+        $forged = new IssuedCode($issued->flowId, $this->wrong($issued->reveal()), $issued->kind, $issued->expiresAt, $issued->fingerprint());
+
+        self::assertFalse($this->service->releaseIssuance($forged));
+        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
+        self::assertSame($issued->flowId->value, $this->service->verify($this->actor(), $this->email(), $issued->reveal())->flowId->value);
+    }
+
+    /** The stored kind decides the derivation; the kind a caller puts on the issuance is not authority. */
+    public function testTheKindClaimedByTheCallerIsNotTheAuthorityForTheProof(): void
+    {
+        $issued = $this->issued();
+        $claimed = new IssuedCode($issued->flowId, $issued->reveal(), CodeKind::Token, $issued->expiresAt, $issued->fingerprint());
+
+        self::assertTrue($this->service->releaseIssuance($claimed), 'The proof uses the stored kind, so the genuine code and fingerprint still release.');
+        self::assertSame(FlowState::Released, $this->stateOf($issued->flowId));
+    }
+
+    /** A code issued under an earlier key version is still released after the key is rotated. */
+    public function testAnIssuanceUnderAnOldKeyVersionStillReleasesAfterRotation(): void
+    {
+        $keys = new StaticKeys([1 => str_repeat('a', 32), 2 => str_repeat('b', 32)], 1);
+        $old = $this->build(keys: $keys);
+        $outcome = $old->issue($this->actor(), $this->email());
+        self::assertInstanceOf(Issued::class, $outcome);
+
+        $rotated = $this->build(keys: $keys->withCurrent(2));
+
+        self::assertTrue($rotated->releaseIssuance($outcome->code));
+        self::assertSame(FlowState::Released, $this->stateOf($outcome->code->flowId));
+    }
+
+    /** A required key that is gone is an infrastructure fault: nothing is released and nothing is charged. */
+    public function testReleaseWithAMissingKeyChangesNothing(): void
+    {
+        $keys = new StaticKeys([1 => str_repeat('a', 32), 2 => str_repeat('b', 32)], 1);
+        $outcome = $this->build(keys: $keys)->issue($this->actor(), $this->email());
+        self::assertInstanceOf(Issued::class, $outcome);
+        $issued = $outcome->code;
+        $withoutKey = $this->build(keys: new StaticKeys([2 => str_repeat('b', 32)], 2));
+
+        self::assertSame(VerificationKeyUnavailableException::class, $this->thrown(fn() => $withoutKey->releaseIssuance($issued)));
         self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
     }
 

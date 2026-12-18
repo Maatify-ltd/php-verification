@@ -14,8 +14,8 @@ use RuntimeException;
 
 /**
  * The concurrency matrix of design 3.8 for every pair that does not involve a reservation, with real
- * connections: each racing operation runs in its own PHP process on its own database connection, all released
- * together at one instant. Outcomes that depend on the order the database picked are asserted as invariants that
+ * connections: each racing operation runs in its own PHP process on its own database connection, and all are
+ * released together by a ready/go handshake once every one is connected. Outcomes that depend on the order the database picked are asserted as invariants that
  * must hold for every order, never as one expected order.
  */
 final class ConcurrencyTest extends EngineTestCase
@@ -270,6 +270,53 @@ final class ConcurrencyTest extends EngineTestCase
         }
 
         self::assertSame(5, $outcomes['consumed'] + $outcomes['released']);
+    }
+
+    /**
+     * Issue x Verify (design 3.8): the replacing issue and the verification of the code it replaces are serialized
+     * by the scope lock. Whichever goes first, the old code is consumed XOR its flow superseded; a verification
+     * that comes after the replacement meets the new flow, is charged exactly once and never consumes the old
+     * one; exactly one flow is live at the end.
+     */
+    public function testIssueAndVerifyRacingNeverAcceptASupersededFlowAndChargeExactlyOnce(): void
+    {
+        $consumedFirst = 0;
+        $supersededFirst = 0;
+
+        for ($round = 1; $round <= 6; ++$round) {
+            $id = 'iv' . $round;
+            $old = $this->issued($id);
+            $verdicts = $this->race([
+                ['op' => 'issue', 'actor' => $id, 'clock' => '2026-06-01 10:02:00'],
+                ['op' => 'verify', 'actor' => $id, 'code' => $old->reveal()],
+            ]);
+
+            self::assertSame('issued', $verdicts[0]['result'], 'The cooldown had passed, so the replacing issue succeeds in both orders (round ' . $round . ').');
+            $newFlow = $verdicts[0]['flow'];
+            self::assertNotSame($old->flowId->value, $newFlow);
+
+            $verified = $verdicts[1]['result'] === 'verified';
+            $count = $this->intCol($this->scopeRow($id), 'failure_total') - $this->intCol($this->scopeRow($id), 'failure_base');
+
+            if ($verified) {
+                ++$consumedFirst;
+                self::assertSame(FlowState::Consumed, $this->stateOf($old->flowId), 'Verify went first and consumed the old code.');
+                self::assertSame(0, $count, 'A success resets the budget.');
+                self::assertSame(0, $this->intCol($this->flowRow((int) $newFlow), 'flow_attempts'));
+            } else {
+                ++$supersededFirst;
+                self::assertSame(InvalidVerificationCodeException::class, $verdicts[1]['class'] ?? null);
+                self::assertSame(FlowState::Superseded, $this->stateOf($old->flowId), 'The issue went first: the old code can no longer be accepted.');
+                self::assertSame(1, $count, 'The late verification is charged exactly once.');
+                self::assertSame(1, $this->intCol($this->flowRow((int) $newFlow), 'flow_attempts'), 'The wrong attempt landed on the new flow, not the old one.');
+            }
+
+            self::assertSame(FlowState::Active, $this->stateOf((int) $newFlow));
+            $live = $this->rows('SELECT l.`id` FROM `' . Tables::LEDGER . '` l JOIN `' . Tables::SCOPES . "` s ON s.`id` = l.`scope_id` WHERE s.`actor_id` = '" . $id . "' AND l.`active_slot` IS NOT NULL");
+            self::assertCount(1, $live, 'Exactly one flow is live (round ' . $round . ').');
+        }
+
+        self::assertSame(6, $consumedFirst + $supersededFirst);
     }
 
     /**

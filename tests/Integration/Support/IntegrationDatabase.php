@@ -11,12 +11,15 @@ use RuntimeException;
 /** Opens the Integration connection, but only to a database proven disposable. */
 final class IntegrationDatabase
 {
-    public static function connect(): PDO
+    /**
+     * @param class-string<PDO> $class The connection class; a test subclass may inject faults.
+     */
+    public static function connect(string $class = PDO::class): PDO
     {
         $dsn = self::requiredEnv('VERIFICATION_INTEGRATION_DB_DSN');
         $user = self::requiredEnv('VERIFICATION_INTEGRATION_DB_USER');
 
-        $pdo = new PDO($dsn, $user, self::requiredEnv('VERIFICATION_INTEGRATION_DB_PASSWORD'), [
+        $pdo = new $class($dsn, $user, self::requiredEnv('VERIFICATION_INTEGRATION_DB_PASSWORD'), [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]);
