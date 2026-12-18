@@ -25,7 +25,7 @@ The contract fixes the shape and the documented semantics so the engine can be b
 
 - PHP `^8.4`; `ext-pdo` and `ext-pdo_mysql`.
 - Primary database: MariaDB 11.4 (verified in CI as an environment capability).
-- Declared dependencies, all consumed by package code now: `maatify/exceptions` (every exception extends its hierarchy), `maatify/php-persistence` (`PdoTransactionRunner` runs every library-owned transaction, with deadlock replay), `maatify/shared-common` (`ClockInterface`: the engine's only source of time), `psr/log` (`LoggerInterface`: infrastructure failures and an unreleased flow are logged without secrets).
+- Declared dependencies, all consumed by package code now: `maatify/exceptions` (every exception extends its hierarchy), `maatify/php-persistence` (`PdoTransactionRunner` runs every library-owned transaction; the optional deadlock replay is that package's behavior and is proven in its own suite, while this package proves only that the allowance is passed on and its 0 to 3 bound is enforced), `maatify/shared-common` (`ClockInterface`: the engine's only source of time), `psr/log` (`LoggerInterface`: infrastructure failures and an unreleased flow are logged without secrets).
 
 ## Public contract
 
@@ -89,7 +89,7 @@ All extend the `maatify/exceptions` hierarchy and implement `VerificationExcepti
 
 `Maatify\Verification\Engine\CoreVerificationService` (public) implements the P3 operations in `ImmediateConsume` mode. Constructor: `PDO` (exception error mode), `VerificationPolicyRegistry`, `HashKeyProviderInterface`, `ClockInterface`, optional `IssuanceThrottleInterface` (default: the built-in table-backed one), optional PSR-3 logger, and `maxDeadlockRetries` (0 to 3, default 2). Its `verify` takes no consume mode; it does not implement `VerificationServiceInterface` (see the status table).
 
-- **One lock point.** Every operation takes the scope row's lock first (creating the row if absent), then reads flows and codes; the same scope is therefore fully serialized. A flow's ledger row is read under that lock. Operations that start from a flow id find it unlocked, lock its scope, and read it again under the lock.
+- **One lock point.** Every operation takes the scope row's lock first (creating the row if absent), then reads flows and codes; the same scope is therefore fully serialized. A flow's ledger row is read under that lock. An operation that starts from a flow id (`materialize`, `releaseIssuance`) reads the flow without a lock, locks its scope, and reads it again under the lock; `verify` with a flow id locks the actor's scope first and takes the flow's lock only when the flow belongs to that scope.
 - **Refusals keep their effect.** A transaction callback returns its verdict; refusals that must persist (a charged failure, an ended flow) are thrown only after the commit. Anything else that escapes a callback (database error, lock timeout, missing key, failed commit) rolls everything back, charges nothing, returns no raw code and reaches the caller as `VerificationInfrastructureException`, with the cause chained.
 - **Time** is read from the injected clock once per operation and stored as UTC `DATETIME(6)`.
 - **Codes.** An OTP is `codeLength` decimal digits drawn with `random_int` (leading zeros kept); a token is `codeLength` random bytes from `random_bytes`, as unpadded base64url. No fallback source exists.

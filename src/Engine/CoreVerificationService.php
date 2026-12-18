@@ -93,7 +93,10 @@ final class CoreVerificationService
      * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`.
      * @param HashKeyProviderInterface $keys Source of the fingerprint keys.
      * @param IssuanceThrottleInterface|null $throttle `null` selects the built-in table-backed throttle.
-     * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3.
+     * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3; the replay itself is done
+     *                                by `php-persistence`, and a value outside the range is refused by it.
+     *
+     * @throws \Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException when `$maxDeadlockRetries` is outside 0..3
      */
     public function __construct(
         private readonly PDO $pdo,

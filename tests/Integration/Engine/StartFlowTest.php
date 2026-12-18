@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
+use Maatify\Verification\Engine\CoreVerificationService;
 use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Enum\IssueMode;
 use Maatify\Verification\Enum\TransactionOwnership;
@@ -14,6 +15,9 @@ use Maatify\Verification\Exception\PolicyNotRegisteredException;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
 use Maatify\Verification\Persistence\Tables;
+use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
+use Maatify\Verification\Policy\VerificationPolicyRegistry;
+use Maatify\Verification\Tests\Support\StaticKeys;
 use Maatify\Verification\Result\AlreadyActive;
 use Maatify\Verification\Result\CooldownActive;
 use Maatify\Verification\Result\Started;
@@ -125,6 +129,25 @@ final class StartFlowTest extends EngineTestCase
         }
 
         self::assertSame([60, 120, 300, 300, 300], $waits);
+    }
+
+    /**
+     * The deadlock replay itself belongs to `php-persistence` (its own suite proves it); this package only chooses
+     * the allowance, so what it owns is that the allowance reaches the runner and its bounds are enforced.
+     */
+    public function testTheDeadlockReplayAllowanceIsPassedOnAndItsBoundsAreEnforced(): void
+    {
+        foreach ([0, 2, 3] as $allowed) {
+            new CoreVerificationService($this->pdo, new VerificationPolicyRegistry([Policies::email()]), StaticKeys::single(), $this->clock, null, null, $allowed);
+        }
+
+        foreach ([-1, 4] as $refused) {
+            self::assertSame(
+                InvalidTransactionConfigurationException::class,
+                $this->thrown(fn() => new CoreVerificationService($this->pdo, new VerificationPolicyRegistry([Policies::email()]), StaticKeys::single(), $this->clock, null, null, $refused)),
+                'An allowance outside 0 to 3 must be refused when the service is built.',
+            );
+        }
     }
 
     public function testAnUnregisteredPolicyFailsClosedAndWritesNothing(): void
