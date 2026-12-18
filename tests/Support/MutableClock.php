@@ -15,6 +15,9 @@ final class MutableClock implements ClockInterface
 {
     public function __construct(private DateTimeImmutable $now) {}
 
+    /**
+     * @param string $utc A date-time understood by `DateTimeImmutable`, read as UTC.
+     */
     public static function at(string $utc): self
     {
         return new self(new DateTimeImmutable($utc, new DateTimeZone('UTC')));
@@ -30,6 +33,9 @@ final class MutableClock implements ClockInterface
         return new DateTimeZone('UTC');
     }
 
+    /**
+     * @param string $interval A relative modifier for `DateTimeImmutable::modify()`, such as `+61 seconds`.
+     */
     public function advance(string $interval): void
     {
         $this->now = $this->now->modify($interval);

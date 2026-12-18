@@ -13,7 +13,8 @@ use Maatify\Verification\Policy\VerificationPolicy;
  *
  * Two monotonic counters live on the row: `failure_total` never decreases and `failure_base` only rises; the
  * effective count is their difference. The fixed window starts when a failure is recorded while the count is zero
- * or the previous window has ended; a success or a refusal because of the budget never starts one. Once a window
+ * or the previous window has ended; a refusal because of the budget never starts one, and a success ends the sequence: the engine then sets the base
+ * to the total and clears the window. Once a window
  * has ended the count is treated as zero even though the stored values still differ, and the next recorded
  * failure rebases them.
  *
@@ -23,6 +24,9 @@ final class GuessBudget
 {
     private function __construct() {}
 
+    /**
+     * The instant the current window ends, or `null` when no window was ever started (or a success cleared it).
+     */
     public static function windowEnd(ScopeRow $scope, VerificationPolicy $policy): ?DateTimeImmutable
     {
         return $scope->failureWindowStartedAt?->modify('+' . $policy->failureBudgetWindowSeconds . ' seconds');

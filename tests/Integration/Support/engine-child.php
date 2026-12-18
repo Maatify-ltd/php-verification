@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Support;
 
 // Child process of the engine's concurrency tests: runs ONE engine operation on its own database connection and
-// prints a JSON verdict. The parent starts several children with the same `at` instant (microtime) so they all
-// connect first and then release their operation together.
+// prints a JSON verdict. When the job names a `gate` directory the child connects, signals `ready-<pid>` there and
+// waits for the file `go`; the parent writes `go` only after every child has signalled, so the operations start
+// together by handshake, never by a guessed delay.
 //
-//   php engine-child.php '<json>'   with { op, at, clock, actor, code?, flow?, fingerprint?, kind? }
+//   php engine-child.php '<json>'   with { op, clock, actor, gate?, code?, flow?, fingerprint? }
 
 use Maatify\Verification\Engine\CoreVerificationService;
 use Maatify\Verification\Enum\CodeKind;
@@ -62,10 +63,18 @@ $service = new CoreVerificationService(
 $actor = new ActorKey(new ActorType('customer'), field($payload, 'actor'));
 $purpose = new VerificationPurpose('email_verification');
 
-$wait = (float) field($payload, 'at') - microtime(true);
+if (isset($payload['gate'])) {
+    $gate = field($payload, 'gate');
+    touch($gate . '/ready-' . getmypid());
+    $deadline = microtime(true) + 30;
 
-if ($wait > 0) {
-    usleep((int) ($wait * 1_000_000));
+    while (!is_file($gate . '/go')) {
+        if (microtime(true) > $deadline) {
+            throw new \RuntimeException('The race was never released.');
+        }
+
+        usleep(200);
+    }
 }
 
 try {

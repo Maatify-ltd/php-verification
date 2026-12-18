@@ -13,6 +13,9 @@ use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * The fingerprint contract (design 3.9): frame layout, field binding, key derivation and key failures.
+ */
 final class CodeFingerprinterTest extends TestCase
 {
     private function actor(string $type = 'customer', string $id = '42'): ActorKey

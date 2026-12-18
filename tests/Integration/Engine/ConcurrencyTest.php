@@ -29,16 +29,49 @@ final class ConcurrencyTest extends EngineTestCase
      */
     private function race(array $jobs): array
     {
-        $at = microtime(true) + 2.5;
+        $gate = $this->openGate();
         $running = [];
 
-        foreach ($jobs as $job) {
-            $job['at'] = $at;
-            $job['clock'] ??= self::CLOCK;
-            $running[] = $this->spawn($job);
+        try {
+            foreach ($jobs as $job) {
+                $job['gate'] = $gate;
+                $job['clock'] ??= self::CLOCK;
+                $running[] = $this->spawn($job);
+            }
+
+            $this->release($gate, count($jobs));
+
+            return array_map($this->finish(...), $running);
+        } finally {
+            $this->closeGate($gate);
+        }
+    }
+
+    private function openGate(): string
+    {
+        $gate = sys_get_temp_dir() . '/verification-race-' . bin2hex(random_bytes(8));
+        mkdir($gate);
+
+        return $gate;
+    }
+
+    /** Waits (bounded) until `$count` children are connected and ready, then lets them all go. */
+    private function release(string $gate, int $count): void
+    {
+        $deadline = microtime(true) + 30;
+
+        while (count(glob($gate . '/ready-*') ?: []) < $count) {
+            self::assertLessThan($deadline, microtime(true), 'Not every racing process connected in time.');
+            usleep(1_000);
         }
 
-        return array_map($this->finish(...), $running);
+        touch($gate . '/go');
+    }
+
+    private function closeGate(string $gate): void
+    {
+        array_map(unlink(...), glob($gate . '/*') ?: []);
+        rmdir($gate);
     }
 
     /**
@@ -279,20 +312,29 @@ final class ConcurrencyTest extends EngineTestCase
         $issued = $this->issued();
         $holder = $this->holdScopeLocks();
 
-        $running = $this->spawn([
-            'op' => 'verify',
-            'actor' => '42',
-            'code' => $issued->reveal(),
-            'clock' => self::CLOCK,
-            'at' => microtime(true),
-        ]);
+        $gate = $this->openGate();
 
-        usleep(1_500_000);
-        $status = proc_get_status($running['process']);
-        self::assertTrue($status['running'], 'The operation must be blocked on the held scope lock.');
+        try {
+            $running = $this->spawn([
+                'op' => 'verify',
+                'actor' => '42',
+                'code' => $issued->reveal(),
+                'clock' => self::CLOCK,
+                'gate' => $gate,
+            ]);
 
-        $holder->commit();
-        $verdict = $this->finish($running);
+            // The child is connected and ready before it is released, so an operation that ignored the lock would
+            // finish within milliseconds of the release; one second later it must still be waiting.
+            $this->release($gate, 1);
+            usleep(1_000_000);
+            $status = proc_get_status($running['process']);
+            self::assertTrue($status['running'], 'The operation must be blocked on the held scope lock.');
+
+            $holder->commit();
+            $verdict = $this->finish($running);
+        } finally {
+            $this->closeGate($gate);
+        }
 
         self::assertSame('verified', $verdict['result']);
         self::assertSame(FlowState::Consumed, $this->stateOf($issued->flowId));

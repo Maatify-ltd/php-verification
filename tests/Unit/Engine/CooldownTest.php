@@ -12,6 +12,9 @@ use Maatify\Verification\Persistence\LedgerEntry;
 use Maatify\Verification\Tests\Support\Policies;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * The cooldown ladder and floor (design 3.6) as pure arithmetic over ledger entries.
+ */
 final class CooldownTest extends TestCase
 {
     private function at(string $time): DateTimeImmutable
@@ -46,7 +49,7 @@ final class CooldownTest extends TestCase
     }
 
     /**
-     * The documented ladder 60 / 120 / 300, the last value holding: n counted flows wait schedule[n].
+     * The documented ladder 60 / 120 / 300, the last value holding: n counted flows wait the n-th schedule value.
      */
     public function testTheLadderClimbsAndTheLastStepHolds(): void
     {

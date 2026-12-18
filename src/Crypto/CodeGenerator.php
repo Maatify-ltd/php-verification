@@ -20,6 +20,12 @@ final class CodeGenerator
 {
     private function __construct() {}
 
+    /**
+     * @param int $length Digits of an OTP (1 to 18) or bytes of a token (at least 1) before encoding.
+     *
+     * @throws LogicException When `$length` is outside the range of the kind; a policy validated at construction
+     *                        never produces one.
+     */
     public static function generate(CodeKind $kind, int $length): string
     {
         return match ($kind) {

@@ -29,8 +29,10 @@ use Throwable;
  */
 final readonly class CodeFingerprinter
 {
+    /** The versioned domain separator, first field of every frame and part of the HKDF info. */
     public const string TAG = 'maatify/php-verification/hmac/v1';
 
+    /** Bytes: the size of a fingerprint (HMAC-SHA-256) and of every derived key. */
     public const int LENGTH = 32;
 
     public function __construct(private HashKeyProviderInterface $keys) {}

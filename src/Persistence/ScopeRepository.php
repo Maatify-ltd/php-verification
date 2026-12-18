@@ -96,7 +96,8 @@ final readonly class ScopeRepository
      * Stores the guess-budget counters computed by the engine under the scope lock.
      *
      * `$base` must not exceed `$total` (the schema refuses otherwise) and neither may decrease; the caller
-     * derives both from the locked row, so a plain assignment is race-free.
+     * derives both from the locked row, so a plain assignment is race-free. A `null` `$windowStartedAt` clears the
+     * window, which is what a successful verification does.
      */
     public function writeBudget(int $scopeId, int $total, int $base, ?DateTimeImmutable $windowStartedAt): void
     {

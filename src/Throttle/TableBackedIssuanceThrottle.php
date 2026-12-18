@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Maatify\Verification\Throttle;
 
 use DateTimeImmutable;
+use LogicException;
 use Maatify\SharedCommon\Contracts\ClockInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Engine\Cooldown;
+use Maatify\Verification\Exception\PolicyNotRegisteredException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
 use Maatify\Verification\Persistence\Column;
 use Maatify\Verification\Persistence\Connection;
@@ -33,6 +35,11 @@ use RuntimeException;
  */
 final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInterface
 {
+    /**
+     * @param PDO $pdo The library's connection; in `PDO::ERRMODE_EXCEPTION`.
+     *
+     * @throws LogicException When `$pdo` is not in exception error mode.
+     */
     public function __construct(
         private PDO $pdo,
         private ClockInterface $clock,
@@ -43,11 +50,24 @@ final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInte
 
     /**
      * @throws VerificationRateLimitedException When any window of the policy is full.
+     * @throws PolicyNotRegisteredException When no policy is registered for the pair.
+     * @throws RuntimeException When the ledger returns a row of an unexpected shape.
      */
     public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
     {
+        $this->assertAllowedAt($actorType, $actorId, $purpose, $this->clock->now());
+    }
+
+    /**
+     * The same check at an instant the caller already read, so one operation uses one instant throughout.
+     *
+     * @throws VerificationRateLimitedException When any window of the policy is full.
+     * @throws PolicyNotRegisteredException When no policy is registered for the pair.
+     * @throws RuntimeException When the ledger returns a row of an unexpected shape.
+     */
+    public function assertAllowedAt(ActorType $actorType, string $actorId, VerificationPurpose $purpose, DateTimeImmutable $now): void
+    {
         $policy = $this->policies->get($actorType, $purpose);
-        $now = $this->clock->now();
         $widest = max(0, ...array_keys($policy->issuanceLimits));
 
         $statement = $this->pdo->prepare(

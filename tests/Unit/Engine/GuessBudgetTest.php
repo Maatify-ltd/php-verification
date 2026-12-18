@@ -11,6 +11,9 @@ use Maatify\Verification\Persistence\ScopeRow;
 use Maatify\Verification\Tests\Support\Policies;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * The shared guess budget (design 3.7) as pure arithmetic over a scope row.
+ */
 final class GuessBudgetTest extends TestCase
 {
     private function at(string $time): DateTimeImmutable

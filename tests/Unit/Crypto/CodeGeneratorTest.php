@@ -9,6 +9,9 @@ use Maatify\Verification\Crypto\CodeGenerator;
 use Maatify\Verification\Enum\CodeKind;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * Code generation: kinds, lengths, alphabet and the refusal of out-of-range lengths.
+ */
 final class CodeGeneratorTest extends TestCase
 {
     public function testAnOtpHasExactlyTheRequestedDigitsIncludingLeadingZeros(): void

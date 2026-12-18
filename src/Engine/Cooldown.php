@@ -31,7 +31,8 @@ final class Cooldown
     private function __construct() {}
 
     /**
-     * The earliest instant a new flow may start, or `null` when nothing delays it.
+     * The earliest instant a new flow may start: `null` when there are no entries, otherwise an instant that may
+     * already have passed (compare it with the current time).
      *
      * @param list<LedgerEntry> $entries Entries created inside the cooldown window, oldest first.
      */

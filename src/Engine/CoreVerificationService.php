@@ -6,6 +6,7 @@ namespace Maatify\Verification\Engine;
 
 use DateTimeImmutable;
 use LogicException;
+use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
 use Maatify\SharedCommon\Contracts\ClockInterface;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
@@ -75,7 +76,8 @@ use Throwable;
  * This class implements the operations of the core stage only. It deliberately does not implement
  * {@see \Maatify\Verification\VerificationServiceInterface}: `finalizeConsumption`, `releaseConsumption`,
  * `invalidateAllFor` and `eraseActor` arrive in later stages, and there is no `TransactionalConsume` yet, so
- * `verify` takes no consume mode. The time of every operation is read once from the injected clock.
+ * `verify` takes no consume mode. Each operation reads the injected clock once and uses that instant throughout,
+ * the built-in throttle included; `issue` is two operations (`startFlow`, then `materialize`), each with its own read.
  */
 final class CoreVerificationService
 {
@@ -96,7 +98,8 @@ final class CoreVerificationService
      * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3; the replay itself is done
      *                                by `php-persistence`, and a value outside the range is refused by it.
      *
-     * @throws \Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException when `$maxDeadlockRetries` is outside 0..3
+     * @throws LogicException When `$pdo` is not in `PDO::ERRMODE_EXCEPTION`.
+     * @throws InvalidTransactionConfigurationException When `$maxDeadlockRetries` is outside 0 to 3.
      */
     public function __construct(
         private readonly PDO $pdo,
@@ -120,6 +123,8 @@ final class CoreVerificationService
 
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::startFlow()
+     *
+     * @throws VerificationInfrastructureException When storage, the lock or the commit fails; nothing is kept.
      */
     public function startFlow(
         ActorKey $actor,
@@ -145,6 +150,8 @@ final class CoreVerificationService
 
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::materialize()
+     *
+     * @throws VerificationInfrastructureException When storage, the lock, a key or the commit fails; nothing is kept.
      */
     public function materialize(FlowId $flowId): IssuedCode
     {
@@ -165,6 +172,8 @@ final class CoreVerificationService
 
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::issue()
+     *
+     * @throws VerificationInfrastructureException When storage, the lock, a key or the commit fails; nothing is kept.
      */
     public function issue(
         ActorKey $actor,
@@ -188,6 +197,8 @@ final class CoreVerificationService
 
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::verify()
+     *
+     * @throws VerificationInfrastructureException When storage, the lock, a key or the commit fails; nothing is kept.
      */
     public function verify(
         ActorKey $actor,
@@ -214,6 +225,8 @@ final class CoreVerificationService
 
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::inspect()
+     *
+     * @throws VerificationInfrastructureException When storage fails.
      *
      * Without a read cache (a later stage) `Cached` is served from the database, which the contract allows: a
      * cached view may only lag, never differ in kind.
@@ -258,6 +271,8 @@ final class CoreVerificationService
 
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::releaseIssuance()
+     *
+     * @throws VerificationInfrastructureException When storage, the lock, a key or the commit fails; nothing is kept.
      */
     public function releaseIssuance(
         #[SensitiveParameter]
@@ -302,7 +317,7 @@ final class CoreVerificationService
         }
 
         if ($this->throttle instanceof TableBackedIssuanceThrottle) {
-            $this->throttle->assertAllowed($actor->type, $actor->id, $purpose);
+            $this->throttle->assertAllowedAt($actor->type, $actor->id, $purpose, $now);
         }
 
         if ($live !== []) {
@@ -456,11 +471,16 @@ final class CoreVerificationService
         return $this->chargeFailure($scope, $policy, $now, new InvalidVerificationCodeException('The code is not valid.'));
     }
 
+    /**
+     * The flow a `verify` compares against, or `null` when there is none for this scope.
+     *
+     * With an explicit id the flow is read without a lock first: the id is chosen by the caller, and only a flow of
+     * the scope already locked may be locked (lock order: scope first, then its own rows). A flow of another
+     * scope is reported as `null`, exactly like an unknown id.
+     */
     private function selectFlow(ScopeRow $scope, ?FlowId $flowId): ?FlowRow
     {
         if ($flowId !== null) {
-            // Read without a lock first: the id is chosen by the caller, and only a flow of the scope already
-            // locked may be locked (lock order: scope first, then its own rows).
             $flow = $this->flows->find($flowId->value);
 
             return $flow !== null && $flow->scopeId === $scope->id ? $this->flows->findForUpdate($flowId->value) : null;
@@ -503,6 +523,11 @@ final class CoreVerificationService
         return hash_equals(str_repeat("\0", CodeFingerprinter::LENGTH), $candidate);
     }
 
+    /**
+     * Records one failed attempt on the scope's guess budget (a write under the scope lock) and returns the
+     * refusal unchanged. The caller must return it from the transaction callback so it is thrown only after the
+     * commit and the charge survives.
+     */
     private function chargeFailure(ScopeRow $scope, VerificationPolicy $policy, DateTimeImmutable $now, Throwable $refusal): Throwable
     {
         $after = GuessBudget::afterFailure($scope, $policy, $now);
