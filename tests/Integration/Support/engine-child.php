@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\Verification\Tests\Integration\Support;
+
+// Child process of the engine's concurrency tests: runs ONE engine operation on its own database connection and
+// prints a JSON verdict. The parent starts several children with the same `at` instant (microtime) so they all
+// connect first and then release their operation together.
+//
+//   php engine-child.php '<json>'   with { op, at, clock, actor, code?, flow?, fingerprint?, kind? }
+
+use Maatify\Verification\Engine\CoreVerificationService;
+use Maatify\Verification\Enum\CodeKind;
+use Maatify\Verification\Enum\IssueMode;
+use Maatify\Verification\Policy\VerificationPolicyRegistry;
+use Maatify\Verification\Result\AlreadyActive;
+use Maatify\Verification\Result\CooldownActive;
+use Maatify\Verification\Result\Issued;
+use Maatify\Verification\Result\IssuedCode;
+use Maatify\Verification\Result\Started;
+use Maatify\Verification\Tests\Support\MutableClock;
+use Maatify\Verification\Tests\Support\Policies;
+use Maatify\Verification\Tests\Support\StaticKeys;
+use Maatify\Verification\Value\ActorKey;
+use Maatify\Verification\Value\ActorType;
+use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\Value\VerificationPurpose;
+
+require dirname(__DIR__, 3) . '/vendor/autoload.php';
+
+$decoded = json_decode($argv[1] ?? '', true, 512, JSON_THROW_ON_ERROR);
+
+if (!is_array($decoded)) {
+    throw new \InvalidArgumentException('The job must be a JSON object.');
+}
+
+/**
+ * A job field as text; the parent builds every field, so anything else is a bug in the test.
+ *
+ * @param array<mixed> $job
+ */
+function field(array $job, string $key): string
+{
+    $value = $job[$key] ?? null;
+
+    return is_string($value) || is_int($value) || is_float($value) ? (string) $value : throw new \InvalidArgumentException('Job field ' . $key . ' is missing.');
+}
+
+$payload = $decoded;
+
+$pdo = IntegrationDatabase::connect();
+$pdo->exec('SET SESSION innodb_lock_wait_timeout = 20');
+
+$service = new CoreVerificationService(
+    $pdo,
+    new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
+    StaticKeys::single(),
+    MutableClock::at(field($payload, 'clock')),
+);
+
+$actor = new ActorKey(new ActorType('customer'), field($payload, 'actor'));
+$purpose = new VerificationPurpose('email_verification');
+
+$wait = (float) field($payload, 'at') - microtime(true);
+
+if ($wait > 0) {
+    usleep((int) ($wait * 1_000_000));
+}
+
+try {
+    $result = match ($payload['op']) {
+        'verify' => [
+            'result' => 'verified',
+            'flow' => $service->verify(
+                $actor,
+                $purpose,
+                field($payload, 'code'),
+                isset($payload['flow']) ? new FlowId((int) field($payload, 'flow')) : null,
+            )->flowId->value,
+        ],
+        'issue' => (static function () use ($service, $actor, $purpose): array {
+            $outcome = $service->issue($actor, $purpose, IssueMode::ReplaceActive);
+
+            return match (true) {
+                $outcome instanceof Issued => ['result' => 'issued', 'flow' => $outcome->code->flowId->value, 'code' => $outcome->code->reveal()],
+                $outcome instanceof CooldownActive => ['result' => 'cooldown'],
+                $outcome instanceof AlreadyActive => ['result' => 'already_active'],
+                default => ['result' => 'unknown'],
+            };
+        })(),
+        'start' => (static function () use ($service, $actor, $purpose): array {
+            $outcome = $service->startFlow($actor, $purpose, IssueMode::ReplaceActive);
+
+            return match (true) {
+                $outcome instanceof Started => ['result' => 'started', 'flow' => $outcome->flowId->value],
+                $outcome instanceof CooldownActive => ['result' => 'cooldown'],
+                default => ['result' => 'other'],
+            };
+        })(),
+        'materialize' => (static function () use ($service, $payload): array {
+            $issued = $service->materialize(new FlowId((int) field($payload, 'flow')));
+
+            return ['result' => 'materialized', 'flow' => $issued->flowId->value, 'code' => $issued->reveal()];
+        })(),
+        'release' => [
+            'result' => $service->releaseIssuance(new IssuedCode(
+                new FlowId((int) field($payload, 'flow')),
+                field($payload, 'code'),
+                CodeKind::Otp,
+                new \DateTimeImmutable('2030-01-01', new \DateTimeZone('UTC')),
+                (string) hex2bin(field($payload, 'fingerprint')),
+            )) ? 'released' : 'not_released',
+        ],
+        default => ['result' => 'bad_op'],
+    };
+} catch (\Throwable $exception) {
+    $result = ['result' => 'error', 'class' => $exception::class];
+}
+
+echo json_encode($result, JSON_THROW_ON_ERROR);

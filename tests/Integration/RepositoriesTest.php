@@ -295,11 +295,11 @@ final class RepositoriesTest extends TestCase
         }
     }
 
-    public function testChargeAttemptCountsOnlyActiveFlowsUpToTheirLimit(): void
+    public function testChargeAttemptCountsLiveFlowsUpToTheirLimit(): void
     {
-        $flow = $this->flows->insertOpen($this->scope(), $this->now, $this->now->modify('+10 minutes'), 2);
+        $flow = $this->flows->insertOpen($this->scope(), $this->now, $this->now->modify('+10 minutes'), 3);
 
-        self::assertFalse($this->flows->chargeAttempt($flow), 'An open flow has no code to attempt.');
+        self::assertTrue($this->flows->chargeAttempt($flow), 'A flow without a code is charged like one with a wrong code.');
 
         $code = $this->codes->insert($flow, str_repeat('a', 32), CodeKind::Token, 3, $this->now, $this->now->modify('+10 minutes'));
         $this->flows->activate($flow, $code);
@@ -307,7 +307,10 @@ final class RepositoriesTest extends TestCase
         self::assertTrue($this->flows->chargeAttempt($flow));
         self::assertTrue($this->flows->chargeAttempt($flow));
         self::assertFalse($this->flows->chargeAttempt($flow), 'The limit is a hard bound.');
-        self::assertSame(2, $this->flows->find($flow)?->flowAttempts);
+        self::assertSame(3, $this->flows->find($flow)?->flowAttempts);
+
+        $this->flows->end($flow, [FlowState::Active], FlowState::Exhausted, $this->now);
+        self::assertFalse($this->flows->chargeAttempt($flow), 'A terminal flow is never charged.');
     }
 
     public function testACodeRoundTripsItsRawFingerprintBytesAndIsRedactedWhenDumped(): void

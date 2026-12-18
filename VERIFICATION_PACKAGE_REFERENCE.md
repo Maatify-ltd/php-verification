@@ -1,6 +1,6 @@
 # Package Reference — maatify/php-verification
 
-> **Status: public contract declared and schema defined; no engine.** This reference describes the interfaces, types and documented semantics that exist in `src/`. Nothing here is a behavior a consumer can rely on yet: there is no engine and no release. The schema DDL exists (see the status table) and is verified only for its constraints. Each operation is marked below with the stage that will implement it; a behavior is documented as working only after that stage proves it.
+> **Status: public contract declared, schema defined, core engine (`ImmediateConsume`) implemented; unreleased.** This reference describes the interfaces, types and documented semantics that exist in `src/`. The six core operations are implemented by `CoreVerificationService` and proven by Unit and Integration tests and the Consumer Verification Harness; the remaining operations and `TransactionalConsume` are not implemented. There is no supported release and no compatibility commitment. Each operation is marked below with the stage that implements it; a behavior is documented as working only after that stage proves it.
 
 ## Scope
 
@@ -14,7 +14,8 @@ A reusable PHP library for one-time verification flows built on a generic actor 
 | Schema: logical names and the `consume_unconfirmed` state | **Reconciled** in [`schema/README.md`](schema/README.md) | P1 |
 | Schema DDL and constraints (`schema/001_verification_tables.sql`) | **Defined and verified on MariaDB 11.4**: every constraint has a RED and a GREEN integration test; applied by the host, no migration runner; other engines not claimed | P2 |
 | Repositories (`src/Persistence/`, `@internal`): named PDO SQL for scopes, flows and codes | **Defined and verified** as storage primitives only (conditional transitions, scope lock, typed reads); they are not public API and carry no flow logic | P2 |
-| Behavior of the operations (flows, cooldown ladder, guess budget, consume modes) | **Not implemented** | P3–P5 |
+| Core engine, `ImmediateConsume` (`CoreVerificationService`): `startFlow`, `materialize`, `issue`, `verify`, `inspect`, `releaseIssuance`; HMAC fingerprint with HKDF; cooldown ladder and floor; shared guess budget; `TableBackedIssuanceThrottle` and `NullThrottle` | **Implemented and verified** on MariaDB 11.4: constraint-level and behavior tests, real multi-process concurrency for the pairs that do not involve a reservation, mutation checks recorded in the stage evidence. See [The core engine](#the-core-engine) for what is and is not covered | P3 |
+| `finalizeConsumption`, `releaseConsumption`, `invalidateAllFor`, `eraseActor`, purge, `TransactionalConsume`, ownership proofs beyond the `startFlow`/`releaseIssuance` cases | **Not implemented**; `CoreVerificationService` does not implement `VerificationServiceInterface` until they exist | P4–P5 |
 | Optional Redis read cache adapters | Not implemented | P6 |
 | Runtime security and Host responsibilities | Not defined | P7 |
 
@@ -24,7 +25,7 @@ The contract fixes the shape and the documented semantics so the engine can be b
 
 - PHP `^8.4`; `ext-pdo` and `ext-pdo_mysql`.
 - Primary database: MariaDB 11.4 (verified in CI as an environment capability).
-- Declared dependencies: `maatify/exceptions` (consumed now: every exception extends its hierarchy), `maatify/php-persistence`, `maatify/shared-common`, `psr/log` (declared, **not consumed by package code yet**; they are consumed when the engine that needs them exists, and a dependency with no runtime reason is removed then). `maatify/shared-common` (`ClockInterface`) is not referenced by any contract type: the plan lists it as a P1 type, but its runtime consumption is deferred to the engine's construction (P3, plan §3), where it is first proven; no placeholder import is added.
+- Declared dependencies, all consumed by package code now: `maatify/exceptions` (every exception extends its hierarchy), `maatify/php-persistence` (`PdoTransactionRunner` runs every library-owned transaction, with deadlock replay), `maatify/shared-common` (`ClockInterface`: the engine's only source of time), `psr/log` (`LoggerInterface`: infrastructure failures and an unreleased flow are logged without secrets).
 
 ## Public contract
 
@@ -32,7 +33,7 @@ Namespace `Maatify\Verification\`.
 
 ### Operations — `VerificationServiceInterface`
 
-A verification flow is the unit managed for one scope `(actor type, actor id, purpose)`. A flow is live while `open`, `active` or `consuming`; at most one flow is live per scope. Every operation below is **declared only**.
+A verification flow is the unit managed for one scope `(actor type, actor id, purpose)`. A flow is live while `open`, `active` or `consuming`; at most one flow is live per scope. The contract below is declared on `VerificationServiceInterface`; the *Implemented by* column says which stage provides each operation, and `CoreVerificationService` provides the P3 ones (it does not implement the interface until the rest exist).
 
 | Operation | Returns | Transaction ownership | Implemented by |
 |---|---|---|---|
@@ -82,12 +83,31 @@ All extend the `maatify/exceptions` hierarchy and implement `VerificationExcepti
 
 ### Not decided in this stage
 
-**Default actor type (D11), decided at this stage.** The service entrypoint stays explicit: every operation takes an `ActorKey`, so the core always works with an explicit type and a stored row always carries its type. The optional default is applied by one pure resolver, `ActorKeyFactory::make($actorId, ?ActorType)`, which fails closed with `ActorTypeRequiredException` when no type and no default exist, and (when given the policy registry) refuses a default that no policy registers. It is not a second engine and reads or writes nothing. The default is safe only when all consumers share one id space. The fingerprint scheme is defined by the stage that implements it (P3).
+**Default actor type (D11), decided at this stage.** The service entrypoint stays explicit: every operation takes an `ActorKey`, so the core always works with an explicit type and a stored row always carries its type. The optional default is applied by one pure resolver, `ActorKeyFactory::make($actorId, ?ActorType)`, which fails closed with `ActorTypeRequiredException` when no type and no default exist, and (when given the policy registry) refuses a default that no policy registers. It is not a second engine and reads or writes nothing. The default is safe only when all consumers share one id space. The fingerprint scheme is specified in [The core engine](#the-core-engine).
+
+## The core engine
+
+`Maatify\Verification\Engine\CoreVerificationService` (public) implements the P3 operations in `ImmediateConsume` mode. Constructor: `PDO` (exception error mode), `VerificationPolicyRegistry`, `HashKeyProviderInterface`, `ClockInterface`, optional `IssuanceThrottleInterface` (default: the built-in table-backed one), optional PSR-3 logger, and `maxDeadlockRetries` (0 to 3, default 2). Its `verify` takes no consume mode; it does not implement `VerificationServiceInterface` (see the status table).
+
+- **One lock point.** Every operation takes the scope row's lock first (creating the row if absent), then reads flows and codes; the same scope is therefore fully serialized. A flow's ledger row is read under that lock. Operations that start from a flow id find it unlocked, lock its scope, and read it again under the lock.
+- **Refusals keep their effect.** A transaction callback returns its verdict; refusals that must persist (a charged failure, an ended flow) are thrown only after the commit. Anything else that escapes a callback (database error, lock timeout, missing key, failed commit) rolls everything back, charges nothing, returns no raw code and reaches the caller as `VerificationInfrastructureException`, with the cause chained.
+- **Time** is read from the injected clock once per operation and stored as UTC `DATETIME(6)`.
+- **Codes.** An OTP is `codeLength` decimal digits drawn with `random_int` (leading zeros kept); a token is `codeLength` random bytes from `random_bytes`, as unpadded base64url. No fallback source exists.
+- **Fingerprint.** `HMAC-SHA-256` over a frame of length-prefixed fields (4-byte big-endian length each): the tag `maatify/php-verification/hmac/v1`, actor type, actor id, purpose, flow id, kind, key version, code. The key is `HKDF-SHA-256(master, 32, frame(tag, kind, key version))`. Masters under 32 bytes or unavailable keys raise `VerificationKeyUnavailableException` (no key material, no cause attached). Each stored fingerprint carries its key version, so an old version keeps verifying while its master key is available. A fingerprint binds the flow; whether an old flow accepts a code is decided by its state, never by the fingerprint.
+- **Start.** Expired live flows are ended `expired`; the cooldown is checked, then the built-in throttle (inside the transaction), then the mode: `ReplaceActive` supersedes the oldest live flow, `OnlyIfNoActive` returns `AlreadyActive`. A replacement throttle is called once before the transaction and its attempt is not refunded. With `Consumer` ownership the flow joins the consumer's transaction: the library neither begins nor commits.
+- **Cooldown.** From the ledger entries inside the cooldown window: each entry is one ladder step, except that the oldest `maxReleasesPerWindow` entries in state `released` are not counted; with `n` counted steps the next start waits `schedule[min(n, steps) - 1]` seconds after the last counted step; the floor (first schedule value after the most recent entry of any state) always holds. The oldest-first choice of which released entries are free is an implementation decision of this stage.
+- **Throttle.** The built-in throttle counts the actor's flows in every state for each `window => allowed` pair of the policy and refuses with the exact wait; it is the only throttle evaluated inside the transaction.
+- **Guess budget.** `failure_total` and `failure_base` on the scope row; the count is their difference, and zero once its fixed window has ended. A window starts when a failure is recorded at count zero; a success resets the budget (`failure_base = failure_total`, no window); a refusal because of the budget charges nothing and compares nothing.
+- **Verify.** Failures follow the table of design 3.7: no live flow, expired flow (ended `expired`), exhausted attempts, wrong code, a flow without a code yet (charged like a wrong code), a reserved flow (neutral refusal) are all charged to the shared budget; the flow ends `exhausted` when its attempts reach their limit; a missing key rolls back without charging. When there is no stored code to compare, one fingerprint and one constant-time comparison are still performed.
+- **Release.** `releaseIssuance` ends the live `active` flow whose code fingerprint matches the issuance as `released`; it returns `false` for anything else (consumed, replaced, expired, forged fingerprint) and throws `ReleaseNotAllowedException` for an eligibility-neutral policy.
+- **Inspect.** A read of the live flows (expiry judged on the clock), whether the budget is exhausted and when a new flow may start; it never writes and never creates a scope. `Cached` is served from the database until a read cache exists.
+
+Not covered by this stage: reservations (`consuming`), invalidation, erasure, purge, the read cache, qualification on other database engines, and the eligibility-neutrality timing gate (D15).
 
 ## Verification of the contract
 
 - Unit tests pin the signatures of every exposed interface (`tests/Unit/Contract/PublicSurfaceTest.php`), and cover the constructors and invariants of the value, policy and result types, the identity rules, the policy constraints, the secrecy of secret-carrying types and the exception hierarchy.
-- The Consumer Verification Harness (`composer verify:consumer`, two clean states) loads the contract through the production autoloader of an installed package, builds policies, and implements the extension points from outside the package. It proves loading and consumability, not engine behavior.
+- The Consumer Verification Harness (`composer verify:consumer`, two clean states) loads the contract through the production autoloader of an installed package, builds policies, implements the extension points from outside the package, applies the shipped schema, and runs a realistic workflow through `CoreVerificationService` (issue, cooldown refusal, inspect, wrong code, correct code, replay) with the observable results checked.
 
 ## Distribution
 
@@ -95,4 +115,4 @@ The distributed archive excludes repository-only governance assets (`AGENTS.md`,
 
 ## Security and trust boundaries
 
-Declared guarantees (a code is never logged or serialized, a throttle fails closed, a policy cannot weaken a protection) are enforced by the contract types above where they are types. Every guarantee that depends on behavior is a design intent until its stage proves it, and is qualified in P7. Until an engine exists the package offers no supported behavior to rely on, and nothing here is a security guarantee of a running system.
+Declared guarantees (a code is never logged or serialized, a throttle fails closed, a policy cannot weaken a protection) are enforced by the contract types above where they are types. Every guarantee that depends on behavior is a design intent until its stage proves it, and is qualified in P7. The core engine is implemented but unreleased and unqualified: no statement here is a security guarantee of a running system until the qualification stage (P7) and a supported release.

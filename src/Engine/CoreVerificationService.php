@@ -1,0 +1,630 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\Verification\Engine;
+
+use DateTimeImmutable;
+use LogicException;
+use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
+use Maatify\SharedCommon\Contracts\ClockInterface;
+use Maatify\Verification\Contract\HashKeyProviderInterface;
+use Maatify\Verification\Contract\IssuanceThrottleInterface;
+use Maatify\Verification\Crypto\CodeFingerprinter;
+use Maatify\Verification\Crypto\CodeGenerator;
+use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Enum\IssueMode;
+use Maatify\Verification\Enum\ReadConsistency;
+use Maatify\Verification\Enum\TransactionOwnership;
+use Maatify\Verification\Exception\ActiveTransactionException;
+use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
+use Maatify\Verification\Exception\FlowExhaustedException;
+use Maatify\Verification\Exception\FlowInvalidatedException;
+use Maatify\Verification\Exception\InvalidVerificationCodeException;
+use Maatify\Verification\Exception\NoActiveTransactionException;
+use Maatify\Verification\Exception\ReleaseNotAllowedException;
+use Maatify\Verification\Exception\ReservationExpiredException;
+use Maatify\Verification\Exception\ReservationSupersededException;
+use Maatify\Verification\Exception\VerificationAttemptsExhaustedException;
+use Maatify\Verification\Exception\VerificationBudgetExhaustedException;
+use Maatify\Verification\Exception\VerificationCodeExpiredException;
+use Maatify\Verification\Exception\VerificationExceptionInterface;
+use Maatify\Verification\Exception\VerificationInfrastructureException;
+use Maatify\Verification\Persistence\CodeRepository;
+use Maatify\Verification\Persistence\Connection;
+use Maatify\Verification\Persistence\FlowRepository;
+use Maatify\Verification\Persistence\FlowRow;
+use Maatify\Verification\Persistence\ScopeRepository;
+use Maatify\Verification\Persistence\ScopeRow;
+use Maatify\Verification\Persistence\ScopeVanishedException;
+use Maatify\Verification\Policy\VerificationPolicy;
+use Maatify\Verification\Policy\VerificationPolicyRegistry;
+use Maatify\Verification\Result\AlreadyActive;
+use Maatify\Verification\Result\CooldownActive;
+use Maatify\Verification\Result\FlowView;
+use Maatify\Verification\Result\Issued;
+use Maatify\Verification\Result\IssuedCode;
+use Maatify\Verification\Result\IssueOutcome;
+use Maatify\Verification\Result\LiveFlow;
+use Maatify\Verification\Result\Started;
+use Maatify\Verification\Result\StartOutcome;
+use Maatify\Verification\Result\VerificationSuccess;
+use Maatify\Verification\Throttle\TableBackedIssuanceThrottle;
+use Maatify\Verification\Value\ActorKey;
+use Maatify\Verification\Value\ActorType;
+use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\Value\VerificationPurpose;
+use PDO;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use SensitiveParameter;
+use Throwable;
+
+/**
+ * The core engine in `ImmediateConsume` mode: `startFlow`, `materialize`, `issue`, `verify`, `inspect` and
+ * `releaseIssuance`.
+ *
+ * Every decision is made under the scope lock inside one transaction (design 3.7, 3.8): the scope row is
+ * created if missing and locked first, then flow and code rows are read, so the lock order is fixed and
+ * operations on a scope are serialized. A callback returns its verdict; refusals that must keep their effects
+ * (a failed guess charged to the budget, an expired flow ended) are returned from the callback and thrown only
+ * after the commit, so a thrown refusal never cancels its own count. Anything else that escapes a callback
+ * (database error, missing key, lock timeout, failed commit) rolls back everything and reaches the caller as an
+ * infrastructure error, with nothing charged and no raw code returned.
+ *
+ * This class implements the operations of the core stage only. It deliberately does not implement
+ * {@see \Maatify\Verification\VerificationServiceInterface}: `finalizeConsumption`, `releaseConsumption`,
+ * `invalidateAllFor` and `eraseActor` arrive in later stages, and there is no `TransactionalConsume` yet, so
+ * `verify` takes no consume mode. The time of every operation is read once from the injected clock.
+ */
+final class CoreVerificationService
+{
+    private const int MAX_SCOPE_RETRIES = 3;
+
+    private readonly ScopeRepository $scopes;
+    private readonly FlowRepository $flows;
+    private readonly CodeRepository $codes;
+    private readonly PdoTransactionRunner $runner;
+    private readonly CodeFingerprinter $fingerprinter;
+    private readonly IssuanceThrottleInterface $throttle;
+    private readonly LoggerInterface $logger;
+
+    /**
+     * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`.
+     * @param HashKeyProviderInterface $keys Source of the fingerprint keys.
+     * @param IssuanceThrottleInterface|null $throttle `null` selects the built-in table-backed throttle.
+     * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3.
+     */
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly VerificationPolicyRegistry $policies,
+        HashKeyProviderInterface $keys,
+        private readonly ClockInterface $clock,
+        ?IssuanceThrottleInterface $throttle = null,
+        ?LoggerInterface $logger = null,
+        int $maxDeadlockRetries = 2,
+    ) {
+        Connection::requireExceptionMode($pdo);
+
+        $this->scopes = new ScopeRepository($pdo);
+        $this->flows = new FlowRepository($pdo);
+        $this->codes = new CodeRepository($pdo);
+        $this->runner = new PdoTransactionRunner($pdo, $maxDeadlockRetries);
+        $this->fingerprinter = new CodeFingerprinter($keys);
+        $this->throttle = $throttle ?? new TableBackedIssuanceThrottle($pdo, $clock, $policies);
+        $this->logger = $logger ?? new NullLogger();
+    }
+
+    /**
+     * @see \Maatify\Verification\VerificationServiceInterface::startFlow()
+     */
+    public function startFlow(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+        IssueMode $mode = IssueMode::ReplaceActive,
+        TransactionOwnership $ownership = TransactionOwnership::Library,
+    ): StartOutcome {
+        $policy = $this->policies->get($actor->type, $purpose);
+        $this->assertOwnership($ownership);
+
+        if (!$this->throttle instanceof TableBackedIssuanceThrottle) {
+            $this->callExternalThrottle($actor, $purpose);
+        }
+
+        $outcome = $this->transact(
+            $ownership,
+            'startFlow',
+            fn(): StartOutcome => $this->start($actor, $purpose, $policy, $mode),
+        );
+
+        return $outcome instanceof StartOutcome ? $outcome : throw new LogicException('Unexpected start outcome.');
+    }
+
+    /**
+     * @see \Maatify\Verification\VerificationServiceInterface::materialize()
+     */
+    public function materialize(FlowId $flowId): IssuedCode
+    {
+        $this->assertOwnership(TransactionOwnership::Library);
+
+        $result = $this->transact(
+            TransactionOwnership::Library,
+            'materialize',
+            fn(): IssuedCode|Throwable => $this->materializeUnderLock($flowId),
+        );
+
+        if ($result instanceof Throwable) {
+            throw $result;
+        }
+
+        return $result instanceof IssuedCode ? $result : throw new LogicException('Unexpected materialize result.');
+    }
+
+    /**
+     * @see \Maatify\Verification\VerificationServiceInterface::issue()
+     */
+    public function issue(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+        IssueMode $mode = IssueMode::ReplaceActive,
+    ): IssueOutcome {
+        $started = $this->startFlow($actor, $purpose, $mode);
+
+        if (!$started instanceof Started) {
+            return $started instanceof IssueOutcome ? $started : throw new LogicException('Unexpected start outcome.');
+        }
+
+        try {
+            return new Issued($this->materialize($started->flowId));
+        } catch (Throwable $failure) {
+            $this->releaseUnissued($started->flowId);
+
+            throw $failure;
+        }
+    }
+
+    /**
+     * @see \Maatify\Verification\VerificationServiceInterface::verify()
+     */
+    public function verify(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+        #[SensitiveParameter]
+        string $code,
+        ?FlowId $flowId = null,
+    ): VerificationSuccess {
+        $policy = $this->policies->get($actor->type, $purpose);
+        $this->assertOwnership(TransactionOwnership::Library);
+
+        $result = $this->transact(
+            TransactionOwnership::Library,
+            'verify',
+            fn(): VerificationSuccess|Throwable => $this->verifyUnderLock($actor, $purpose, $policy, $code, $flowId),
+        );
+
+        if ($result instanceof Throwable) {
+            throw $result;
+        }
+
+        return $result instanceof VerificationSuccess ? $result : throw new LogicException('Unexpected verify result.');
+    }
+
+    /**
+     * @see \Maatify\Verification\VerificationServiceInterface::inspect()
+     *
+     * Without a read cache (a later stage) `Cached` is served from the database, which the contract allows: a
+     * cached view may only lag, never differ in kind.
+     */
+    public function inspect(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+        ReadConsistency $consistency = ReadConsistency::Fresh,
+    ): FlowView {
+        $policy = $this->policies->get($actor->type, $purpose);
+
+        try {
+            $now = $this->clock->now();
+            $scope = $this->scopes->find($actor, $purpose);
+
+            if ($scope === null) {
+                return new FlowView([], false, null);
+            }
+
+            $live = [];
+
+            foreach ($this->flows->findLive($scope->id) as $flow) {
+                if ($flow->expiresAt > $now) {
+                    $live[] = new LiveFlow(new FlowId($flow->id), $flow->expiresAt, max(0, $flow->maxAttempts - $flow->flowAttempts));
+                }
+            }
+
+            $entries = $this->flows->entriesSince($scope->id, $now->modify('-' . $policy->resendCooldownWindowSeconds . ' seconds'));
+            $startAllowedAt = Cooldown::startAllowedAt($policy, $entries);
+
+            return new FlowView(
+                $live,
+                GuessBudget::isExhausted($scope, $policy, $now),
+                $startAllowedAt !== null && $startAllowedAt > $now ? $startAllowedAt : null,
+            );
+        } catch (VerificationExceptionInterface $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            throw $this->infrastructure('inspect', $exception);
+        }
+    }
+
+    /**
+     * @see \Maatify\Verification\VerificationServiceInterface::releaseIssuance()
+     */
+    public function releaseIssuance(
+        #[SensitiveParameter]
+        IssuedCode $issued,
+        TransactionOwnership $ownership = TransactionOwnership::Library,
+    ): bool {
+        $this->assertOwnership($ownership);
+
+        $result = $this->transact(
+            $ownership,
+            'releaseIssuance',
+            fn(): bool|Throwable => $this->releaseUnderLock($issued),
+        );
+
+        if ($result instanceof Throwable) {
+            throw $result;
+        }
+
+        return is_bool($result) ? $result : throw new LogicException('Unexpected release result.');
+    }
+
+    private function start(ActorKey $actor, VerificationPurpose $purpose, VerificationPolicy $policy, IssueMode $mode): StartOutcome
+    {
+        $now = $this->clock->now();
+        $scope = $this->scopes->lock($actor, $purpose, $now);
+
+        $live = [];
+
+        foreach ($this->flows->findLive($scope->id) as $flow) {
+            if ($flow->expiresAt <= $now && $this->flows->end($flow->id, [FlowState::Open, FlowState::Active], FlowState::Expired, $now)) {
+                continue;
+            }
+
+            $live[] = $flow;
+        }
+
+        $entries = $this->flows->entriesSince($scope->id, $now->modify('-' . $policy->resendCooldownWindowSeconds . ' seconds'));
+        $wait = Cooldown::secondsUntil(Cooldown::startAllowedAt($policy, $entries), $now);
+
+        if ($wait > 0) {
+            return new CooldownActive($wait, $live === [] ? null : new FlowId($live[0]->id));
+        }
+
+        if ($this->throttle instanceof TableBackedIssuanceThrottle) {
+            $this->throttle->assertAllowed($actor->type, $actor->id, $purpose);
+        }
+
+        if ($live !== []) {
+            if ($mode === IssueMode::OnlyIfNoActive) {
+                return new AlreadyActive(new FlowId($live[0]->id));
+            }
+
+            $oldest = $live[0];
+
+            if (!$this->flows->end($oldest->id, [FlowState::Open, FlowState::Active], FlowState::Superseded, $now)) {
+                return new AlreadyActive(new FlowId($oldest->id));
+            }
+        }
+
+        $expiresAt = $now->modify('+' . $policy->ttlSeconds . ' seconds');
+        $flowId = $this->flows->insertOpen($scope->id, $now, $expiresAt, $policy->maxAttempts);
+        $this->scopes->setLatestFlow($scope->id, $flowId);
+
+        return new Started(new FlowId($flowId), $expiresAt);
+    }
+
+    private function materializeUnderLock(FlowId $flowId): IssuedCode|Throwable
+    {
+        $probe = $this->flows->find($flowId->value);
+
+        if ($probe === null) {
+            return new ReservationExpiredException('The flow no longer exists.');
+        }
+
+        $scope = $this->scopes->lockById($probe->scopeId);
+        $flow = $scope === null ? null : $this->flows->findForUpdate($flowId->value);
+
+        if ($scope === null || $flow === null) {
+            return new ReservationExpiredException('The flow no longer exists.');
+        }
+
+        $now = $this->clock->now();
+
+        if ($flow->state !== FlowState::Open) {
+            return $this->refusalForNonOpen($flow->state);
+        }
+
+        if ($flow->expiresAt <= $now) {
+            $this->flows->end($flow->id, [FlowState::Open], FlowState::Expired, $now);
+
+            return new ReservationExpiredException('The flow expired before its code was issued.');
+        }
+
+        if ($flow->flowAttempts >= $flow->maxAttempts) {
+            $this->flows->end($flow->id, [FlowState::Open], FlowState::Exhausted, $now);
+
+            return new FlowExhaustedException('The flow used all of its attempts.');
+        }
+
+        $actor = new ActorKey(new ActorType($scope->actorType), $scope->actorId);
+        $purpose = new VerificationPurpose($scope->purpose);
+        $policy = $this->policies->get($actor->type, $purpose);
+
+        $keyVersion = $this->fingerprinter->currentKeyVersion();
+        $raw = CodeGenerator::generate($policy->codeKind, $policy->codeLength);
+        $fingerprint = $this->fingerprinter->fingerprint($actor, $purpose, $flow->id, $policy->codeKind, $keyVersion, $raw);
+
+        $codeId = $this->codes->insert($flow->id, $fingerprint, $policy->codeKind, $keyVersion, $now, $flow->expiresAt);
+
+        if (!$this->flows->activate($flow->id, $codeId)) {
+            throw new LogicException('An open flow under the scope lock could not become active.');
+        }
+
+        return new IssuedCode($flowId, $raw, $policy->codeKind, $flow->expiresAt, $fingerprint);
+    }
+
+    private function refusalForNonOpen(FlowState $state): Throwable
+    {
+        return match ($state) {
+            FlowState::Superseded => new ReservationSupersededException('A newer flow replaced this one.'),
+            FlowState::Invalidated => new FlowInvalidatedException('The flow was invalidated.'),
+            FlowState::Expired => new ReservationExpiredException('The flow expired.'),
+            FlowState::Exhausted => new FlowExhaustedException('The flow used all of its attempts.'),
+            default => new FlowAlreadyMaterializedException('A code was already issued for this flow.'),
+        };
+    }
+
+    private function verifyUnderLock(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+        VerificationPolicy $policy,
+        #[SensitiveParameter]
+        string $code,
+        ?FlowId $flowId,
+    ): VerificationSuccess|Throwable {
+        $now = $this->clock->now();
+        $scope = $this->scopes->lock($actor, $purpose, $now);
+
+        if (GuessBudget::isExhausted($scope, $policy, $now)) {
+            return new VerificationBudgetExhaustedException(GuessBudget::retryAfterSeconds($scope, $policy, $now));
+        }
+
+        $flow = $this->selectFlow($scope, $flowId);
+
+        if ($flow === null || !$flow->state->isLive()) {
+            $this->compareAgainstNothing($actor, $purpose, $policy, $code);
+
+            return $this->chargeFailure($scope, $policy, $now, $this->refusalForUnusable($flow));
+        }
+
+        if ($flow->state === FlowState::Consuming) {
+            $this->compareAgainstNothing($actor, $purpose, $policy, $code);
+
+            return $this->chargeFailure($scope, $policy, $now, new InvalidVerificationCodeException('The code is not valid.'));
+        }
+
+        if ($flow->expiresAt <= $now) {
+            $this->flows->end($flow->id, [FlowState::Open, FlowState::Active], FlowState::Expired, $now);
+            $this->compareAgainstNothing($actor, $purpose, $policy, $code);
+
+            return $this->chargeFailure($scope, $policy, $now, new VerificationCodeExpiredException('The code has expired.'));
+        }
+
+        if ($flow->flowAttempts >= $flow->maxAttempts) {
+            $this->flows->end($flow->id, [FlowState::Open, FlowState::Active], FlowState::Exhausted, $now);
+            $this->compareAgainstNothing($actor, $purpose, $policy, $code);
+
+            return $this->chargeFailure($scope, $policy, $now, new VerificationAttemptsExhaustedException('No attempts remain.'));
+        }
+
+        $stored = $flow->state === FlowState::Active ? $this->codes->findByFlow($flow->id) : null;
+
+        if ($stored === null) {
+            $matches = $this->compareAgainstNothing($actor, $purpose, $policy, $code);
+        } else {
+            $candidate = $this->fingerprinter->fingerprint($actor, $purpose, $flow->id, $stored->kind, $stored->keyVersion, $code);
+            $matches = hash_equals($stored->fingerprint, $candidate);
+        }
+
+        if ($matches) {
+            if (!$this->flows->end($flow->id, [FlowState::Active], FlowState::Consumed, $now)) {
+                throw new LogicException('An active flow under the scope lock could not be consumed.');
+            }
+
+            $this->scopes->writeBudget($scope->id, $scope->failureTotal, $scope->failureTotal, null);
+
+            return new VerificationSuccess(new FlowId($flow->id));
+        }
+
+        $this->flows->chargeAttempt($flow->id);
+
+        if ($flow->flowAttempts + 1 >= $flow->maxAttempts) {
+            $this->flows->end($flow->id, [FlowState::Open, FlowState::Active], FlowState::Exhausted, $now);
+        }
+
+        return $this->chargeFailure($scope, $policy, $now, new InvalidVerificationCodeException('The code is not valid.'));
+    }
+
+    private function selectFlow(ScopeRow $scope, ?FlowId $flowId): ?FlowRow
+    {
+        if ($flowId !== null) {
+            // Read without a lock first: the id is chosen by the caller, and only a flow of the scope already
+            // locked may be locked (lock order: scope first, then its own rows).
+            $flow = $this->flows->find($flowId->value);
+
+            return $flow !== null && $flow->scopeId === $scope->id ? $this->flows->findForUpdate($flowId->value) : null;
+        }
+
+        return $this->flows->findLive($scope->id)[0] ?? null;
+    }
+
+    private function refusalForUnusable(?FlowRow $flow): Throwable
+    {
+        return match ($flow?->state) {
+            FlowState::Expired => new VerificationCodeExpiredException('The code has expired.'),
+            FlowState::Exhausted => new VerificationAttemptsExhaustedException('No attempts remain.'),
+            default => new InvalidVerificationCodeException('The code is not valid.'),
+        };
+    }
+
+    /**
+     * Pays the cost of one fingerprint and one constant-time comparison when there is no stored code to compare
+     * with, so a refusal without a code costs about what a wrong code does (design 3.7). The comparison is against
+     * 32 zero bytes, so the result is `false` for every practical purpose; it is returned so the comparison is
+     * the one the caller acts on.
+     */
+    private function compareAgainstNothing(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+        VerificationPolicy $policy,
+        #[SensitiveParameter]
+        string $code,
+    ): bool {
+        $candidate = $this->fingerprinter->fingerprint(
+            $actor,
+            $purpose,
+            0,
+            $policy->codeKind,
+            $this->fingerprinter->currentKeyVersion(),
+            $code,
+        );
+
+        return hash_equals(str_repeat("\0", CodeFingerprinter::LENGTH), $candidate);
+    }
+
+    private function chargeFailure(ScopeRow $scope, VerificationPolicy $policy, DateTimeImmutable $now, Throwable $refusal): Throwable
+    {
+        $after = GuessBudget::afterFailure($scope, $policy, $now);
+        $this->scopes->writeBudget($scope->id, $after['total'], $after['base'], $after['startedAt']);
+
+        return $refusal;
+    }
+
+    private function releaseUnderLock(IssuedCode $issued): bool|Throwable
+    {
+        $probe = $this->flows->find($issued->flowId->value);
+
+        if ($probe === null) {
+            return false;
+        }
+
+        $scope = $this->scopes->lockById($probe->scopeId);
+
+        if ($scope === null) {
+            return false;
+        }
+
+        $policy = $this->policies->get(new ActorType($scope->actorType), new VerificationPurpose($scope->purpose));
+
+        if ($policy->eligibilityNeutral) {
+            return new ReleaseNotAllowedException('This policy does not accept releasing an issuance.');
+        }
+
+        $flow = $this->flows->findForUpdate($issued->flowId->value);
+        $now = $this->clock->now();
+
+        if ($flow === null || $flow->state !== FlowState::Active || $flow->expiresAt <= $now) {
+            return false;
+        }
+
+        $stored = $this->codes->findByFlow($flow->id);
+
+        if ($stored === null || !hash_equals($stored->fingerprint, $issued->fingerprint())) {
+            return false;
+        }
+
+        return $this->flows->end($flow->id, [FlowState::Active], FlowState::Released, $now);
+    }
+
+    /**
+     * Best effort after a failed second stage of `issue`: no secret left the library, so the flow may be released.
+     * Failing here leaves it `open` until it expires, counted by the ladder and the floor (conservative).
+     */
+    private function releaseUnissued(FlowId $flowId): void
+    {
+        try {
+            $this->transact(TransactionOwnership::Library, 'issue', function () use ($flowId): bool {
+                $probe = $this->flows->find($flowId->value);
+
+                if ($probe === null || $this->scopes->lockById($probe->scopeId) === null) {
+                    return false;
+                }
+
+                return $this->flows->end($flowId->value, [FlowState::Open], FlowState::Released, $this->clock->now());
+            });
+        } catch (Throwable $exception) {
+            $this->logger->warning('Could not release an unissued flow; it stays open until it expires.', [
+                'flow_id' => $flowId->value,
+                'exception' => $exception::class,
+            ]);
+        }
+    }
+
+    private function callExternalThrottle(ActorKey $actor, VerificationPurpose $purpose): void
+    {
+        try {
+            $this->throttle->assertAllowed($actor->type, $actor->id, $purpose);
+        } catch (VerificationExceptionInterface $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            throw $this->infrastructure('startFlow', $exception);
+        }
+    }
+
+    private function assertOwnership(TransactionOwnership $ownership): void
+    {
+        if ($ownership === TransactionOwnership::Library && $this->pdo->inTransaction()) {
+            throw new ActiveTransactionException('This operation must not run inside an open transaction.');
+        }
+
+        if ($ownership === TransactionOwnership::Consumer && !$this->pdo->inTransaction()) {
+            throw new NoActiveTransactionException('This operation needs the consumer\'s open transaction.');
+        }
+    }
+
+    /**
+     * Runs the callback in a library-owned transaction, or directly inside the consumer's.
+     *
+     * A scope row purged between its creation and its lock re-runs a library-owned transaction a few times; in
+     * the consumer's transaction nothing can be re-run, so it is reported. Any failure other than a library
+     * refusal becomes an infrastructure error carrying the cause for diagnosis.
+     */
+    private function transact(TransactionOwnership $ownership, string $operation, callable $callback): mixed
+    {
+        $attempt = 0;
+
+        while (true) {
+            try {
+                return $ownership === TransactionOwnership::Library ? $this->runner->run($callback) : $callback();
+            } catch (ScopeVanishedException $exception) {
+                if ($ownership === TransactionOwnership::Library && ++$attempt < self::MAX_SCOPE_RETRIES) {
+                    continue;
+                }
+
+                throw $this->infrastructure($operation, $exception);
+            } catch (VerificationExceptionInterface $exception) {
+                throw $exception;
+            } catch (Throwable $exception) {
+                throw $this->infrastructure($operation, $exception);
+            }
+        }
+    }
+
+    private function infrastructure(string $operation, Throwable $cause): VerificationInfrastructureException
+    {
+        $this->logger->warning('Verification infrastructure failure.', [
+            'operation' => $operation,
+            'exception' => $cause::class,
+        ]);
+
+        return new VerificationInfrastructureException('Verification infrastructure failure during ' . $operation . '.', previous: $cause);
+    }
+}

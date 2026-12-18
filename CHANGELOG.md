@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-Staged build. The public contract is declared (interfaces and types only); no engine or release exists yet. The schema DDL exists and is verified on MariaDB 11.4.
+Staged build. The public contract is declared, the schema DDL is verified on MariaDB 11.4, and the core engine in `ImmediateConsume` mode is implemented. The remaining operations, `TransactionalConsume` and the read cache are not; no release exists.
 
 ### Added
 
