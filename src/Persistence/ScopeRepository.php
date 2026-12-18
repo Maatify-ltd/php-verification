@@ -42,7 +42,7 @@ final readonly class ScopeRepository
             'purpose' => $purpose->value,
         ]);
 
-        return $this->hydrate($statement->fetch(PDO::FETCH_ASSOC));
+        return $this->hydrate(Column::row($statement->fetch(PDO::FETCH_ASSOC)));
     }
 
     /**
@@ -73,7 +73,7 @@ final readonly class ScopeRepository
         $select = $this->pdo->prepare('SELECT ' . self::COLUMNS . ' FROM `' . Tables::SCOPES . '` WHERE `id` = :id FOR UPDATE');
         $select->execute(['id' => Connection::insertedId($this->pdo)]);
 
-        return $this->hydrate($select->fetch(PDO::FETCH_ASSOC))
+        return $this->hydrate(Column::row($select->fetch(PDO::FETCH_ASSOC)))
             ?? throw new RuntimeException('The scope row vanished between creation and locking.');
     }
 
@@ -92,10 +92,10 @@ final readonly class ScopeRepository
         return $statement->rowCount() === 1;
     }
 
-    /** @param array<mixed>|false $row */
-    private function hydrate(array|false $row): ?ScopeRow
+    /** @param array<mixed>|null $row */
+    private function hydrate(?array $row): ?ScopeRow
     {
-        if ($row === false) {
+        if ($row === null) {
             return null;
         }
 

@@ -40,47 +40,54 @@ final class SchemaConstraintsTest extends TestCase
      */
     public static function violations(): array
     {
+        /** @var array<string, array{string, string, array<string, mixed>}> $cases */
         $cases = [];
-        $add = static function (string $name, string $table, string $constraint, array $row) use (&$cases): void {
-            $cases[$name] = [$table, $constraint, $row];
-        };
         $scopes = SchemaFixture::SCOPES;
         $ledger = SchemaFixture::LEDGER;
         $codes = SchemaFixture::CODES;
 
         foreach (['Customer', '1abc', '_x', 'a-b', "ab\n", ''] as $i => $type) {
-            $add('actor type ' . $i, $scopes, 'chk_maa_verification_scopes_actor_type', ['actor_type' => $type]);
+            self::add($cases, 'actor type ' . $i, $scopes, 'chk_maa_verification_scopes_actor_type', ['actor_type' => $type]);
         }
         foreach (['', 'a b', "ab\n", 'a/b', 'a,b'] as $i => $id) {
-            $add('actor id ' . $i, $scopes, 'chk_maa_verification_scopes_actor_id', ['actor_id' => $id]);
+            self::add($cases, 'actor id ' . $i, $scopes, 'chk_maa_verification_scopes_actor_id', ['actor_id' => $id]);
         }
         foreach (['Email', '9x', "otp\n", 'a-b', ''] as $i => $purpose) {
-            $add('purpose ' . $i, $scopes, 'chk_maa_verification_scopes_purpose', ['purpose' => $purpose]);
+            self::add($cases, 'purpose ' . $i, $scopes, 'chk_maa_verification_scopes_purpose', ['purpose' => $purpose]);
         }
-        $add('failure base above total', $scopes, 'chk_maa_verification_scopes_budget', ['failure_total' => 1, 'failure_base' => 2]);
+        self::add($cases, 'failure base above total', $scopes, 'chk_maa_verification_scopes_budget', ['failure_total' => 1, 'failure_base' => 2]);
 
-        $add('unknown state', $ledger, 'chk_maa_verification_ledger_state', ['state' => 'bogus', 'active_slot' => null, 'ended_at' => '2026-01-01 00:01:00.000000']);
-        $add('slot 2', $ledger, 'chk_maa_verification_ledger_slot_value', ['active_slot' => 2]);
-        $add('live without slot', $ledger, 'chk_maa_verification_ledger_live_holds_slot', ['active_slot' => null]);
-        $add('terminal holding the slot', $ledger, 'chk_maa_verification_ledger_live_holds_slot', ['state' => 'expired', 'active_slot' => 1, 'ended_at' => '2026-01-01 00:01:00.000000']);
-        $add('terminal without end time', $ledger, 'chk_maa_verification_ledger_ended', ['state' => 'expired', 'active_slot' => null, 'ended_at' => null]);
-        $add('live with end time', $ledger, 'chk_maa_verification_ledger_ended', ['ended_at' => '2026-01-01 00:01:00.000000']);
-        $add('zero attempt limit', $ledger, 'chk_maa_verification_ledger_attempts', ['max_attempts' => 0, 'flow_attempts' => 0]);
-        $add('attempts above limit', $ledger, 'chk_maa_verification_ledger_attempts', ['max_attempts' => 5, 'flow_attempts' => 6]);
-        $add('expiry equals creation', $ledger, 'chk_maa_verification_ledger_expiry', ['expires_at' => '2026-01-01 00:00:00.000000']);
-        $add('open flow with a code', $ledger, 'chk_maa_verification_ledger_code_link', ['code_id' => 7]);
-        $add('active flow without a code', $ledger, 'chk_maa_verification_ledger_code_link', ['state' => 'active', 'code_id' => null]);
-        $add('token without reservation end', $ledger, 'chk_maa_verification_ledger_reservation', ['consume_token' => 'T', 'consume_until' => null]);
-        $add('reservation end without token', $ledger, 'chk_maa_verification_ledger_reservation', ['consume_token' => null, 'consume_until' => '2026-01-01 00:05:00.000000']);
-        $add('consuming without token', $ledger, 'chk_maa_verification_ledger_reservation', ['state' => 'consuming', 'code_id' => 7, 'consume_token' => null, 'consume_until' => null, 'budget_mark' => 0]);
-        $add('consuming without budget mark', $ledger, 'chk_maa_verification_ledger_reservation', ['state' => 'consuming', 'code_id' => 7, 'consume_token' => 'T', 'consume_until' => '2026-01-01 00:05:00.000000', 'budget_mark' => null]);
+        self::add($cases, 'unknown state', $ledger, 'chk_maa_verification_ledger_state', ['state' => 'bogus', 'active_slot' => null, 'ended_at' => '2026-01-01 00:01:00.000000']);
+        self::add($cases, 'slot 2', $ledger, 'chk_maa_verification_ledger_slot_value', ['active_slot' => 2]);
+        self::add($cases, 'live without slot', $ledger, 'chk_maa_verification_ledger_live_holds_slot', ['active_slot' => null]);
+        self::add($cases, 'terminal holding the slot', $ledger, 'chk_maa_verification_ledger_live_holds_slot', ['state' => 'expired', 'active_slot' => 1, 'ended_at' => '2026-01-01 00:01:00.000000']);
+        self::add($cases, 'terminal without end time', $ledger, 'chk_maa_verification_ledger_ended', ['state' => 'expired', 'active_slot' => null, 'ended_at' => null]);
+        self::add($cases, 'live with end time', $ledger, 'chk_maa_verification_ledger_ended', ['ended_at' => '2026-01-01 00:01:00.000000']);
+        self::add($cases, 'zero attempt limit', $ledger, 'chk_maa_verification_ledger_attempts', ['max_attempts' => 0, 'flow_attempts' => 0]);
+        self::add($cases, 'attempts above limit', $ledger, 'chk_maa_verification_ledger_attempts', ['max_attempts' => 5, 'flow_attempts' => 6]);
+        self::add($cases, 'expiry equals creation', $ledger, 'chk_maa_verification_ledger_expiry', ['expires_at' => '2026-01-01 00:00:00.000000']);
+        self::add($cases, 'open flow with a code', $ledger, 'chk_maa_verification_ledger_code_link', ['code_id' => 7]);
+        self::add($cases, 'active flow without a code', $ledger, 'chk_maa_verification_ledger_code_link', ['state' => 'active', 'code_id' => null]);
+        self::add($cases, 'token without reservation end', $ledger, 'chk_maa_verification_ledger_reservation', ['consume_token' => 'T', 'consume_until' => null]);
+        self::add($cases, 'reservation end without token', $ledger, 'chk_maa_verification_ledger_reservation', ['consume_token' => null, 'consume_until' => '2026-01-01 00:05:00.000000']);
+        self::add($cases, 'consuming without token', $ledger, 'chk_maa_verification_ledger_reservation', ['state' => 'consuming', 'code_id' => 7, 'consume_token' => null, 'consume_until' => null, 'budget_mark' => 0]);
+        self::add($cases, 'consuming without budget mark', $ledger, 'chk_maa_verification_ledger_reservation', ['state' => 'consuming', 'code_id' => 7, 'consume_token' => 'T', 'consume_until' => '2026-01-01 00:05:00.000000', 'budget_mark' => null]);
 
-        $add('short fingerprint', $codes, 'chk_maa_verification_codes_fingerprint', ['fingerprint' => str_repeat('a', 31)]);
-        $add('unknown kind', $codes, 'chk_maa_verification_codes_kind', ['kind' => 'sms']);
-        $add('key version zero', $codes, 'chk_maa_verification_codes_key_version', ['key_version' => 0]);
-        $add('code expiry equals creation', $codes, 'chk_maa_verification_codes_expiry', ['expires_at' => '2026-01-01 00:00:00.000000']);
+        self::add($cases, 'short fingerprint', $codes, 'chk_maa_verification_codes_fingerprint', ['fingerprint' => str_repeat('a', 31)]);
+        self::add($cases, 'unknown kind', $codes, 'chk_maa_verification_codes_kind', ['kind' => 'sms']);
+        self::add($cases, 'key version zero', $codes, 'chk_maa_verification_codes_key_version', ['key_version' => 0]);
+        self::add($cases, 'code expiry equals creation', $codes, 'chk_maa_verification_codes_expiry', ['expires_at' => '2026-01-01 00:00:00.000000']);
 
         return $cases;
+    }
+
+    /**
+     * @param array<string, array{string, string, array<string, mixed>}> $cases
+     * @param array<string, mixed> $row
+     */
+    private static function add(array &$cases, string $name, string $table, string $constraint, array $row): void
+    {
+        $cases[$name] = [$table, $constraint, $row];
     }
 
     /**

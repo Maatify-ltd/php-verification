@@ -164,9 +164,9 @@ final readonly class FlowRepository
     {
         $statement = $this->pdo->prepare('SELECT ' . self::COLUMNS . ' FROM `' . Tables::LEDGER . '` ' . $where);
         $statement->execute($bindings);
-        $row = $statement->fetch(PDO::FETCH_ASSOC);
+        $row = Column::row($statement->fetch(PDO::FETCH_ASSOC));
 
-        return $row === false ? null : $this->hydrate($row);
+        return $row === null ? null : $this->hydrate($row);
     }
 
     /** @param array<mixed> $row */

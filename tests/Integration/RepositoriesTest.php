@@ -12,7 +12,9 @@ use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Persistence\CodeRepository;
 use Maatify\Verification\Persistence\Connection;
 use Maatify\Verification\Persistence\FlowRepository;
+use Maatify\Verification\Persistence\FlowRow;
 use Maatify\Verification\Persistence\ScopeRepository;
+use Maatify\Verification\Persistence\ScopeRow;
 use Maatify\Verification\Persistence\Tables;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Integration\Support\SchemaFixture;
@@ -36,7 +38,7 @@ final class RepositoriesTest extends TestCase
     private CodeRepository $codes;
     private DateTimeImmutable $now;
 
-    /** @var array<int, array<int, resource>> */
+    /** @var array<int, mixed> */
     private array $pipes = [];
 
     protected function setUp(): void
@@ -89,7 +91,7 @@ final class RepositoriesTest extends TestCase
         self::assertSame(1, $this->rows(Tables::SCOPES));
 
         $found = $this->scopes->find($actor, $purpose);
-        self::assertNotNull($found);
+        self::assertInstanceOf(ScopeRow::class, $found);
         self::assertSame($first->id, $found->id);
     }
 
@@ -262,7 +264,8 @@ final class RepositoriesTest extends TestCase
         self::assertFalse($this->flows->end($flow, [FlowState::Open, FlowState::Active], FlowState::Expired, $endedAt), 'A terminal flow is never changed again.');
 
         $row = $this->flows->find($flow);
-        self::assertSame(FlowState::Superseded, $row?->state);
+        self::assertInstanceOf(FlowRow::class, $row);
+        self::assertSame(FlowState::Superseded, $row->state);
         self::assertNull($row->activeSlot);
         self::assertSame('2026-05-06 07:09:09.123456', $row->endedAt?->format('Y-m-d H:i:s.u'));
         self::assertSame([], $this->flows->findLive($scope));
@@ -405,8 +408,9 @@ final class RepositoriesTest extends TestCase
     private function finishChild(mixed $process): string
     {
         $pipes = $this->pipes[(int) $process];
-        $out = stream_get_contents($pipes[1]);
-        $err = stream_get_contents($pipes[2]);
+        self::assertIsArray($pipes);
+        $out = is_resource($pipes[1]) ? stream_get_contents($pipes[1]) : '';
+        $err = is_resource($pipes[2]) ? stream_get_contents($pipes[2]) : '';
         $status = proc_close($process);
 
         self::assertSame(0, $status, 'The child failed: ' . (is_string($err) ? $err : ''));

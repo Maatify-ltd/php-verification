@@ -58,9 +58,9 @@ final readonly class CodeRepository
             . 'FROM `' . Tables::CODES . '` WHERE `flow_id` = :flow_id',
         );
         $statement->execute(['flow_id' => $flowId]);
-        $row = $statement->fetch(PDO::FETCH_ASSOC);
+        $row = Column::row($statement->fetch(PDO::FETCH_ASSOC));
 
-        if ($row === false) {
+        if ($row === null) {
             return null;
         }
 

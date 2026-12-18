@@ -17,6 +17,20 @@ final class Column
 {
     private function __construct() {}
 
+    /**
+     * Normalizes what `PDOStatement::fetch()` returned: `null` when there is no row, the row otherwise.
+     *
+     * @return array<mixed>|null
+     */
+    public static function row(mixed $fetched): ?array
+    {
+        if ($fetched === false) {
+            return null;
+        }
+
+        return is_array($fetched) ? $fetched : throw new RuntimeException('The database returned a row of an unexpected shape.');
+    }
+
     /** @param array<mixed> $row */
     public static function int(array $row, string $name): int
     {
