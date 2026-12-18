@@ -181,6 +181,44 @@ final class TransactionalConsumeTest extends EngineTestCase
         self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
     }
 
+    /**
+     * The reservation token is a proof of the consumer's right to finalize: an exception that carries the call
+     * arguments of its stack (the default of a development PHP) must not carry it from any frame.
+     */
+    public function testAFailureInsideFinalizeNeverCarriesTheTokenInItsTrace(): void
+    {
+        ini_set('zend.exception_ignore_args', '0');
+        [$reservation] = $this->reserved();
+        $holder = $this->holdFlowLock($reservation->flowId->value);
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $this->pdo->beginTransaction();
+
+        try {
+            $this->service->finalizeConsumption($reservation);
+            self::fail('The finalize was expected to time out on the held row.');
+        } catch (VerificationInfrastructureException $exception) {
+            self::assertFalse($this->traceCarries($exception, $reservation->token()), 'The token is in a trace frame.');
+        } finally {
+            $this->pdo->rollBack();
+            $holder->rollBack();
+        }
+    }
+
+    private function traceCarries(\Throwable $exception, string $needle): bool
+    {
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            foreach ($current->getTrace() as $frame) {
+                foreach ($frame['args'] ?? [] as $argument) {
+                    if ($argument === $needle) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
     // ---- (a) the row lock and the release ---------------------------------------------------------------------
 
     public function testReleaseWhileTheConsumerTransactionIsOpenIsRefusedWithoutWaitingAndAfterCommitItFindsTheFlowConsumed(): void
@@ -532,9 +570,10 @@ final class TransactionalConsumeTest extends EngineTestCase
         self::assertSame([$this->actor()->canonical()], $cache->dropped);
     }
 
-    public function testAFailingCacheNeverFailsTheHandle(): void
+    public function testAFailingCacheNeverFailsTheHandleButIsStillAsked(): void
     {
-        $consumer = $this->build(cache: new RecordingCache(failing: true));
+        $cache = new RecordingCache(failing: true);
+        $consumer = $this->build(cache: $cache);
         [$reservation] = $this->reserved();
 
         $this->pdo->beginTransaction();
@@ -542,10 +581,10 @@ final class TransactionalConsumeTest extends EngineTestCase
         $this->pdo->commit();
 
         $handle->invalidate();
-        self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId));
+        self::assertSame([$this->actor()->canonical()], $cache->dropped, 'The drop was attempted and its failure swallowed.');
     }
 
-    public function testTheHandleWithoutACacheDoesNothing(): void
+    public function testTheHandleWithoutACacheIsSafeToCallAndRepeat(): void
     {
         [$reservation] = $this->reserved();
 
@@ -553,6 +592,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $handle = $this->service->finalizeConsumption($reservation);
         $this->pdo->commit();
 
+        $handle->invalidate();
         $handle->invalidate();
         self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId));
     }

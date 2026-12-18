@@ -182,6 +182,41 @@ final class ConsumeConcurrencyTest extends RaceTestCase
         }
     }
 
+    /** release x invalidateAllFor: the flow always ends invalidated, whichever goes first, and is never active again. */
+    public function testReleaseAndInvalidationRacingNeverLeaveTheFlowActive(): void
+    {
+        for ($round = 1; $round <= self::ROUNDS; ++$round) {
+            $actor = 'ri' . $round;
+            $reservation = $this->reservedFor($actor);
+            $verdicts = $this->race([
+                $this->job('release_consume', $actor, $reservation),
+                ['op' => 'invalidate', 'actor' => $actor, 'clock' => self::CLOCK],
+            ]);
+
+            self::assertSame(FlowState::Invalidated, $this->stateOf($reservation['flow']), 'Round ' . $round);
+            self::assertSame(1, $verdicts[1]['count'], 'Either a reserved or a restored flow is live and is invalidated.');
+            self::assertNull($this->flowRow($reservation['flow'])['active_slot']);
+        }
+    }
+
+    /** finalize x a verification of the same code: the flow is consumed once and the second attempt never succeeds. */
+    public function testFinalizeAndAnotherVerificationOfTheSameCodeConsumeOnlyOnce(): void
+    {
+        for ($round = 1; $round <= self::ROUNDS; ++$round) {
+            $actor = 'fv' . $round;
+            $reservation = $this->reservedFor($actor);
+            $verdicts = $this->race([
+                $this->job('finalize', $actor, $reservation),
+                ['op' => 'verify', 'actor' => $actor, 'clock' => self::CLOCK, 'code' => $reservation['code']],
+            ]);
+
+            self::assertSame('finalized', $verdicts[0]['result'], 'Round ' . $round);
+            self::assertSame(InvalidVerificationCodeException::class, $verdicts[1]['class'], 'The code is spent or reserved: never accepted twice.');
+            self::assertSame(FlowState::Consumed, $this->stateOf($reservation['flow']));
+            self::assertSame(1, $this->intCol($this->scopeRow($actor), 'failure_total'), 'The refused attempt is charged once.');
+        }
+    }
+
     /** finalize x the purge, whose clock is past the reservation: consumed or unconfirmed, consistent with the answer. */
     public function testFinalizeAndThePurgeNeverBothWin(): void
     {

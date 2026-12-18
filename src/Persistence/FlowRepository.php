@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use LogicException;
 use Maatify\Verification\Enum\FlowState;
 use PDO;
+use SensitiveParameter;
 use RuntimeException;
 
 /**
@@ -173,7 +174,7 @@ final readonly class FlowRepository
      * `failure_total` as the budget mark. The flow keeps its slot and its stored code. Succeeds only for a flow
      * still `active`. The caller holds the scope lock.
      */
-    public function reserve(int $flowId, string $token, DateTimeImmutable $until, int $budgetMark): bool
+    public function reserve(int $flowId, #[SensitiveParameter] string $token, DateTimeImmutable $until, int $budgetMark): bool
     {
         $statement = $this->pdo->prepare(
             'UPDATE `' . Tables::LEDGER . '` SET `state` = :to_state, `consume_token` = :token, `consume_until` = :until, '
@@ -196,7 +197,7 @@ final readonly class FlowRepository
      * while the flow is still `consuming` under this token, the reservation has not ended and the flow has not
      * expired. Touches this one row; the budget mark stays for the pending budget reset.
      */
-    public function finalize(int $flowId, string $token, DateTimeImmutable $now): bool
+    public function finalize(int $flowId, #[SensitiveParameter] string $token, DateTimeImmutable $now): bool
     {
         $statement = $this->pdo->prepare(
             'UPDATE `' . Tables::LEDGER . '` SET `state` = :to_state, `active_slot` = NULL, `ended_at` = :ended_at, '
@@ -231,7 +232,7 @@ final readonly class FlowRepository
      * reservation proof and mark. Only while the flow is still `consuming` under this token, the reservation has
      * not ended and the flow has not expired.
      */
-    public function restore(int $flowId, string $token, DateTimeImmutable $now): bool
+    public function restore(int $flowId, #[SensitiveParameter] string $token, DateTimeImmutable $now): bool
     {
         $statement = $this->pdo->prepare(
             'UPDATE `' . Tables::LEDGER . '` SET `state` = :to_state, `consume_token` = NULL, `consume_until` = NULL, '
@@ -253,12 +254,23 @@ final readonly class FlowRepository
     /**
      * Ends the scope's reservations whose time is over (`consuming` to `consume_unconfirmed`, slot freed),
      * locking each with `FOR UPDATE SKIP LOCKED`: a reservation a consumer holds is left alone, never waited for.
-     * The caller holds the scope lock.
+     * A plain read decides first whether any reservation is over, so the common call takes no row lock. The caller
+     * holds the scope lock.
      *
      * @return int The reservations ended.
      */
     public function endDueReservations(int $scopeId, DateTimeImmutable $now): int
     {
+        $due = false;
+
+        foreach ($this->findLive($scopeId) as $flow) {
+            $due = $due || ($flow->state === FlowState::Consuming && $flow->consumeUntil !== null && $flow->consumeUntil <= $now);
+        }
+
+        if (!$due) {
+            return 0;
+        }
+
         $ended = 0;
 
         foreach ($this->lockLiveSkipLocked($scopeId) as $flow) {
