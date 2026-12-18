@@ -17,6 +17,8 @@
 | `composer check:static` | حدود قيد PHP، syntax، المسافات، PHPStan max، تنسيق PER-CS | quality |
 | `composer analyse` | PHPStan max على الشجرة المحلولة | tests |
 | `composer test:unit` | اختبارات Unit (بما فيها تبنّي المعايير وسجلات القرارات) | tests |
+| `composer test:integration` | MariaDB 11.4 حقيقي عبر Docker Compose (تأهيل البيئة: InnoDB وCHECK وcollation ثنائي وSKIP LOCKED)، مرتين مع فحص عدم بقاء مخلفات | tests |
+| `composer verify:consumer` | Consumer Verification Harness من حالتين نظيفتين: تثبيت الحزمة كاعتمادية، autoload الإنتاج، حدّ قاعدة البيانات (مرحلة حدّ التثبيت) | tests |
 | `scripts/lint-workflows.sh .github/workflows` | فحص ملفات الـ workflows | workflow-lint |
 
-الـ Integration وConsumer Verification Harness وتنفيذ الأمثلة تُضاف مع الـ schema والواجهة العامة التي تتحقق منها (مراحل P2 وما بعدها)، ولا تُدّعى قبل وجودها.
+سير عمل الـ CVH عبر الواجهة العامة وتنفيذ الأمثلة يُضافان مع العقد العام والمحرك (P1/P3)، ولا يُدّعيان قبل وجودهما. المرجع الهيكلي: [`VERIFICATION_PACKAGE_REFERENCE.md`](VERIFICATION_PACKAGE_REFERENCE.md).

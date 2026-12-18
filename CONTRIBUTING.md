@@ -15,9 +15,11 @@ composer update --no-interaction --prefer-dist --no-progress
 composer validate --strict
 composer check:static
 composer test:unit
+composer test:integration
+composer verify:consumer
 ```
 
-The README ["Development"](README.md#development) section lists each command and its CI mapping. Integration, the Consumer Verification Harness and example execution are added together with the schema and public API they verify.
+The README ["Development"](README.md#development) section lists each command and its CI mapping. Integration and the Consumer Verification Harness use a disposable MariaDB 11.4 through Docker Compose (`compose.integration.yaml`, started and removed by `scripts/with-integration-db.sh`). The public-API workflow and example execution are added with the contract and engine they verify.
 
 Do not commit `composer.lock`. CI validates both the latest compatible and the lowest supported dependency resolutions.
 

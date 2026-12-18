@@ -1,6 +1,8 @@
 # Standalone verification for maatify/php-verification (CI_WORKFLOW_STANDARD 10.2.0).
-# Skeleton stage: Integration, the Consumer Verification Harness and example
-# execution are added together with the schema and public API they verify.
+# Foundation stage: Integration verifies the MariaDB 11.4 environment and the
+# Consumer Verification Harness verifies the installation boundary. Schema,
+# public-API workflow and example execution are added with the stages that
+# create them.
 #
 # Runs from a complete Git checkout of this standalone repository (including
 # its pinned governance assets, which are excluded from distributed consumer
@@ -135,6 +137,12 @@ jobs:
 
       - name: Unit suite (no infrastructure)
         run: composer test:unit
+
+      - name: Integration suite (real MariaDB 11.4 through the canonical Compose orchestration)
+        run: composer test:integration
+
+      - name: Consumer Verification Harness (two clean consumer states, installation boundary)
+        run: composer verify:consumer
 
   gate:
     name: Package CI gate

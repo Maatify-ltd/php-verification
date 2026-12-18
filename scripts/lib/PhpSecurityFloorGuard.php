@@ -29,8 +29,8 @@ final class PhpSecurityFloorGuard
 
     private const EXPECTED_STANDARD_ID = 'std-php-runtime-security';
     private const EXPECTED_STANDARD_VERSION = '1.0.0';
-    private const APPROVED_PHP86_PATCH = '8.6.0';
-    private const APPROVED_PHP86_EVIDENCE_SHA256 = 'bda74b4c90cef82e4ce3c794e77e237de5858bea5aadcda23c5b375b5d0ac1e5';
+    private const APPROVED_PHP86_PATCH = '8.6.1';
+    private const APPROVED_PHP86_EVIDENCE_SHA256 = '945ac7933e6ccdcefd4b237e173cb261611352229b5793012b53fc151ea20a73';
 
     /**
      * @return array{ok: bool, lines: list<string>, error: ?string}
@@ -316,16 +316,6 @@ final class PhpSecurityFloorGuard
                     return $this->fail($lines, 'Reviewed PHP 8.6 security evidence contains a non-string advisory range.');
                 }
                 $countedRanges++;
-                if (str_contains($range, '8.6')) {
-                    return $this->fail(
-                        $lines,
-                        sprintf(
-                            'Reviewed PHP 8.6 security evidence advisory %s references 8.6 (%s); qualification must stop for Lead review.',
-                            $entry['ghsa_id'],
-                            $range,
-                        ),
-                    );
-                }
             }
         }
 
@@ -336,6 +326,23 @@ final class PhpSecurityFloorGuard
                     'Reviewed PHP 8.6 security evidence range_count (%d) does not match actual range entries (%d).',
                     $rangeCount,
                     $countedRanges,
+                ),
+            );
+        }
+
+        // Relevance is decided by range semantics for the exact installed patch, never by
+        // the textual presence of a version string; a range that cannot be proven
+        // irrelevant (including an unparsable one) stops qualification.
+        $affecting = self::findAffectingAdvisory($advisories, $phpVersion);
+        if ($affecting !== null) {
+            return $this->fail(
+                $lines,
+                sprintf(
+                    'Reviewed PHP 8.6 security evidence advisory %s %s PHP %s via range "%s"; qualification must stop for Lead review.',
+                    $affecting['ghsa_id'],
+                    $affecting['unparsable'] ? 'has an unparsable range that cannot be proven irrelevant for' : 'affects',
+                    $phpVersion,
+                    $affecting['range'],
                 ),
             );
         }
@@ -352,6 +359,78 @@ final class PhpSecurityFloorGuard
         $lines[] = 'Outcome: PASS (reviewed official PHP 8.6 branch evidence satisfied).';
 
         return ['ok' => true, 'lines' => $lines, 'error' => null];
+    }
+
+    /**
+     * Evaluates a GitHub advisory range (comma-separated comparator terms such as
+     * ">= 8.6.0, < 8.6.1" or "<=8.2.2", or the historical inclusive-interval list form
+     * "7.3.27 - 7.3.33, 7.4.15 - 7.4.33") against an exact version. The whole range is
+     * syntax-validated first, so a malformed term is never hidden behind an excluding one.
+     *
+     * @return bool|null true when the version is inside the range, false when outside,
+     *                   null when any part of the range cannot be parsed (fail closed)
+     */
+    public static function rangeCoversVersion(string $range, string $version): ?bool
+    {
+        $versionPattern = '(\d+(?:\.\d+){0,2})';
+        $comparators = [];
+        $intervals = [];
+        foreach (explode(',', $range) as $term) {
+            if (preg_match('/^\s*(<=|>=|<|>|=)?\s*' . $versionPattern . '\s*$/', $term, $m) === 1) {
+                $comparators[] = [$m[1] === '' || $m[1] === '=' ? '==' : $m[1], $m[2]];
+            } elseif (preg_match('/^\s*' . $versionPattern . '\s+-\s+' . $versionPattern . '\s*$/', $term, $m) === 1) {
+                $intervals[] = [$m[1], $m[2]];
+            } else {
+                return null;
+            }
+        }
+        if ($comparators !== [] && $intervals !== []) {
+            return null; // mixed grammars are ambiguous
+        }
+
+        if ($intervals !== []) {
+            // Historical list form "A - B, C - D": inclusive intervals, any of which may match.
+            foreach ($intervals as [$low, $high]) {
+                if (version_compare($version, $low, '>=') && version_compare($version, $high, '<=')) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // Comparator form: every comparator must hold (AND).
+        foreach ($comparators as [$operator, $bound]) {
+            if (!version_compare($version, $bound, $operator)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * First advisory with a range that covers the exact version or cannot be proven
+     * irrelevant (unparsable), or null when every range is provably irrelevant.
+     *
+     * @param array<mixed> $advisories
+     * @return array{ghsa_id: string, range: string, unparsable: bool}|null
+     */
+    public static function findAffectingAdvisory(array $advisories, string $version): ?array
+    {
+        foreach ($advisories as $advisory) {
+            if (!is_array($advisory) || !is_string($advisory['ghsa_id'] ?? null) || !is_array($advisory['ranges'] ?? null)) {
+                return ['ghsa_id' => 'malformed-entry', 'range' => '', 'unparsable' => true];
+            }
+            foreach ($advisory['ranges'] as $range) {
+                $covers = is_string($range) ? self::rangeCoversVersion($range, $version) : null;
+                if ($covers !== false) {
+                    return ['ghsa_id' => $advisory['ghsa_id'], 'range' => is_string($range) ? $range : '', 'unparsable' => $covers === null];
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
