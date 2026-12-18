@@ -206,6 +206,17 @@ final class PhpSecurityFloorGuardTest extends TestCase
             'inclusive upper bound hits installed' => ['<=8.6.1', '8.6.1', true],
             'single lower bound' => ['>= 8.6.0', '8.6.1', true],
             'other branch range' => ['>= 8.5.0, < 8.5.14', '8.6.1', false],
+            'wide range covering without naming 8.6' => ['< 9.0.0', '8.6.1', true],
+            'wide bounded range covering without naming 8.6' => ['>= 8.0.0, < 9.0.0', '8.6.1', true],
+            'excluding comparator followed by a malformed term' => ['>= 9.0.0, invalid', '8.6.1', null],
+            'malformed term before an excluding comparator' => ['invalid, >= 9.0.0', '8.6.1', null],
+            'historical older range' => ['<=8.0.27', '8.6.1', false],
+            'historical older bounded range' => ['>=8.1.0, <=8.1.15', '8.6.1', false],
+            'historical interval list excludes the patch' => ['7.3.27 - 7.3.33, 8.3.0 - 8.3.7', '8.6.1', false],
+            'historical interval list includes a version' => ['7.3.27 - 7.3.33, 8.3.0 - 8.3.7', '8.3.5', true],
+            'historical interval upper bound is inclusive' => ['8.6.0 - 8.6.1', '8.6.1', true],
+            'mixed interval and comparator grammar is ambiguous' => ['7.3.27 - 7.3.33, < 8.0', '8.6.1', null],
+            'empty range' => ['', '8.6.1', null],
             'unparsable range fails closed' => ['affects 8.6 somehow', '8.6.1', null],
             'unparsable operator' => ['~> 8.6', '8.6.1', null],
         ];
@@ -215,6 +226,43 @@ final class PhpSecurityFloorGuardTest extends TestCase
     public function testAdvisoryRangesAreEvaluatedAgainstTheExactInstalledPatch(string $range, string $version, ?bool $expected): void
     {
         self::assertSame($expected, PhpSecurityFloorGuard::rangeCoversVersion($range, $version));
+    }
+
+    /** @return array<string, array{list<array{ghsa_id: string, ranges: list<string>}>, ?string}> */
+    public static function advisorySets(): array
+    {
+        return [
+            'wide range not naming 8.6 affects the patch' => [[['ghsa_id' => 'GHSA-wide', 'ranges' => ['< 9.0.0']]], 'GHSA-wide'],
+            'bounded wide range affects the patch' => [[['ghsa_id' => 'GHSA-bounded', 'ranges' => ['>= 8.0.0, < 9.0.0']]], 'GHSA-bounded'],
+            'malformed trailing term after excluding comparator' => [[['ghsa_id' => 'GHSA-bad', 'ranges' => ['>= 9.0.0, invalid']]], 'GHSA-bad'],
+            'fixed before the patch and older ranges are irrelevant' => [[['ghsa_id' => 'GHSA-ok', 'ranges' => ['< 8.6.1', '<=8.0.27', '>=8.1.0, <=8.1.15', '< 8.2.37']]], null],
+        ];
+    }
+
+    /**
+     * @param list<array{ghsa_id: string, ranges: list<string>}> $advisories
+     */
+    #[DataProvider('advisorySets')]
+    public function testAnAdvisoryIsRelevantByRangeSemanticsNotByTextualPresenceOf86(array $advisories, ?string $expectedGhsa): void
+    {
+        $found = PhpSecurityFloorGuard::findAffectingAdvisory($advisories, '8.6.1');
+
+        self::assertSame($expectedGhsa, $found['ghsa_id'] ?? null);
+    }
+
+    public function testEveryRangeOfTheImportedEvidenceParsesAndNoneCoversTheReviewedPatch(): void
+    {
+        $raw = file_get_contents($this->repoRoot . '/docs/verification/php-8.6-security.json');
+        self::assertIsString($raw);
+        /** @var array{php_version: string, advisories: list<array{ghsa_id: string, ranges: list<string>}>} $data */
+        $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+
+        foreach ($data['advisories'] as $advisory) {
+            foreach ($advisory['ranges'] as $range) {
+                self::assertFalse(PhpSecurityFloorGuard::rangeCoversVersion($range, $data['php_version']), $advisory['ghsa_id'] . ' ' . $range);
+            }
+        }
+        self::assertNull(PhpSecurityFloorGuard::findAffectingAdvisory($data['advisories'], $data['php_version']));
     }
 
     public function testEveryAdvisoryNamingPhp86IsFixedBeforeTheReviewedPatch(): void
