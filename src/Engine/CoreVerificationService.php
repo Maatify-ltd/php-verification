@@ -50,11 +50,17 @@ use Maatify\Verification\Result\LiveFlow;
 use Maatify\Verification\Result\Started;
 use Maatify\Verification\Result\StartOutcome;
 use Maatify\Verification\Result\VerificationSuccess;
+use Maatify\Verification\Throttle\NullThrottle;
 use Maatify\Verification\Throttle\TableBackedIssuanceThrottle;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\FlowId;
 use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
+use Maatify\Verification\Contract\VerificationReadCacheInterface;
+use Maatify\Verification\Enum\ErasureStatus;
+use Maatify\Verification\Result\ErasureReport;
+use Maatify\Verification\Result\InvalidationReport;
 use PDO;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -83,6 +89,11 @@ final class CoreVerificationService
 {
     private const int MAX_SCOPE_RETRIES = 3;
 
+    private const int ERASE_BATCH = 100;
+
+    /** Consecutive batches that deleted nothing because the rows were locked elsewhere, before erasure reports `Failed`. */
+    private const int ERASE_STALLS = 3;
+
     private readonly ScopeRepository $scopes;
     private readonly FlowRepository $flows;
     private readonly CodeRepository $codes;
@@ -95,6 +106,8 @@ final class CoreVerificationService
      * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`.
      * @param HashKeyProviderInterface $keys Source of the fingerprint keys.
      * @param IssuanceThrottleInterface|null $throttle `null` selects the built-in table-backed throttle.
+     * @param VerificationReadCacheInterface|null $cache The optional read cache; dropped after a commit that changes what
+     *                                                   `inspect` would show, and after erasure.
      * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3; the replay itself is done
      *                                by `php-persistence`, and a value outside the range is refused by it.
      *
@@ -109,6 +122,7 @@ final class CoreVerificationService
         ?IssuanceThrottleInterface $throttle = null,
         ?LoggerInterface $logger = null,
         int $maxDeadlockRetries = 2,
+        private readonly ?VerificationReadCacheInterface $cache = null,
     ) {
         Connection::requireExceptionMode($pdo);
 
@@ -292,6 +306,198 @@ final class CoreVerificationService
         }
 
         return is_bool($result) ? $result : throw new LogicException('Unexpected release result.');
+    }
+
+    /**
+     * Invalidates every live flow of the actor, `consuming` included, so no code is issued or accepted afterwards.
+     *
+     * Each scope is invalidated under its own lock; a scope that does not exist is not created. With `Library`
+     * ownership every scope is its own committed transaction, so a failure part-way leaves the earlier scopes
+     * invalidated; with `Consumer` ownership all of them join the consumer's transaction. The read cache is
+     * dropped after the commit, only with `Library` ownership: the library cannot know when a consumer's
+     * transaction commits, so with `Consumer` ownership the consumer drops cached views itself. No policy is
+     * needed: invalidation must work even for a purpose that is no longer registered.
+     *
+     * @see \Maatify\Verification\VerificationServiceInterface::invalidateAllFor()
+     *
+     * @throws ActiveTransactionException With `Library` ownership inside an open transaction.
+     * @throws NoActiveTransactionException With `Consumer` ownership without an open transaction.
+     * @throws VerificationInfrastructureException When storage or the lock fails.
+     */
+    public function invalidateAllFor(
+        ActorKey $actor,
+        ?VerificationPurpose $purpose = null,
+        TransactionOwnership $ownership = TransactionOwnership::Library,
+    ): InvalidationReport {
+        $this->assertOwnership($ownership);
+
+        try {
+            if ($purpose === null) {
+                $scopeIds = $this->scopes->idsOf($actor);
+            } else {
+                $scope = $this->scopes->find($actor, $purpose);
+                $scopeIds = $scope === null ? [] : [$scope->id];
+            }
+        } catch (Throwable $exception) {
+            throw $this->infrastructure('invalidateAllFor', $exception);
+        }
+
+        $invalidated = 0;
+
+        foreach ($scopeIds as $scopeId) {
+            $count = $this->transact($ownership, 'invalidateAllFor', fn(): int => $this->invalidateScope($scopeId));
+            $invalidated += is_int($count) ? $count : throw new LogicException('Unexpected invalidation count.');
+        }
+
+        $cacheFailed = false;
+
+        if ($invalidated > 0 && $ownership === TransactionOwnership::Library && $this->cache !== null) {
+            $cacheFailed = $this->dropCache($actor, 'invalidateAllFor') === ErasureStatus::Failed;
+        }
+
+        return new InvalidationReport($invalidated, $cacheFailed);
+    }
+
+    /**
+     * Erases every verification record of the actor, per scope under its lock, in batches that skip rows another
+     * transaction has locked.
+     *
+     * Idempotent and safe to rerun. A scope row that a consumer holds locked is waited for up to the connection's
+     * lock timeout (an infrastructure error then, to rerun); flow rows locked by a consumer are skipped, and when
+     * they stay locked the report's `database` is `Failed` and the rows remain until a rerun. The built-in
+     * throttle keeps its data in the library's tables and `NullThrottle` keeps none, so both are `NotApplicable`;
+     * a replacement throttle is asked through `ErasableIssuanceThrottleInterface` and is `NotErasable` without it.
+     * The cache is dropped after the database is clear.
+     *
+     * @see \Maatify\Verification\VerificationServiceInterface::eraseActor()
+     *
+     * @throws ActiveTransactionException Inside an open transaction.
+     * @throws VerificationInfrastructureException When storage or the lock fails; progress already made stays.
+     */
+    public function eraseActor(ActorKey $actor): ErasureReport
+    {
+        $this->assertOwnership(TransactionOwnership::Library);
+
+        try {
+            $scopeIds = $this->scopes->idsOf($actor);
+        } catch (Throwable $exception) {
+            throw $this->infrastructure('eraseActor', $exception);
+        }
+
+        $database = ErasureStatus::Erased;
+
+        foreach ($scopeIds as $scopeId) {
+            $stalls = 0;
+
+            while (true) {
+                $result = $this->transact(TransactionOwnership::Library, 'eraseActor', fn(): array => $this->eraseScopeBatch($scopeId));
+                [$deleted, $remaining] = is_array($result) && count($result) === 2 && is_int($result[0]) && is_int($result[1])
+                    ? [$result[0], $result[1]]
+                    : throw new LogicException('Unexpected erase batch result.');
+
+                if ($remaining === 0) {
+                    break;
+                }
+
+                $stalls = $deleted === 0 ? $stalls + 1 : 0;
+
+                if ($stalls >= self::ERASE_STALLS) {
+                    $database = ErasureStatus::Failed;
+
+                    break;
+                }
+            }
+        }
+
+        return new ErasureReport($database, $this->dropCacheForErasure($actor), $this->eraseThrottle($actor));
+    }
+
+    private function invalidateScope(int $scopeId): int
+    {
+        if ($this->scopes->lockById($scopeId) === null) {
+            return 0;
+        }
+
+        $now = $this->clock->now();
+        $count = 0;
+
+        foreach ($this->flows->findLive($scopeId) as $flow) {
+            if ($this->flows->invalidate($flow->id, $now)) {
+                ++$count;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * One batch of erasing a scope under its lock.
+     *
+     * @return array{int, int} The flows deleted by this batch and the flows the scope still holds afterwards (`0`
+     *                         once the scope row itself is deleted).
+     */
+    private function eraseScopeBatch(int $scopeId): array
+    {
+        if ($this->scopes->lockById($scopeId) === null) {
+            return [0, 0];
+        }
+
+        $deleted = $this->flows->eraseBatch($scopeId, self::ERASE_BATCH);
+        $remaining = $this->flows->countFor($scopeId);
+
+        if ($remaining === 0) {
+            $this->scopes->delete($scopeId);
+        }
+
+        return [$deleted, $remaining];
+    }
+
+    private function dropCache(ActorKey $actor, string $operation): ErasureStatus
+    {
+        if ($this->cache === null) {
+            return ErasureStatus::NotApplicable;
+        }
+
+        try {
+            $this->cache->invalidateActor($actor);
+
+            return ErasureStatus::Erased;
+        } catch (Throwable $exception) {
+            $this->logger->warning('Could not drop the cached views of an actor; the cache lifetime bounds the staleness.', [
+                'operation' => $operation,
+                'exception' => $exception::class,
+            ]);
+
+            return ErasureStatus::Failed;
+        }
+    }
+
+    private function dropCacheForErasure(ActorKey $actor): ErasureStatus
+    {
+        return $this->dropCache($actor, 'eraseActor');
+    }
+
+    private function eraseThrottle(ActorKey $actor): ErasureStatus
+    {
+        if ($this->throttle instanceof TableBackedIssuanceThrottle || $this->throttle instanceof NullThrottle) {
+            return ErasureStatus::NotApplicable;
+        }
+
+        if (!$this->throttle instanceof ErasableIssuanceThrottleInterface) {
+            return ErasureStatus::NotErasable;
+        }
+
+        try {
+            $this->throttle->eraseActor($actor->type, $actor->id);
+
+            return ErasureStatus::Erased;
+        } catch (Throwable $exception) {
+            $this->logger->warning('The issuance throttle could not erase an actor; the erasure can be retried.', [
+                'exception' => $exception::class,
+            ]);
+
+            return ErasureStatus::Failed;
+        }
     }
 
     private function start(ActorKey $actor, VerificationPurpose $purpose, VerificationPolicy $policy, IssueMode $mode): StartOutcome

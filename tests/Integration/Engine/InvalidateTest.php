@@ -1,0 +1,210 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\Verification\Tests\Integration\Engine;
+
+use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Enum\TransactionOwnership;
+use Maatify\Verification\Exception\ActiveTransactionException;
+use Maatify\Verification\Exception\FlowInvalidatedException;
+use Maatify\Verification\Exception\InvalidVerificationCodeException;
+use Maatify\Verification\Exception\NoActiveTransactionException;
+use Maatify\Verification\Persistence\Tables;
+use Maatify\Verification\Result\CooldownActive;
+use Maatify\Verification\Result\Issued;
+use Maatify\Verification\Tests\Support\Policies;
+use Maatify\Verification\Tests\Support\RecordingCache;
+
+/**
+ * `invalidateAllFor` (design 3.8, D16, D22): every live flow ends `invalidated` under its scope's lock, every
+ * protection record stays, and nothing is created.
+ */
+final class InvalidateTest extends EngineTestCase
+{
+    public function testItInvalidatesTheLiveFlowAndKeepsEveryProtectionRecord(): void
+    {
+        $issued = $this->issued();
+        self::assertSame(InvalidVerificationCodeException::class, $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), $this->wrong($issued->reveal()))));
+
+        $report = $this->service->invalidateAllFor($this->actor(), $this->email());
+
+        self::assertSame(1, $report->flowsInvalidated);
+        self::assertFalse($report->cacheCleanupFailed);
+        self::assertSame(FlowState::Invalidated, $this->stateOf($issued->flowId));
+        self::assertNull($this->flowRow($issued->flowId)['active_slot']);
+        self::assertNotNull($this->flowRow($issued->flowId)['ended_at']);
+        self::assertSame(1, $this->countRows(Tables::LEDGER), 'The ledger entry stays.');
+        self::assertSame(1, $this->countRows(Tables::SCOPES), 'The scope stays.');
+        self::assertSame(1, $this->countRows(Tables::CODES), 'The stored fingerprint stays.');
+        self::assertSame(1, $this->intCol($this->scopeRow(), 'failure_total'), 'The guess budget is untouched.');
+    }
+
+    public function testTheInvalidatedCodeIsNoLongerAcceptedAndTheAttemptIsCharged(): void
+    {
+        $issued = $this->issued();
+        $this->service->invalidateAllFor($this->actor(), $this->email());
+
+        self::assertSame(InvalidVerificationCodeException::class, $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), $issued->reveal())));
+        self::assertSame(1, $this->intCol($this->scopeRow(), 'failure_total'));
+        self::assertSame(FlowState::Invalidated, $this->stateOf($issued->flowId));
+    }
+
+    public function testTheCooldownStillHoldsAfterTheInvalidation(): void
+    {
+        $this->issued();
+        $this->service->invalidateAllFor($this->actor(), $this->email());
+
+        self::assertInstanceOf(CooldownActive::class, $this->service->startFlow($this->actor(), $this->email()));
+    }
+
+    public function testAnOpenFlowWithoutACodeIsInvalidatedAndNeverMaterializes(): void
+    {
+        $flow = $this->started();
+
+        self::assertSame(1, $this->service->invalidateAllFor($this->actor(), $this->email())->flowsInvalidated);
+        self::assertSame(FlowInvalidatedException::class, $this->thrown(fn() => $this->service->materialize($flow)));
+        self::assertSame(0, $this->countRows(Tables::CODES), 'No code was issued after the invalidation.');
+    }
+
+    public function testWithoutAPurposeEveryScopeOfTheActorIsInvalidatedAndNoOtherActor(): void
+    {
+        $email = $this->issued();
+        $outcome = $this->service->issue($this->actor(), $this->reset());
+        $other = $this->issued('7');
+
+        $report = $this->service->invalidateAllFor($this->actor());
+
+        self::assertSame(2, $report->flowsInvalidated);
+        self::assertSame(FlowState::Invalidated, $this->stateOf($email->flowId));
+        self::assertSame(FlowState::Active, $this->stateOf($other->flowId), 'Another actor is untouched.');
+        self::assertInstanceOf(Issued::class, $outcome);
+    }
+
+    public function testWithAPurposeOnlyThatScopeIsInvalidated(): void
+    {
+        $email = $this->issued();
+        $reset = $this->service->issue($this->actor(), $this->reset());
+
+        self::assertSame(1, $this->service->invalidateAllFor($this->actor(), $this->reset())->flowsInvalidated);
+        self::assertSame(FlowState::Active, $this->stateOf($email->flowId));
+        self::assertSame(2, $this->countRows(Tables::SCOPES), 'Both scopes exist.');
+        self::assertInstanceOf(Issued::class, $reset);
+        self::assertSame(FlowState::Invalidated, $this->stateOf($reset->code->flowId));
+    }
+
+    public function testAnUnknownScopeIsReportedAsZeroAndNeverCreated(): void
+    {
+        $report = $this->service->invalidateAllFor($this->actor('nobody'), $this->email());
+
+        self::assertSame(0, $report->flowsInvalidated);
+        self::assertSame(0, $this->countRows(Tables::SCOPES));
+        self::assertSame(0, $this->service->invalidateAllFor($this->actor('nobody'))->flowsInvalidated);
+    }
+
+    public function testEndedFlowsAreNeitherTouchedNorCounted(): void
+    {
+        $issued = $this->issued();
+        $this->service->verify($this->actor(), $this->email(), $issued->reveal());
+
+        self::assertSame(0, $this->service->invalidateAllFor($this->actor(), $this->email())->flowsInvalidated);
+        self::assertSame(FlowState::Consumed, $this->stateOf($issued->flowId));
+    }
+
+    public function testAReservedFlowIsInvalidatedToo(): void
+    {
+        $issued = $this->issued();
+        $this->pdo->exec(
+            "UPDATE `" . Tables::LEDGER . "` SET `state` = 'consuming', `consume_token` = 't', "
+            . "`consume_until` = '2026-06-01 10:05:00.000000', `budget_mark` = 0 WHERE `id` = " . $issued->flowId->value,
+        );
+
+        self::assertSame(1, $this->service->invalidateAllFor($this->actor(), $this->email())->flowsInvalidated);
+        self::assertSame(FlowState::Invalidated, $this->stateOf($issued->flowId));
+        self::assertNull($this->flowRow($issued->flowId)['consume_token'], 'The reservation proof is gone.');
+        self::assertNull($this->flowRow($issued->flowId)['active_slot']);
+    }
+
+    public function testAPurposeThatIsNoLongerRegisteredCanStillBeInvalidated(): void
+    {
+        $issued = $this->issued();
+        $withoutEmail = $this->build([Policies::reset()]);
+
+        self::assertSame(1, $withoutEmail->invalidateAllFor($this->actor(), $this->email())->flowsInvalidated);
+        self::assertSame(FlowState::Invalidated, $this->stateOf($issued->flowId));
+    }
+
+    public function testOwnershipRules(): void
+    {
+        $this->pdo->beginTransaction();
+        self::assertSame(ActiveTransactionException::class, $this->thrown(fn() => $this->service->invalidateAllFor($this->actor(), $this->email())));
+        $this->pdo->rollBack();
+
+        self::assertSame(
+            NoActiveTransactionException::class,
+            $this->thrown(fn() => $this->service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnership::Consumer)),
+        );
+    }
+
+    public function testConsumerOwnershipJoinsTheConsumersTransactionAndRollsBackWithIt(): void
+    {
+        $issued = $this->issued();
+
+        $this->pdo->beginTransaction();
+        $report = $this->service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnership::Consumer);
+        self::assertSame(1, $report->flowsInvalidated);
+        self::assertTrue($this->pdo->inTransaction(), 'The library neither commits nor rolls back a consumer-owned transaction.');
+        $this->pdo->rollBack();
+
+        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
+
+        $this->pdo->beginTransaction();
+        $this->service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnership::Consumer);
+        $this->pdo->commit();
+
+        self::assertSame(FlowState::Invalidated, $this->stateOf($issued->flowId));
+    }
+
+    public function testTheCacheIsDroppedAfterTheCommitOnlyWhenSomethingWasInvalidated(): void
+    {
+        $cache = new RecordingCache();
+        $service = $this->build(cache: $cache);
+        $service->issue($this->actor(), $this->email());
+
+        $service->invalidateAllFor($this->actor('nobody'), $this->email());
+        self::assertSame([], $cache->dropped, 'Nothing changed, so nothing is dropped.');
+
+        $service->invalidateAllFor($this->actor(), $this->email());
+        self::assertSame([$this->actor()->canonical()], $cache->dropped);
+    }
+
+    public function testAFailingCacheNeverUndoesTheInvalidationAndIsReported(): void
+    {
+        $service = $this->build(cache: new RecordingCache(failing: true));
+        $outcome = $service->issue($this->actor(), $this->email());
+        self::assertInstanceOf(Issued::class, $outcome);
+
+        $report = $service->invalidateAllFor($this->actor(), $this->email());
+
+        self::assertSame(1, $report->flowsInvalidated);
+        self::assertTrue($report->cacheCleanupFailed);
+        self::assertSame(1, $this->countRows(Tables::LEDGER));
+        self::assertSame(
+            ['invalidated'],
+            array_map(fn(array $row): string => (string) $this->strCol($row, 'state'), $this->rows('SELECT `state` FROM `' . Tables::LEDGER . '`')),
+        );
+    }
+
+    public function testConsumerOwnershipLeavesTheCacheToTheConsumer(): void
+    {
+        $cache = new RecordingCache();
+        $service = $this->build(cache: $cache);
+        $service->issue($this->actor(), $this->email());
+
+        $this->pdo->beginTransaction();
+        $service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnership::Consumer);
+        $this->pdo->commit();
+
+        self::assertSame([], $cache->dropped, 'The library cannot know when the consumer commits.');
+    }
+}

@@ -6,6 +6,7 @@ namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
+use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Engine\CoreVerificationService;
 use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Persistence\Tables;
@@ -68,6 +69,7 @@ abstract class EngineTestCase extends TestCase
         ?HashKeyProviderInterface $keys = null,
         ?IssuanceThrottleInterface $throttle = null,
         ?PDO $pdo = null,
+        ?VerificationReadCacheInterface $cache = null,
     ): CoreVerificationService {
         return new CoreVerificationService(
             $pdo ?? $this->pdo,
@@ -75,6 +77,7 @@ abstract class EngineTestCase extends TestCase
             $keys ?? StaticKeys::single(),
             $this->clock,
             $throttle,
+            cache: $cache,
         );
     }
 
@@ -89,6 +92,22 @@ abstract class EngineTestCase extends TestCase
         $this->holders[] = $holder;
         $holder->beginTransaction();
         $locked = $holder->query('SELECT * FROM `' . Tables::SCOPES . '` FOR UPDATE');
+        self::assertNotFalse($locked);
+        $locked->fetchAll();
+
+        return $holder;
+    }
+
+    /**
+     * A second connection standing for a consumer: it holds one flow row locked inside an open transaction, so
+     * an operation that touches the row waits for it (or skips it). Rolled back in `tearDown` at the latest.
+     */
+    protected function holdFlowLock(int $flowId): PDO
+    {
+        $holder = IntegrationDatabase::connect();
+        $this->holders[] = $holder;
+        $holder->beginTransaction();
+        $locked = $holder->query('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $flowId . ' FOR UPDATE');
         self::assertNotFalse($locked);
         $locked->fetchAll();
 

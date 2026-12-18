@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
 use PDO;
+use RuntimeException;
 
 /**
  * Named SQL over `verification_scopes`: the lock point of every operation on a scope.
@@ -42,6 +43,76 @@ final readonly class ScopeRepository
         ]);
 
         return $this->hydrate(Column::row($statement->fetch(PDO::FETCH_ASSOC)));
+    }
+
+    /**
+     * The ids of every scope of the actor, whatever the purpose, in the fixed order of their ids. Plain read.
+     *
+     * @return list<int>
+     */
+    public function idsOf(ActorKey $actor): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT `id` FROM `' . Tables::SCOPES . '` WHERE `actor_type` = :actor_type AND `actor_id` = :actor_id ORDER BY `id` ASC',
+        );
+        $statement->execute(['actor_type' => $actor->type->value, 'actor_id' => $actor->id]);
+
+        $ids = [];
+
+        foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The scopes table returned an unexpected id.');
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Locks the scope row if no other transaction holds it (`SKIP LOCKED`); `null` when it is gone or locked
+     * elsewhere, which a periodic purge treats alike: it leaves the scope for the next run.
+     */
+    public function lockByIdSkipLocked(int $scopeId): ?ScopeRow
+    {
+        $statement = $this->pdo->prepare('SELECT ' . self::COLUMNS . ' FROM `' . Tables::SCOPES . '` WHERE `id` = :id FOR UPDATE SKIP LOCKED');
+        $statement->execute(['id' => $scopeId]);
+
+        return $this->hydrate(Column::row($statement->fetch(PDO::FETCH_ASSOC)));
+    }
+
+    /**
+     * Locks, skipping scopes another transaction holds, up to `$limit` scopes that nothing refers to any more and
+     * whose guess-budget window is over: no ledger row, and either no failure to count, no window started, or a
+     * window that started before `$windowStartedBefore`.
+     *
+     * @return list<int>
+     */
+    public function lockPurgeable(DateTimeImmutable $windowStartedBefore, int $limit): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT s.`id` FROM `' . Tables::SCOPES . '` s WHERE '
+            . 'NOT EXISTS (SELECT 1 FROM `' . Tables::LEDGER . '` l WHERE l.`scope_id` = s.`id`) '
+            . 'AND (s.`failure_total` = s.`failure_base` OR s.`failure_window_started_at` IS NULL OR s.`failure_window_started_at` < :window_before) '
+            . 'ORDER BY s.`id` ASC LIMIT ' . $limit . ' FOR UPDATE SKIP LOCKED',
+        );
+        $statement->execute(['window_before' => Timestamp::toStorage($windowStartedBefore)]);
+
+        $ids = [];
+
+        foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The scopes table returned an unexpected id.');
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Deletes the scope row, which the caller holds locked. The caller has checked that nothing refers to it.
+     */
+    public function delete(int $scopeId): bool
+    {
+        $statement = $this->pdo->prepare('DELETE FROM `' . Tables::SCOPES . '` WHERE `id` = :id');
+        $statement->execute(['id' => $scopeId]);
+
+        return $statement->rowCount() === 1;
     }
 
     /**

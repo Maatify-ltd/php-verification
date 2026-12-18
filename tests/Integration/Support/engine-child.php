@@ -121,6 +121,21 @@ try {
                 (string) hex2bin(field($payload, 'fingerprint')),
             )) ? 'released' : 'not_released',
         ],
+        'invalidate' => ['result' => 'invalidated', 'count' => $service->invalidateAllFor($actor, isset($payload['all']) ? null : $purpose)->flowsInvalidated],
+        'erase' => (static function () use ($service, $actor): array {
+            $report = $service->eraseActor($actor);
+
+            return ['result' => $report->isComplete() ? 'erased' : 'incomplete'];
+        })(),
+        'purge' => (static function () use ($pdo, $payload): array {
+            $report = (new \Maatify\Verification\Engine\PurgeExpiredCodes(
+                $pdo,
+                new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
+                MutableClock::at(field($payload, 'clock')),
+            ))->run((int) field($payload, 'retention'));
+
+            return ['result' => 'purged', 'flows' => $report->flowsDeleted, 'scopes' => $report->scopesDeleted];
+        })(),
         default => ['result' => 'bad_op'],
     };
 } catch (\Throwable $exception) {
