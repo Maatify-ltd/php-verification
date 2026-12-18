@@ -1,0 +1,75 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\Verification\Engine;
+
+use DateTimeImmutable;
+use Maatify\Verification\Persistence\ScopeRow;
+use Maatify\Verification\Policy\VerificationPolicy;
+
+/**
+ * The scope's shared guess budget (design 3.7), as pure arithmetic over the scope row.
+ *
+ * Two monotonic counters live on the row: `failure_total` never decreases and `failure_base` only rises; the
+ * effective count is their difference. The fixed window starts when a failure is recorded while the count is zero
+ * or the previous window has ended; a refusal because of the budget never starts one, and a success ends the sequence: the engine then sets the base
+ * to the total and clears the window. Once a window
+ * has ended the count is treated as zero even though the stored values still differ, and the next recorded
+ * failure rebases them.
+ *
+ * @internal
+ */
+final class GuessBudget
+{
+    private function __construct() {}
+
+    /**
+     * The instant the current window ends, or `null` when no window was ever started (or a success cleared it).
+     */
+    public static function windowEnd(ScopeRow $scope, VerificationPolicy $policy): ?DateTimeImmutable
+    {
+        return $scope->failureWindowStartedAt?->modify('+' . $policy->failureBudgetWindowSeconds . ' seconds');
+    }
+
+    /** The failures counted in the current window; zero once the window has ended. */
+    public static function count(ScopeRow $scope, VerificationPolicy $policy, DateTimeImmutable $now): int
+    {
+        $end = self::windowEnd($scope, $policy);
+
+        if ($end === null || $end <= $now) {
+            return 0;
+        }
+
+        return max(0, $scope->failureTotal - $scope->failureBase);
+    }
+
+    public static function isExhausted(ScopeRow $scope, VerificationPolicy $policy, DateTimeImmutable $now): bool
+    {
+        return self::count($scope, $policy, $now) >= $policy->verificationFailureBudget;
+    }
+
+    /** Seconds until the window ends, rounded up; at least 1 while it is running. */
+    public static function retryAfterSeconds(ScopeRow $scope, VerificationPolicy $policy, DateTimeImmutable $now): int
+    {
+        return Cooldown::secondsUntil(self::windowEnd($scope, $policy), $now);
+    }
+
+    /**
+     * The counters after one more recorded failure.
+     *
+     * @return array{total: int, base: int, startedAt: DateTimeImmutable}
+     */
+    public static function afterFailure(ScopeRow $scope, VerificationPolicy $policy, DateTimeImmutable $now): array
+    {
+        if (self::count($scope, $policy, $now) === 0) {
+            return ['total' => $scope->failureTotal + 1, 'base' => $scope->failureTotal, 'startedAt' => $now];
+        }
+
+        return [
+            'total' => $scope->failureTotal + 1,
+            'base' => $scope->failureBase,
+            'startedAt' => $scope->failureWindowStartedAt ?? $now,
+        ];
+    }
+}

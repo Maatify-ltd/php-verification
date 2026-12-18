@@ -8,7 +8,6 @@ use DateTimeImmutable;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
 use PDO;
-use RuntimeException;
 
 /**
  * Named SQL over `verification_scopes`: the lock point of every operation on a scope.
@@ -53,8 +52,8 @@ final readonly class ScopeRepository
      * inserts its own row after its rollback. The statement never uses `INSERT IGNORE`, so a rejected value still
      * raises instead of vanishing.
      *
-     * @throws RuntimeException When the row is gone between the upsert and the lock (a purge in between); the
-     *                          engine re-runs the whole call in that case.
+     * @throws ScopeVanishedException When the row is gone between the upsert and the lock (a purge in between); the
+     *                                 engine re-runs the whole call in that case.
      */
     public function lock(ActorKey $actor, VerificationPurpose $purpose, DateTimeImmutable $now): ScopeRow
     {
@@ -74,7 +73,44 @@ final readonly class ScopeRepository
         $select->execute(['id' => Connection::insertedId($this->pdo)]);
 
         return $this->hydrate(Column::row($select->fetch(PDO::FETCH_ASSOC)))
-            ?? throw new RuntimeException('The scope row vanished between creation and locking.');
+            ?? throw new ScopeVanishedException('The scope row vanished between creation and locking.');
+    }
+
+    /**
+     * Locks an existing scope by its id (`SELECT ... FOR UPDATE`); `null` when it no longer exists.
+     *
+     * For the operations that start from a flow id (`materialize`, `releaseIssuance`): they find the flow without
+     * a lock, then take the scope lock first, as the lock order requires, and re-read the flow under it.
+     */
+    public function lockById(int $scopeId): ?ScopeRow
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT ' . self::COLUMNS . ' FROM `' . Tables::SCOPES . '` WHERE `id` = :id FOR UPDATE',
+        );
+        $statement->execute(['id' => $scopeId]);
+
+        return $this->hydrate(Column::row($statement->fetch(PDO::FETCH_ASSOC)));
+    }
+
+    /**
+     * Stores the guess-budget counters computed by the engine under the scope lock.
+     *
+     * `$base` must not exceed `$total` (the schema refuses otherwise) and neither may decrease; the caller
+     * derives both from the locked row, so a plain assignment is race-free. A `null` `$windowStartedAt` clears the
+     * window, which is what a successful verification does.
+     */
+    public function writeBudget(int $scopeId, int $total, int $base, ?DateTimeImmutable $windowStartedAt): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE `' . Tables::SCOPES . '` SET `failure_total` = :total, `failure_base` = :base, '
+            . '`failure_window_started_at` = :started_at WHERE `id` = :id',
+        );
+        $statement->execute([
+            'total' => $total,
+            'base' => $base,
+            'started_at' => $windowStartedAt === null ? null : Timestamp::toStorage($windowStartedAt),
+            'id' => $scopeId,
+        ]);
     }
 
     /**

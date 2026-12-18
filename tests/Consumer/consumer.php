@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// Consumer Verification Harness, installation-boundary and public-contract stage (P0, P1).
+// Consumer Verification Harness: installation boundary, public contract, schema and the core workflow (P0-P3).
 //
 // Runs in a clean consumer project that installed maatify/php-verification as a
 // Composer dependency (scripts/verify-consumer.sh). Only the Composer
@@ -10,9 +10,10 @@ declare(strict_types=1);
 // or test bootstrap. It proves the installation boundary, the real database
 // boundary, and that the public contract (interfaces, value objects, policy,
 // exceptions) loads through the production autoloader and can be consumed and
-// implemented from outside the package. No engine exists yet: nothing here is
-// evidence of a behavioral workflow (flows, storage, cooldown, budget); that
-// workflow is added with the core engine (P3).
+// implemented from outside the package, and (P3) that a realistic workflow runs through the public
+// API against the real database: issue, refuse by cooldown, verify wrongly, verify correctly, inspect,
+// release, with the observable results checked. Only the core engine's operations are exercised; the
+// stages after P3 (invalidate, erase, purge, reservation consumption) add their own workflow.
 
 use Composer\InstalledVersions;
 
@@ -85,7 +86,12 @@ check(str_starts_with($version, '11.4.'), 'real database boundary reachable: Mar
 
 // ---- Public contract consumed from outside the package (P1) -------------------------------------
 
+use Maatify\SharedCommon\Infrastructure\SystemClock;
 use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
+use Maatify\Verification\Engine\CoreVerificationService;
+use Maatify\Verification\Exception\InvalidVerificationCodeException;
+use Maatify\Verification\Result\CooldownActive;
+use Maatify\Verification\Result\Issued;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Enum\CodeKind;
@@ -252,6 +258,61 @@ try {
     } catch (PDOException $exception) {
         check(($exception->errorInfo[1] ?? null) === 1062, 'a second live flow for one scope is refused by the database');
     }
+
+    // ---- The core workflow through the public API (P3) ---------------------------------------------
+    $pdo->exec('DELETE FROM `maa_verification_issuance_ledger`');
+    $pdo->exec('DELETE FROM `maa_verification_scopes`');
+
+    $logger = new class extends Psr\Log\AbstractLogger {
+        /** @var list<string> */
+        public array $lines = [];
+
+        /** @param array<mixed> $context */
+        public function log($level, string|Stringable $message, array $context = []): void
+        {
+            $this->lines[] = (is_scalar($level) ? (string) $level : 'unknown') . ': ' . $message;
+        }
+    };
+    $service = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('Africa/Cairo')), null, $logger);
+
+    $first = $service->issue($actor, $purpose);
+    // The clock is not UTC: instants are stored as UTC and compared as instants, so the zone must not matter.
+    check($first instanceof Issued && preg_match('/\A\d{6}\z/', $first->code->reveal()) === 1, 'issue returns a six-digit code to the caller');
+
+    $again = $service->issue($actor, $purpose);
+    check($again instanceof CooldownActive && $again->retryAfterSeconds >= 1 && $again->retryAfterSeconds <= 60, 'a second issue inside the cooldown is a result, not an error');
+
+    $view = $service->inspect($actor, $purpose);
+    check(count($view->liveFlows) === 1 && $view->liveFlows[0]->flowAttemptsRemaining === 5 && $view->nextStartAllowedAt !== null, 'inspect reports one live flow, its attempts and the cooldown end');
+
+    $rawCode = $first instanceof Issued ? $first->code->reveal() : '';
+    $wrong = $rawCode === '000000' ? '000001' : '000000';
+    try {
+        $service->verify($actor, $purpose, $wrong);
+        check(false, 'a wrong code is refused');
+    } catch (InvalidVerificationCodeException $refusal) {
+        check($refusal->getHttpStatus() >= 400 && $refusal->getHttpStatus() < 500 && !str_contains($refusal->getMessage(), $wrong), 'a wrong code is a client-class refusal that does not echo the code');
+    }
+    $afterWrong = $service->inspect($actor, $purpose);
+    check($afterWrong->liveFlows[0]->flowAttemptsRemaining === 4, 'the wrong attempt was charged to the flow');
+
+    $success = $service->verify($actor, $purpose, $rawCode);
+    check($first instanceof Issued && $success->flowId->equals($first->code->flowId) && !$success->isReserved(), 'the correct code verifies and consumes the flow');
+    check($service->inspect($actor, $purpose)->liveFlows === [], 'after the success no flow is live');
+
+    try {
+        $service->verify($actor, $purpose, $rawCode);
+        check(false, 'a used code is refused');
+    } catch (InvalidVerificationCodeException) {
+        check(true, 'a used code is refused');
+    }
+
+    $rows = $pdo->query('SELECT `state` FROM `maa_verification_issuance_ledger` ORDER BY `id`');
+    check($rows !== false && $rows->fetchAll(PDO::FETCH_COLUMN) === ['consumed'], 'the database holds exactly one consumed flow');
+    $stored = $pdo->query('SELECT `fingerprint` FROM `maa_verification_codes`');
+    $fingerprint = $stored === false ? '' : (string) $stored->fetchColumn();
+    check(strlen($fingerprint) === 32 && !str_contains($fingerprint, $rawCode), 'only a 32-byte fingerprint is stored, never the raw code');
+    check($logger->lines === [], 'no warning was logged on the normal path');
 } finally {
     $dropAll();
 }

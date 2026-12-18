@@ -2,7 +2,7 @@
 
 مكتبة PHP مستقلة لإصدار رموز التحقق (OTP/Tokens) والتحقق منها بنموذج actors عام `(actor_type, actor_id)`.
 
-**الحالة:** بناء مرحلي. P0 (التأسيس) مقبولة كأساس؛ P1 (العقد العام) مقبولة ومدموجة؛ P2 (المخطط `schema/001_verification_tables.sql` والمستودعات الداخلية) قيد المراجعة. **لا محرك بعد**، ولا إصدار ولا نشر، والعقد غير مدعوم ولا يُعتمد عليه قبل بوابة G1 وأول إصدار.
+**الحالة:** بناء مرحلي. P0 (التأسيس) مقبولة كأساس؛ P1 (العقد العام) مقبولة ومدموجة؛ P2 (المخطط والمستودعات الداخلية) مقبولة ومدموجة؛ P3 (المحرك الأساسي بوضع `ImmediateConsume` في `CoreVerificationService`) قيد المراجعة. المحرك يغطي `startFlow` و`materialize` و`issue` و`verify` و`inspect` و`releaseIssuance` فقط؛ الإبطال والمحو والتنضيف و`TransactionalConsume` والكاش لم تُبنَ بعد. **لا إصدار ولا نشر**، والعقد غير مدعوم ولا يُعتمد عليه قبل أول إصدار.
 
 ## Development
 
@@ -18,7 +18,7 @@
 | `composer analyse` | PHPStan max على الشجرة المحلولة | tests |
 | `composer test:unit` | اختبارات Unit (بما فيها تبنّي المعايير وسجلات القرارات) | tests |
 | `composer test:integration` | MariaDB 11.4 حقيقي عبر Docker Compose (تأهيل البيئة: InnoDB وCHECK وcollation ثنائي وSKIP LOCKED)، مرتين مع فحص عدم بقاء مخلفات | tests |
-| `composer verify:consumer` | Consumer Verification Harness من حالتين نظيفتين: تثبيت الحزمة كاعتمادية، autoload الإنتاج، حدّ قاعدة البيانات، وتحميل العقد العام واستهلاكه وتنفيذ نقاط توسعته من خارج الحزمة (لا سلوك محرك) | tests |
+| `composer verify:consumer` | Consumer Verification Harness من حالتين نظيفتين: تثبيت الحزمة كاعتمادية، autoload الإنتاج، حدّ قاعدة البيانات، وتحميل العقد العام واستهلاكه وتنفيذ نقاط توسعته من خارج الحزمة، وتطبيق المخطط، وسير عمل واقعي عبر `CoreVerificationService` (إصدار، رفض بالـ cooldown، فحص، كود خاطئ، كود صحيح، إعادة استخدام) بنتائج قابلة للرصد | tests |
 | `scripts/lint-workflows.sh .github/workflows` | فحص ملفات الـ workflows | workflow-lint |
 
-سير عمل الـ CVH الواقعي (تخزين ونتيجة قابلة للرصد) وتنفيذ الأمثلة يُضافان مع المحرك (P3)، ولا يُدّعيان قبل وجودهما. مرجع العقد: [`VERIFICATION_PACKAGE_REFERENCE.md`](VERIFICATION_PACKAGE_REFERENCE.md).
+أمثلة الاستخدام وUsage Guide تُضاف عند التأهيل (P7) ولا تُدّعى قبل وجودها. مرجع العقد والمحرك: [`VERIFICATION_PACKAGE_REFERENCE.md`](VERIFICATION_PACKAGE_REFERENCE.md).

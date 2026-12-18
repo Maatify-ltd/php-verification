@@ -146,15 +146,47 @@ final readonly class FlowRepository
     }
 
     /**
-     * Charges one attempt to an `active` flow that still has attempts left; returns whether it was charged.
+     * The scope's ledger entries created after `$since`, oldest first, in any state: the input of the cooldown
+     * ladder and the floor.
+     *
+     * @return list<LedgerEntry>
+     */
+    public function entriesSince(int $scopeId, DateTimeImmutable $since): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT `id`, `created_at`, `state` FROM `' . Tables::LEDGER . '` '
+            . 'WHERE `scope_id` = :scope_id AND `created_at` > :since ORDER BY `id` ASC',
+        );
+        $statement->execute(['scope_id' => $scopeId, 'since' => Timestamp::toStorage($since)]);
+
+        $entries = [];
+
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (!is_array($row)) {
+                throw new RuntimeException('The ledger returned a row of an unexpected shape.');
+            }
+
+            $entries[] = new LedgerEntry(
+                Column::int($row, 'id'),
+                Column::time($row, 'created_at'),
+                FlowState::from(Column::string($row, 'state')),
+            );
+        }
+
+        return $entries;
+    }
+
+    /**
+     * Charges one attempt to an `open` or `active` flow that still has attempts left; returns whether it was
+     * charged. A flow without a code yet is charged like one with a wrong code (design 3.7).
      */
     public function chargeAttempt(int $flowId): bool
     {
         $statement = $this->pdo->prepare(
             'UPDATE `' . Tables::LEDGER . '` SET `flow_attempts` = `flow_attempts` + 1 '
-            . 'WHERE `id` = :id AND `state` = :state AND `flow_attempts` < `max_attempts`',
+            . 'WHERE `id` = :id AND `state` IN (:open, :active) AND `flow_attempts` < `max_attempts`',
         );
-        $statement->execute(['id' => $flowId, 'state' => FlowState::Active->value]);
+        $statement->execute(['id' => $flowId, 'open' => FlowState::Open->value, 'active' => FlowState::Active->value]);
 
         return $statement->rowCount() === 1;
     }
