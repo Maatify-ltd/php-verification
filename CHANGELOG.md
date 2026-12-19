@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-Staged build. The public contract is declared, the schema DDL is verified on MariaDB 11.4, and the core engine in both consume modes (`ImmediateConsume` and `TransactionalConsume`), the optional read cache, invalidation, erasure and the purge are implemented. The read cache adapters are not; no release exists.
+Staged build. The public contract is declared, the schema DDL is verified on MariaDB 11.4, and the core engine in both consume modes (`ImmediateConsume` and `TransactionalConsume`), the optional read cache, invalidation, erasure and the purge are implemented. No Redis adapter ships in the package; no release exists.
 
 ### Added
 

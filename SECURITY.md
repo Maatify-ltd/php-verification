@@ -5,7 +5,7 @@
 
 ## Supported versions
 
-`maatify/php-verification` is in development and is not published. Its engine, invalidation, erasure, purge, reservation consumption and optional read cache are implemented and qualified at the engineering level (see the Package Reference), but there is no supported Stable release line and no release candidate. Until a release exists, report issues against the default branch.
+`maatify/php-verification` is in development and is not published. Its engine, invalidation, erasure, purge, reservation consumption and optional read cache are implemented and covered by the qualification gates listed in the Package Reference, but there is no supported Stable release line and no release candidate. Until a release exists, report issues against the default branch.
 
 ## Reporting a vulnerability
 
