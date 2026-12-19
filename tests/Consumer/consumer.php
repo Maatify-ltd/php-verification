@@ -317,4 +317,60 @@ try {
     $dropAll();
 }
 
+// The optional Redis layer is dormant (design 3.2): this consumer installed production dependencies only, so no
+// Redis client library is present, and every class of the layer must still load, be consumable from outside, and
+// refuse to be built without its client object.
+if (getenv('VERIFICATION_CONSUMER_NO_REDIS_CLIENTS') === '1') {
+    if (extension_loaded('redis') || class_exists(\Redis::class, false)) {
+        refuse('ext-redis is still loaded; the harness must run without it (remove it from the PHP ini of this step)');
+    }
+    echo 'ok   ext-redis is not loaded in this consumer' . PHP_EOL;
+}
+check(!class_exists(\Predis\Client::class), 'no Predis in a production install: the layer is optional');
+foreach ([
+    \Maatify\Verification\Redis\ScriptClientInterface::class,
+    \Maatify\Verification\Redis\RedisReadCache::class,
+    \Maatify\Verification\Redis\RedisIssuanceThrottle::class,
+    \Maatify\Verification\Redis\Client\PhpRedisScriptClient::class,
+    \Maatify\Verification\Redis\Client\PredisScriptClient::class,
+    \Maatify\Verification\Testing\IssuanceThrottleConformance::class,
+] as $redisLayerClass) {
+    check(class_exists($redisLayerClass) || interface_exists($redisLayerClass), 'the Redis layer loads without a client library: ' . $redisLayerClass);
+}
+foreach ([\Maatify\Verification\Redis\Client\PhpRedisScriptClient::class, \Maatify\Verification\Redis\Client\PredisScriptClient::class] as $bridge) {
+    try {
+        (new \ReflectionClass($bridge))->newInstance(new \stdClass());
+        check(false, 'a bridge needs its client object: ' . $bridge);
+    } catch (\TypeError) {
+        check(true, 'a bridge needs its client object: ' . $bridge);
+    }
+}
+$replies = new class implements \Maatify\Verification\Redis\ScriptClientInterface {
+    public function eval(string $script, array $keys, array $arguments): int
+    {
+        return 0;
+    }
+};
+$redisPolicies = new \Maatify\Verification\Policy\VerificationPolicyRegistry([new \Maatify\Verification\Policy\VerificationPolicy(
+    actorType: new \Maatify\Verification\Value\ActorType('customer'),
+    purpose: new \Maatify\Verification\Value\VerificationPurpose('email_verification'),
+    codeKind: \Maatify\Verification\Enum\CodeKind::Otp,
+    codeLength: 6,
+    ttlSeconds: 600,
+    maxAttempts: 3,
+    verificationFailureBudget: 5,
+    failureBudgetWindowSeconds: 3600,
+    resendCooldownSchedule: [60],
+    resendCooldownWindowSeconds: 3600,
+)]);
+$redisThrottle = new \Maatify\Verification\Redis\RedisIssuanceThrottle($replies, $redisPolicies, 'app:v1:', ['complete' => true, 'retired' => []]);
+$redisThrottle->assertAllowed(new \Maatify\Verification\Value\ActorType('customer'), '42', new \Maatify\Verification\Value\VerificationPurpose('email_verification'));
+check(true, 'the shipped adapters are built and used from outside with a consumer-written client');
+try {
+    new \Maatify\Verification\Redis\RedisReadCache($replies, $redisPolicies, 'app:v1:', []);
+    check(false, 'the history declaration is mandatory');
+} catch (\LogicException) {
+    check(true, 'the history declaration is mandatory');
+}
+
 echo 'Consumer installation-boundary and public-contract workflow completed.' . PHP_EOL;

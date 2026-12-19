@@ -34,7 +34,9 @@ services:
     image: ${VERIFICATION_INTEGRATION_REDIS_IMAGE:-redis:7.4}
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory-policy", "noeviction"]
     ports:
-      - "127.0.0.1::6379"
+      # The orchestration pins the host port so that a stop/start or restart of this container comes back on the
+      # same endpoint (a dynamic port may change), which the outage and recovery tests rely on.
+      - "127.0.0.1:${VERIFICATION_INTEGRATION_REDIS_HOST_PORT:-}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s

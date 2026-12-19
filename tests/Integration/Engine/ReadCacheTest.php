@@ -21,7 +21,7 @@ use Maatify\Verification\Tests\Integration\Support\CountingPdo;
 use Maatify\Verification\Tests\Support\BrokenReadCache;
 use Maatify\Verification\Tests\Support\HookedReadCache;
 use Maatify\Verification\Tests\Support\RecordingCache;
-use Maatify\Verification\Tests\Support\Redis\RedisReadCache;
+use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\FlowId;
@@ -358,12 +358,12 @@ final class ReadCacheTest extends EngineTestCase
     public function testEveryDecisionAndViewIsTheSameWithARealRedisCacheAndWithRedisDown(): void
     {
         $client = RespClient::fromEnvironment();
-        $client->command('FLUSHALL');
+        $client->flushAll();
         $prefix = 'it:' . bin2hex(random_bytes(6)) . ':';
 
         $off = $this->scenario($this->build(), '81');
-        $redis = $this->scenario($this->build(cache: new RedisReadCache($client, $prefix)), '82');
-        $down = $this->scenario($this->build(cache: new RedisReadCache(new RespClient('127.0.0.1', 1, 0.2), $prefix)), '83');
+        $redis = $this->scenario($this->build(cache: Fixtures::cache($client, $prefix)), '82');
+        $down = $this->scenario($this->build(cache: Fixtures::cache(new RespClient('127.0.0.1', 1, 0.2), $prefix)), '83');
 
         self::assertSame($off, $redis, 'A working Redis cache changes a decision or a view.');
         self::assertSame($off, $down, 'Redis down changes a decision or a view: the database must carry on alone.');

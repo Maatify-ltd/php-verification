@@ -16,7 +16,8 @@ use Maatify\Verification\Result\Started;
 use Maatify\Verification\Tests\Integration\Engine\EngineTestCase;
 use Maatify\Verification\Tests\Support\Pipes;
 use Maatify\Verification\Tests\Support\Policies;
-use Maatify\Verification\Tests\Support\Redis\RedisIssuanceThrottle;
+use Maatify\Verification\Redis\RedisIssuanceThrottle;
+use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
@@ -35,16 +36,16 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
     {
         parent::setUp();
         $this->redis = RespClient::fromEnvironment();
-        $this->redis->command('FLUSHALL');
+        $this->redis->flushAll();
         $this->prefix = 'it:' . bin2hex(random_bytes(6)) . ':';
     }
 
     private function throttle(?RespClient $client = null, int $perWindow = 3, ?int $window = null): RedisIssuanceThrottle
     {
-        return new RedisIssuanceThrottle(
+        return Fixtures::throttle(
             $client ?? $this->redis,
-            new VerificationPolicyRegistry([Policies::email(limits: $window === null ? [3600 => $perWindow] : [$window => $perWindow]), Policies::reset()]),
             $this->prefix,
+            new VerificationPolicyRegistry([Policies::email(limits: $window === null ? [3600 => $perWindow] : [$window => $perWindow]), Policies::reset()]),
         );
     }
 
