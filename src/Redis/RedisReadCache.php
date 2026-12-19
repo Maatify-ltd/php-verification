@@ -1,0 +1,268 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\Verification\Redis;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use JsonException;
+use LogicException;
+use Maatify\Verification\Contract\ReadToken;
+use Maatify\Verification\Contract\VerificationReadCacheInterface;
+use Maatify\Verification\Exception\VerificationInfrastructureException;
+use Maatify\Verification\Policy\VerificationPolicyRegistry;
+use Maatify\Verification\Result\FlowView;
+use Maatify\Verification\Result\LiveFlow;
+use Maatify\Verification\Value\ActorKey;
+use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\Value\VerificationPurpose;
+
+/**
+ * The Redis implementation of {@see VerificationReadCacheInterface} (design D17, 3.2). Each operation that touches
+ * the generation is ONE Lua script, so Redis runs it without interleaving: the compare-and-set of `put` cannot be
+ * split by an invalidation. Single node only: the scripts derive keys inside, so it is not Redis Cluster safe.
+ *
+ * Keys: `g:<actor>` the generation (a random value; its absence is a generation nobody holds), `e:<actor>:<purpose>`
+ * an entry, `p:<actor>` the purposes that have an entry, all under the consumer's `prefix`. An entry carries the
+ * generation it was stored under and `get` serves it only while that generation is current, so an entry never
+ * outlives its generation. Every key has a lifetime: an entry at most {@see self::MAX_ENTRY_SECONDS}, the
+ * generation and the index {@see self::KEY_SECONDS}.
+ *
+ * Replies are validated here (design 3.2 ج): a miss is `null`, a refused compare-and-set is `false`, and anything
+ * the script should not return is a {@see VerificationInfrastructureException}, which the engine logs and survives.
+ * `invalidateActor` removes the actor's keys of the declared history (see {@see ErasureScope}) and fails unless
+ * that history is attested complete, so an incomplete erasure is never reported as done.
+ */
+final readonly class RedisReadCache implements VerificationReadCacheInterface
+{
+    /** The longest entry lifetime accepted. */
+    public const int MAX_ENTRY_SECONDS = 3600;
+
+    /** The lifetime of the generation and the purposes index, renewed by every `put`. */
+    public const int KEY_SECONDS = 86400;
+
+    private const string FETCH = <<<'LUA'
+        local generation = redis.call('GET', KEYS[1])
+        if not generation then
+            return false
+        end
+        local raw = redis.call('GET', KEYS[2])
+        if not raw then
+            return false
+        end
+        return {generation, raw}
+        LUA;
+
+    private const string BEGIN = <<<'LUA'
+        local g = redis.call('GET', KEYS[1])
+        if not g then
+            g = ARGV[1]
+            redis.call('SET', KEYS[1], g)
+        end
+        redis.call('EXPIRE', KEYS[1], 86400)
+        return g
+        LUA;
+
+    private const string PUT = <<<'LUA'
+        if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+            return 0
+        end
+        if redis.call('TYPE', KEYS[3])['ok'] ~= 'none' and redis.call('TYPE', KEYS[3])['ok'] ~= 'set' then
+            return redis.error_reply('WRONGTYPE the purposes index holds another type')
+        end
+        redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
+        redis.call('SADD', KEYS[3], ARGV[4])
+        redis.call('EXPIRE', KEYS[3], 86400)
+        redis.call('EXPIRE', KEYS[1], 86400)
+        return 1
+        LUA;
+
+    private const string CORRUPT = 'The Redis cache returned a corrupt entry.';
+
+    private ErasureScope $history;
+
+    /**
+     * @param array<mixed> $history The mandatory declaration of key history, see {@see ErasureScope::fromArray()}.
+     *
+     * @throws LogicException When the prefix is empty or the history declaration is missing a part or malformed.
+     */
+    public function __construct(
+        private ScriptClientInterface $client,
+        private VerificationPolicyRegistry $policies,
+        private string $prefix,
+        array $history,
+    ) {
+        if ($prefix === '') {
+            throw new LogicException('The Redis key prefix must not be empty.');
+        }
+
+        $this->history = ErasureScope::fromArray($history);
+    }
+
+    public function beginRead(ActorKey $actor): ReadToken
+    {
+        $generation = $this->run(self::BEGIN, [$this->generationKey($actor)], [bin2hex(random_bytes(12))]);
+
+        if (!is_string($generation) || $generation === '') {
+            throw new VerificationInfrastructureException('The Redis cache returned no generation.');
+        }
+
+        return new ReadToken($actor, $generation);
+    }
+
+    public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView
+    {
+        $reply = $this->run(self::FETCH, [$this->generationKey($actor), $this->entryKey($actor, $purpose)], []);
+
+        if ($reply === null) {
+            return null;
+        }
+
+        if (!is_array($reply) || count($reply) !== 2 || !is_string($reply[0]) || !is_string($reply[1])) {
+            throw new VerificationInfrastructureException('The Redis cache returned an unexpected entry.');
+        }
+
+        return self::decode($reply[1], $reply[0]);
+    }
+
+    public function put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool
+    {
+        if ($ttlSeconds < 1 || $ttlSeconds > self::MAX_ENTRY_SECONDS) {
+            return false;
+        }
+
+        $reply = $this->run(
+            self::PUT,
+            [$this->generationKey($token->actor), $this->entryKey($token->actor, $purpose), $this->purposesKey($token->actor)],
+            [$token->generation, self::encode($token->generation, $view), $ttlSeconds, $purpose->value],
+        );
+
+        return match ($reply) {
+            1 => true,
+            0 => false,
+            default => throw new VerificationInfrastructureException('The Redis cache returned an unexpected answer to a store.'),
+        };
+    }
+
+    public function invalidateActor(ActorKey $actor): void
+    {
+        $this->history->erase(
+            $this->client,
+            $actor,
+            $this->prefix,
+            'p:',
+            'e:',
+            'g:',
+            ErasureScope::registryPurposes($this->policies, $actor),
+            self::KEY_SECONDS,
+        );
+    }
+
+    /**
+     * @param list<string> $keys
+     * @param list<string|int> $arguments
+     *
+     * @return int|string|list<mixed>|null
+     */
+    private function run(string $script, array $keys, array $arguments): int|string|array|null
+    {
+        try {
+            return $this->client->eval($script, $keys, $arguments);
+        } catch (\Throwable $exception) {
+            throw new VerificationInfrastructureException('The Redis cache cannot answer.', previous: $exception);
+        }
+    }
+
+    private function generationKey(ActorKey $actor): string
+    {
+        return $this->prefix . 'g:' . $actor->canonical();
+    }
+
+    private function purposesKey(ActorKey $actor): string
+    {
+        return $this->prefix . 'p:' . $actor->canonical();
+    }
+
+    private function entryKey(ActorKey $actor, VerificationPurpose $purpose): string
+    {
+        return $this->prefix . 'e:' . $actor->canonical() . ':' . $purpose->value;
+    }
+
+    private static function encode(string $generation, FlowView $view): string
+    {
+        $utc = new DateTimeZone('UTC');
+
+        return json_encode([
+            'g' => $generation,
+            'l' => array_map(
+                static fn(LiveFlow $flow): array => [$flow->flowId->value, $flow->expiresAt->setTimezone($utc)->format('Y-m-d\TH:i:s.u'), $flow->flowAttemptsRemaining],
+                $view->liveFlows,
+            ),
+            'x' => $view->exhausted,
+            'n' => $view->nextStartAllowedAt?->setTimezone($utc)->format('Y-m-d\TH:i:s.u'),
+        ], JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * The whole stored schema, strictly: exactly the keys `g` (non-empty string), `l` (list of `[flow id, UTC time,
+     * attempts]`), `x` (bool) and `n` (null or UTC time), every time in the exact format `encode` writes (so an
+     * invalid calendar date that a parser would normalize is refused). A valid entry of another generation is a miss
+     * (`null`, decided after the payload is validated); anything that is not exactly what `encode` writes is corrupt.
+     */
+    private static function decode(string $raw, string $generation): ?FlowView
+    {
+        try {
+            $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+        } catch (JsonException $exception) {
+            throw new VerificationInfrastructureException(self::CORRUPT, previous: $exception);
+        }
+
+        if (
+            !is_array($data)
+            || array_keys($data) !== ['g', 'l', 'x', 'n']
+            || !is_string($data['g']) || $data['g'] === ''
+            || !is_array($data['l']) || !array_is_list($data['l'])
+            || !is_bool($data['x'])
+            || !($data['n'] === null || is_string($data['n']))
+        ) {
+            throw new VerificationInfrastructureException(self::CORRUPT);
+        }
+
+        // The whole payload was validated above, so only now does a different generation mean an ordinary miss: a
+        // corrupt entry is an infrastructure failure whatever generation it carries.
+        $stale = $data['g'] !== $generation;
+
+        try {
+            $flows = [];
+
+            foreach ($data['l'] as $row) {
+                if (!is_array($row) || !array_is_list($row) || count($row) !== 3 || !is_int($row[0]) || !is_string($row[1]) || !is_int($row[2])) {
+                    throw new VerificationInfrastructureException(self::CORRUPT);
+                }
+
+                $flows[] = new LiveFlow(new FlowId($row[0]), self::time($row[1]), $row[2]);
+            }
+
+            $view = new FlowView($flows, $data['x'], $data['n'] === null ? null : self::time($data['n']));
+
+            return $stale ? null : $view;
+        } catch (VerificationInfrastructureException $exception) {
+            throw $exception;
+        } catch (\Throwable $exception) {
+            throw new VerificationInfrastructureException(self::CORRUPT, previous: $exception);
+        }
+    }
+
+    /** A UTC time in exactly the format `encode` writes; a string that only parses after normalization is refused. */
+    private static function time(string $text): DateTimeImmutable
+    {
+        $time = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s.u', $text, new DateTimeZone('UTC'));
+
+        if ($time === false || $time->format('Y-m-d\TH:i:s.u') !== $text) {
+            throw new VerificationInfrastructureException(self::CORRUPT);
+        }
+
+        return $time;
+    }
+}

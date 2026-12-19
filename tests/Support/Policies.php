@@ -48,8 +48,12 @@ final class Policies
         );
     }
 
-    /** `customer` / `password_reset`: the eligibility-neutral one (no releases). */
-    public static function reset(): VerificationPolicy
+    /**
+     * `customer` / `password_reset`: the eligibility-neutral one (no releases).
+     *
+     * @param array<int, int>|null $limits
+     */
+    public static function reset(?array $limits = null): VerificationPolicy
     {
         return new VerificationPolicy(
             actorType: new ActorType('customer'),
@@ -64,6 +68,7 @@ final class Policies
             resendCooldownWindowSeconds: 3600,
             maxReleasesPerWindow: 0,
             eligibilityNeutral: true,
+            issuanceLimits: $limits ?? VerificationPolicy::DEFAULT_ISSUANCE_LIMITS,
         );
     }
 }

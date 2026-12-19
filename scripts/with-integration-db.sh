@@ -116,9 +116,16 @@ teardown() {
         fi
     fi
     [ -z "$compose_override" ] || rm -f -- "$compose_override"
+    [ -z "${run_dir:-}" ] || rm -rf -- "$run_dir"
     exit "$status"
 }
 trap teardown EXIT
+
+# Pin the disposable Redis host port (a dynamic one may change across a stop/start, see compose.integration.yaml).
+if [ -z "$compose_override" ]; then
+    VERIFICATION_INTEGRATION_REDIS_HOST_PORT="$(php -r '$s = stream_socket_server("tcp://127.0.0.1:0"); $n = (string) stream_socket_get_name($s, false); echo substr($n, (int) strrpos($n, ":") + 1);')"
+    export VERIFICATION_INTEGRATION_REDIS_HOST_PORT
+fi
 
 "${compose[@]}" up --detach --wait >/dev/null
 
@@ -145,6 +152,35 @@ else
 fi
 export VERIFICATION_INTEGRATION_REDIS_HOST="${redis_endpoint%:*}"
 export VERIFICATION_INTEGRATION_REDIS_PORT="${redis_endpoint##*:}"
+
+# Prove-by-marker, as for the database: the tests flush and reconfigure this Redis, so they refuse any server
+# that does not hold this run's token under the marker key. Only this orchestration can have written it.
+"${compose[@]}" exec -T redis redis-cli SET maatify:it:marker "$VERIFICATION_INTEGRATION_RUN_TOKEN" >/dev/null
+
+# Real outage, recovery and restart of the disposable Redis (plan 4A items 4 and 5): a control script bound to this
+# run's own Compose project (it can touch nothing else). `stop` makes the server really unreachable, `start` brings
+# it back on the same endpoint, `restart` is a stop and start; memory is not persisted, by design, so after a start
+# the run's marker is written again.
+run_dir="$(mktemp -d)"
+ctl="$run_dir/redis-ctl.sh"
+{
+    echo '#!/usr/bin/env bash'
+    echo 'set -euo pipefail'
+    echo 'case "${1:-}" in'
+    printf '    stop) %s >/dev/null ;;\n' "$(printf '%q ' "${compose[@]}" stop redis)"
+    echo '    start|restart)'
+    echo '        if [ "$1" = restart ]; then'
+    printf '            %s >/dev/null\n' "$(printf '%q ' "${compose[@]}" stop redis)"
+    echo '        fi'
+    printf '        %s >/dev/null\n' "$(printf '%q ' "${compose[@]}" start redis)"
+    printf '        %s >/dev/null\n' "$(printf '%q ' "${compose[@]}" up --detach --wait redis)"
+    printf '        %s >/dev/null\n' "$(printf '%q ' "${compose[@]}" exec -T redis redis-cli SET maatify:it:marker "$VERIFICATION_INTEGRATION_RUN_TOKEN")"
+    echo '        ;;'
+    echo '    *) echo "usage: $0 stop|start|restart" >&2; exit 64 ;;'
+    echo 'esac'
+} > "$ctl"
+chmod 700 "$ctl"
+export VERIFICATION_INTEGRATION_REDIS_CTL="$ctl"
 
 cd "$root"
 "$@"

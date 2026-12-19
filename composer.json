@@ -42,11 +42,16 @@
         "maatify/shared-common": "^1.0",
         "psr/log": "^3.0"
     },
+    "suggest": {
+        "ext-redis": "Optional: run the Redis read cache and the Redis issuance throttle on the phpredis client (bridge PhpRedisScriptClient). The package works without it.",
+        "predis/predis": "Optional: run the Redis read cache and the Redis issuance throttle on the Predis client (bridge PredisScriptClient). The package works without it."
+    },
     "require-dev": {
         "composer/semver": "^3.4",
         "friendsofphp/php-cs-fixer": "^3.88",
         "phpstan/phpstan": "^2.0",
-        "phpunit/phpunit": "^11.5"
+        "phpunit/phpunit": "^11.5",
+        "predis/predis": "^3.8"
     },
     "scripts": {
         "analyse": "phpstan analyse --level=max --memory-limit=512M",
@@ -76,6 +81,7 @@
         "verify:php-floor": "@php scripts/verify-php-floor.php"
     },
     "config": {
+        "process-timeout": 1500,
         "optimize-autoloader": true,
         "sort-packages": true,
         "platform": {

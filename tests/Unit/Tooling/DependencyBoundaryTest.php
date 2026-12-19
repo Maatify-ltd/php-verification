@@ -8,11 +8,14 @@ use FilesystemIterator;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use SplFileInfo;
 
 /**
  * The dependency boundary of gate G7 (Composer Package Standard §15): the shipped sources use exactly what
  * `composer.json` declares as a runtime requirement, every declared requirement is really used, and no optional
- * infrastructure (Redis) is a requirement or imported by the package.
+ * infrastructure (Redis) is a requirement of the package. The optional Redis layer (design 3.2) may name a client
+ * library in exactly its two bridge files, each only for its own client; nothing else names a client, and the
+ * core never points at the layer.
  */
 final class DependencyBoundaryTest extends TestCase
 {
@@ -23,6 +26,16 @@ final class DependencyBoundaryTest extends TestCase
         'maatify/shared-common' => 'Maatify\\SharedCommon\\',
         'psr/log' => 'Psr\\Log\\',
     ];
+
+    /** The only files allowed to name a Redis client library, and the pattern of the one library each may name. */
+    private const array BRIDGES = [
+        'Redis/Client/PhpRedisScriptClient.php' => '~(?<![\w\\\\])\\\\Redis\b~',
+        'Redis/Client/PredisScriptClient.php' => '~\bPredis\\\\~',
+    ];
+
+    /** A client import by `use`, or a client built by `new`, which no shipped file may contain outside its bridge. */
+    private const string CLIENT_IMPORT = '~^use\s+(?:function\s+|const\s+)?\\\\?(Redis|Predis)\b~m';
+    private const string CLIENT_CONSTRUCTION = '~new\s+\\\\?(Redis\b|Predis\\\\)|extension_loaded\(\s*[\'"]redis~i';
 
     /** @return array<string, mixed> */
     private static function manifest(): array
@@ -35,14 +48,37 @@ final class DependencyBoundaryTest extends TestCase
         return $manifest;
     }
 
-    /** @return list<string> Every namespace imported by `use` or written fully qualified in the shipped sources. */
+    /** @return list<SplFileInfo> Every shipped PHP file. */
+    private static function sources(): array
+    {
+        $files = [];
+
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__, 3) . '/src', FilesystemIterator::SKIP_DOTS)) as $file) {
+            if ($file instanceof SplFileInfo && $file->getExtension() === 'php') {
+                $files[] = $file;
+            }
+        }
+
+        return $files;
+    }
+
+    private static function relative(SplFileInfo $file): string
+    {
+        return substr($file->getPathname(), strlen(dirname(__DIR__, 3) . '/src/'));
+    }
+
+    private static function isBridge(SplFileInfo $file): bool
+    {
+        return array_key_exists(self::relative($file), self::BRIDGES);
+    }
+
+    /** @return list<string> Every namespace imported by `use` in the shipped sources, the two bridge files excluded. */
     private static function imported(): array
     {
         $found = [];
-        $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__, 3) . '/src', FilesystemIterator::SKIP_DOTS));
 
-        foreach ($files as $file) {
-            if (!$file instanceof \SplFileInfo || $file->getExtension() !== 'php') {
+        foreach (self::sources() as $file) {
+            if (self::isBridge($file)) {
                 continue;
             }
 
@@ -77,7 +113,8 @@ final class DependencyBoundaryTest extends TestCase
 
     public function testRequireContainsOnlyDirectRuntimeContractsAndNoOptionalInfrastructure(): void
     {
-        $require = self::manifest()['require'] ?? [];
+        $manifest = self::manifest();
+        $require = $manifest['require'] ?? [];
         self::assertIsArray($require);
         $expected = ['php', 'ext-pdo', 'ext-pdo_mysql', ...array_keys(self::NAMESPACES)];
         $actual = array_keys($require);
@@ -89,18 +126,59 @@ final class DependencyBoundaryTest extends TestCase
         foreach ($actual as $name) {
             self::assertDoesNotMatchRegularExpression('~redis|predis~i', (string) $name, 'Redis is an optional adapter, never a requirement of the package.');
         }
+
+        $suggest = $manifest['suggest'] ?? [];
+        self::assertIsArray($suggest);
+        self::assertArrayHasKey('ext-redis', $suggest, 'Both clients are suggested, never required.');
+        self::assertArrayHasKey('predis/predis', $suggest);
     }
 
-    public function testNoShippedSourceImportsRedisOrAClientLibrary(): void
+    public function testNoShippedSourceOutsideTheBridgesImportsOrBuildsARedisClient(): void
     {
-        foreach (self::imported() as $name) {
-            self::assertDoesNotMatchRegularExpression('~^\\\\?(Redis|Predis)\b~', $name, $name);
-        }
-
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__, 3) . '/src', FilesystemIterator::SKIP_DOTS)) as $file) {
-            if ($file instanceof \SplFileInfo && $file->getExtension() === 'php') {
-                self::assertDoesNotMatchRegularExpression('~new\s+\\\\?(Redis|Predis\\\\)|extension_loaded\(\s*[\'"]redis~i', (string) file_get_contents($file->getPathname()), $file->getFilename());
+        foreach (self::sources() as $file) {
+            if (self::isBridge($file)) {
+                continue;
             }
+
+            $code = (string) file_get_contents($file->getPathname());
+            self::assertSame(0, preg_match(self::CLIENT_IMPORT, $code), self::relative($file) . ' imports a Redis client.');
+            self::assertSame(0, preg_match(self::CLIENT_CONSTRUCTION, $code), self::relative($file) . ' builds a Redis client.');
         }
+    }
+
+    public function testEachBridgeNamesOnlyItsOwnClientAndNeverBuildsOne(): void
+    {
+        $patterns = array_values(self::BRIDGES);
+
+        foreach (array_keys(self::BRIDGES) as $index => $file) {
+            $code = (string) file_get_contents(dirname(__DIR__, 3) . '/src/' . $file);
+            $other = $patterns[1 - $index];
+
+            self::assertSame(1, preg_match($patterns[$index], $code), $file . ' names its own client.');
+            self::assertSame(0, preg_match($other, $code), $file . ' must not name the other client.');
+            self::assertSame(0, preg_match(self::CLIENT_CONSTRUCTION, $code), $file . ' never builds a client: the consumer owns it.');
+        }
+    }
+
+    public function testTheCoreNeverPointsAtTheRedisLayer(): void
+    {
+        foreach (self::sources() as $file) {
+            if (str_starts_with(self::relative($file), 'Redis/')) {
+                continue;
+            }
+
+            self::assertStringNotContainsString('Verification\\Redis\\', (string) file_get_contents($file->getPathname()), self::relative($file) . ': the dependency runs from the layer to the core only.');
+        }
+    }
+
+    public function testTheScansCatchWhatTheyMustAndAllowWhatTheyShould(): void
+    {
+        self::assertSame(1, preg_match(self::CLIENT_IMPORT, "use Redis;\n"));
+        self::assertSame(1, preg_match(self::CLIENT_IMPORT, "use Predis\\Client;\n"));
+        self::assertSame(1, preg_match(self::CLIENT_CONSTRUCTION, 'return new \\Redis();'));
+        self::assertSame(1, preg_match(self::CLIENT_CONSTRUCTION, 'return new Predis\\Client();'));
+        self::assertSame(0, preg_match(self::CLIENT_IMPORT, "use Maatify\\Verification\\Redis\\RedisReadCache;\n"));
+        self::assertSame(1, preg_match(self::BRIDGES['Redis/Client/PhpRedisScriptClient.php'], 'private \\Redis $redis'));
+        self::assertSame(0, preg_match(self::BRIDGES['Redis/Client/PhpRedisScriptClient.php'], 'use Maatify\\Verification\\Redis\\ScriptClientInterface;'));
     }
 }

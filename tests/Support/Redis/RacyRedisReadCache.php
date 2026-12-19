@@ -6,6 +6,7 @@ namespace Maatify\Verification\Tests\Support\Redis;
 
 use Maatify\Verification\Contract\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
+use Maatify\Verification\Redis\RedisReadCache;
 use Maatify\Verification\Result\FlowView;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
@@ -25,7 +26,7 @@ final class RacyRedisReadCache implements VerificationReadCacheInterface
         private readonly string $prefix,
         private readonly ?\Closure $betweenCheckAndSet = null,
     ) {
-        $this->real = new RedisReadCache($client, $prefix);
+        $this->real = Fixtures::cache($client, $prefix);
     }
 
     public function beginRead(ActorKey $actor): ReadToken
@@ -50,7 +51,7 @@ final class RacyRedisReadCache implements VerificationReadCacheInterface
             ($this->betweenCheckAndSet)();
         }
 
-        $this->client->command('SET', $this->prefix . 'e:' . $canonical . ':' . $purpose->value, RedisReadCache::encode($token->generation, $view), 'EX', $ttlSeconds);
+        $this->client->command('SET', $this->prefix . 'e:' . $canonical . ':' . $purpose->value, Inspector::payload($token->generation, $view), 'EX', $ttlSeconds);
         $this->client->command('SADD', $this->prefix . 'p:' . $canonical, $purpose->value);
 
         return true;

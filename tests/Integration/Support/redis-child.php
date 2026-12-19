@@ -11,7 +11,7 @@ namespace Maatify\Verification\Tests\Integration\Support;
 
 use DateTimeImmutable;
 use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Tests\Support\Redis\RedisReadCache;
+use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\ActorType;
@@ -27,8 +27,8 @@ if (!is_array($job) || !is_string($job['host'] ?? null) || !is_int($job['port'] 
     throw new \InvalidArgumentException('Malformed job.');
 }
 
-$client = new RespClient($job['host'], $job['port']);
-$cache = new RedisReadCache($client, $job['prefix']);
+$client = RespClient::connectProven($job['host'], $job['port'], (string) getenv('VERIFICATION_INTEGRATION_RUN_TOKEN'));
+$cache = Fixtures::cache($client, $job['prefix']);
 $actor = new ActorKey(new ActorType('customer'), '42');
 $view = new FlowView([], false, null);
 $done = 0;

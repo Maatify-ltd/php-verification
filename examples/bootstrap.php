@@ -71,13 +71,14 @@ function examplePdo(): PDO
 }
 
 /** @param list<VerificationPolicy> $policies */
-function exampleService(PDO $pdo, array $policies, ?\Maatify\Verification\Contract\VerificationReadCacheInterface $cache = null): CoreVerificationService
+function exampleService(PDO $pdo, array $policies, ?\Maatify\Verification\Contract\VerificationReadCacheInterface $cache = null, ?\Maatify\Verification\Contract\IssuanceThrottleInterface $throttle = null): CoreVerificationService
 {
     return new CoreVerificationService(
         $pdo,
         new VerificationPolicyRegistry($policies),
         new ExampleKeys(),
         new SystemClock(new DateTimeZone('UTC')),
+        $throttle,
         cache: $cache,
     );
 }
