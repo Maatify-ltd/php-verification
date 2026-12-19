@@ -14,6 +14,7 @@ use Maatify\Verification\Exception\ConsumptionNotReservedException;
 use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Exception\NoActiveTransactionException;
+use Maatify\Verification\Exception\VerificationBudgetExhaustedException;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Persistence\Tables;
 use Maatify\Verification\Result\AlreadyActive;
@@ -21,6 +22,7 @@ use Maatify\Verification\Result\ConsumeReservation;
 use Maatify\Verification\Result\IssuedCode;
 use Maatify\Verification\Result\Started;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
+use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\RecordingCache;
 use Maatify\Verification\Value\FlowId;
 use PDO;
@@ -485,7 +487,7 @@ final class TransactionalConsumeTest extends EngineTestCase
 
         $this->clock->advance('+2 minutes');
         self::assertInstanceOf(Started::class, $this->library->startFlow($this->actor(), $this->email()));
-        self::assertSame([3, 0], $this->scopeFailures(), 'Starting a flow applies nothing either.');
+        self::assertSame([3, 2], $this->scopeFailures(), 'Starting a flow holds the scope lock and applies the pending reset.');
 
         $next = $this->library->materialize(new FlowId($this->latestFlowId()));
         $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $this->wrong($next->reveal())));
@@ -494,6 +496,80 @@ final class TransactionalConsumeTest extends EngineTestCase
 
         $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $this->wrong($next->reveal())));
         self::assertSame([5, 2], $this->scopeFailures(), 'Applying the reset again changes nothing.');
+    }
+
+    private function windowStart(): ?string
+    {
+        $value = $this->scopeRow()['failure_window_started_at'];
+
+        return is_string($value) ? $value : null;
+    }
+
+    /**
+     * A failure at T0, a reservation, another failure at T1, the consumption committed, the reset applied at T2:
+     * the failure after the reservation stays counted and the window restarts at T2 (not T0), applied once.
+     */
+    public function testThePendingResetRestartsTheWindowAtTheApplicationWhenAFailureRemains(): void
+    {
+        $service = $this->build([Policies::email(budget: 3)], pdo: $this->libraryPdo, reservationSeconds: 3600);
+        $issued = $this->issued();
+        $good = $issued->reveal();
+        $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $this->wrong($good)));
+        self::assertSame('2026-06-01 10:00:00.000000', $this->windowStart());
+
+        $reservation = $service->verify($this->actor(), $this->email(), $good, mode: ConsumeMode::TransactionalConsume)->reservation;
+        self::assertInstanceOf(ConsumeReservation::class, $reservation);
+        $this->clock->advance('+5 minutes');
+        $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $good));
+        $this->finalizeInTransaction($reservation);
+        $this->pdo->commit();
+        self::assertSame([2, 0], $this->scopeFailures());
+
+        $this->clock->advance('+3 minutes');
+        $view = $service->inspect($this->actor(), $this->email());
+        self::assertFalse($view->exhausted);
+        self::assertSame([2, 0], $this->scopeFailures(), 'Reading the view writes nothing.');
+        self::assertSame('2026-06-01 10:00:00.000000', $this->windowStart());
+
+        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()));
+        self::assertSame([2, 1], $this->scopeFailures());
+        self::assertSame('2026-06-01 10:08:00.000000', $this->windowStart(), 'A failure remains after the mark: the window restarts at the application.');
+
+        $this->clock->advance('+1 minute');
+        $next = $service->materialize(new FlowId($this->latestFlowId()));
+        $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $this->wrong($next->reveal())));
+        self::assertSame([3, 1], $this->scopeFailures());
+        self::assertSame('2026-06-01 10:08:00.000000', $this->windowStart(), 'The window is not restarted again.');
+        $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $this->wrong($next->reveal())));
+        self::assertSame([4, 1], $this->scopeFailures());
+
+        $exception = null;
+
+        try {
+            $service->verify($this->actor(), $this->email(), $this->wrong($next->reveal()));
+        } catch (VerificationBudgetExhaustedException $exception) {
+        }
+
+        self::assertInstanceOf(VerificationBudgetExhaustedException::class, $exception);
+        self::assertSame(3540, $exception->retryAfterSeconds, 'The exhaustion lasts until T2 plus the window, not T0 plus the window.');
+    }
+
+    public function testThePendingResetClearsTheWindowWhenNoFailureRemains(): void
+    {
+        $service = $this->build([Policies::email(budget: 3)], pdo: $this->libraryPdo);
+        $issued = $this->issued();
+        $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $this->wrong($issued->reveal())));
+        $reservation = $service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume)->reservation;
+        self::assertInstanceOf(ConsumeReservation::class, $reservation);
+        $this->finalizeInTransaction($reservation);
+        $this->pdo->commit();
+        self::assertSame('2026-06-01 10:00:00.000000', $this->windowStart());
+
+        $this->clock->advance('+2 minutes');
+        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()));
+
+        self::assertSame([1, 1], $this->scopeFailures());
+        self::assertNull($this->windowStart(), 'Nothing remains after the mark: the window is cleared.');
     }
 
     public function testARollbackAndReleaseLeaveTheBudgetUntouched(): void

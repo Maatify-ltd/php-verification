@@ -282,7 +282,7 @@ final class CoreVerificationService implements VerificationServiceInterface
 
             $live = [];
 
-            $scope = $this->withPendingResetView($scope);
+            $scope = $this->withPendingResetView($scope, $now);
 
             foreach ($this->flows->findLive($scope->id) as $flow) {
                 $reservationOver = $flow->state === FlowState::Consuming && $flow->consumeUntil !== null && $flow->consumeUntil <= $now;
@@ -526,13 +526,15 @@ final class CoreVerificationService implements VerificationServiceInterface
     }
 
     /**
-     * Applies the pending budget reset left by reserved consumptions that committed: the base rises to the highest
-     * budget mark of a `consumed` flow, so failures recorded after the reservation stay counted. Idempotent; runs
-     * under the scope lock before the budget is read or written.
+     * Applies the pending budget reset left by reserved consumptions that committed (design 3.7, F19-01): the base
+     * rises to the highest budget mark of a `consumed` flow, so failures recorded after the reservation stay
+     * counted, and the budget window restarts at this instant when any such failure remains and is cleared when
+     * none does. Idempotent: once the base has reached the mark nothing is written and the window is never
+     * restarted again. Runs under the scope lock, before the budget is read or written, in `verify` and `start`.
      */
-    private function withPendingReset(ScopeRow $scope): ScopeRow
+    private function withPendingReset(ScopeRow $scope, DateTimeImmutable $now): ScopeRow
     {
-        $reset = $this->withPendingResetView($scope);
+        $reset = $this->withPendingResetView($scope, $now);
 
         if ($reset->failureBase !== $scope->failureBase) {
             $this->scopes->writeBudget($scope->id, $reset->failureTotal, $reset->failureBase, $reset->failureWindowStartedAt);
@@ -541,14 +543,19 @@ final class CoreVerificationService implements VerificationServiceInterface
         return $reset;
     }
 
-    /** The scope as it reads once the pending budget reset is applied, without writing it. */
-    private function withPendingResetView(ScopeRow $scope): ScopeRow
+    /**
+     * The scope as it reads once the pending budget reset is applied at `$now`, without writing it. The one place
+     * the rule lives: `withPendingReset` persists this view and `inspect` only reads it.
+     */
+    private function withPendingResetView(ScopeRow $scope, DateTimeImmutable $now): ScopeRow
     {
         $mark = $this->flows->highestConsumedMark($scope->id);
 
         if ($mark === null || $mark <= $scope->failureBase) {
             return $scope;
         }
+
+        $base = min($mark, $scope->failureTotal);
 
         return new ScopeRow(
             $scope->id,
@@ -557,8 +564,8 @@ final class CoreVerificationService implements VerificationServiceInterface
             $scope->purpose,
             $scope->latestFlowId,
             $scope->failureTotal,
-            min($mark, $scope->failureTotal),
-            $scope->failureWindowStartedAt,
+            $base,
+            $scope->failureTotal > $base ? $now : null,
             $scope->createdAt,
         );
     }
@@ -701,6 +708,7 @@ final class CoreVerificationService implements VerificationServiceInterface
         $now = $this->clock->now();
         $scope = $this->scopes->lock($actor, $purpose, $now);
         $this->flows->endDueReservations($scope->id, $now);
+        $this->withPendingReset($scope, $now);
 
         $live = [];
 
@@ -817,7 +825,7 @@ final class CoreVerificationService implements VerificationServiceInterface
         $now = $this->clock->now();
         $scope = $this->scopes->lock($actor, $purpose, $now);
         $this->flows->endDueReservations($scope->id, $now);
-        $scope = $this->withPendingReset($scope);
+        $scope = $this->withPendingReset($scope, $now);
 
         if (GuessBudget::isExhausted($scope, $policy, $now)) {
             return new VerificationBudgetExhaustedException(GuessBudget::retryAfterSeconds($scope, $policy, $now));
