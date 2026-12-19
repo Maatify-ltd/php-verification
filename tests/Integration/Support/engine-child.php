@@ -13,9 +13,11 @@ namespace Maatify\Verification\Tests\Integration\Support;
 
 use Maatify\Verification\Engine\CoreVerificationService;
 use Maatify\Verification\Enum\CodeKind;
+use Maatify\Verification\Enum\ConsumeMode;
 use Maatify\Verification\Enum\IssueMode;
 use Maatify\Verification\Policy\VerificationPolicyRegistry;
 use Maatify\Verification\Result\AlreadyActive;
+use Maatify\Verification\Result\ConsumeReservation;
 use Maatify\Verification\Result\CooldownActive;
 use Maatify\Verification\Result\Issued;
 use Maatify\Verification\Result\IssuedCode;
@@ -88,6 +90,33 @@ try {
                 isset($payload['flow']) ? new FlowId((int) field($payload, 'flow')) : null,
             )->flowId->value,
         ],
+        'reserve' => (static function () use ($service, $actor, $purpose, $payload): array {
+            $reservation = $service->verify($actor, $purpose, field($payload, 'code'), null, ConsumeMode::TransactionalConsume)->reservation;
+
+            return $reservation === null
+                ? ['result' => 'not_reserved']
+                : ['result' => 'reserved', 'flow' => $reservation->flowId->value, 'token' => $reservation->token(), 'until' => $reservation->consumeUntil->format('Y-m-d H:i:s.u')];
+        })(),
+        'finalize' => (static function () use ($service, $pdo, $payload): array {
+            $reservation = new ConsumeReservation(new FlowId((int) field($payload, 'flow')), field($payload, 'token'), new \DateTimeImmutable(field($payload, 'until') . ' UTC'));
+            $pdo->beginTransaction();
+
+            try {
+                $service->finalizeConsumption($reservation);
+                $pdo->commit();
+            } catch (\Throwable $exception) {
+                $pdo->rollBack();
+
+                throw $exception;
+            }
+
+            return ['result' => 'finalized'];
+        })(),
+        'release_consume' => (static function () use ($service, $payload): array {
+            $reservation = new ConsumeReservation(new FlowId((int) field($payload, 'flow')), field($payload, 'token'), new \DateTimeImmutable(field($payload, 'until') . ' UTC'));
+
+            return ['result' => $service->releaseConsumption($reservation) ? 'restored' : 'not_restored'];
+        })(),
         'issue' => (static function () use ($service, $actor, $purpose): array {
             $outcome = $service->issue($actor, $purpose, IssueMode::ReplaceActive);
 

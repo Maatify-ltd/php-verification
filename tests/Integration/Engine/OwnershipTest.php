@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
+use Maatify\Verification\Enum\ConsumeMode;
+use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Enum\IssueMode;
 use Maatify\Verification\Enum\TransactionOwnership;
 use Maatify\Verification\Exception\ActiveTransactionException;
@@ -12,13 +14,14 @@ use Maatify\Verification\Exception\NoActiveTransactionException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
 use Maatify\Verification\Persistence\Tables;
 use Maatify\Verification\Policy\VerificationPolicy;
+use Maatify\Verification\Result\ConsumeReservation;
 use Maatify\Verification\Result\Started;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
 
 /**
- * Transaction ownership (D18, design 3.8): tests (3), (4), (5) and (6). Tests (1) and (2) live with `startFlow`
+ * Transaction ownership (D18, design 3.8): tests (3), (4), (5), (6) and (8). Tests (1) and (2) live with `startFlow`
  * (`StartFlowTest`) and (7) is the static check in `tests/Unit/Engine/NoTransactionManagerTest`.
  */
 final class OwnershipTest extends EngineTestCase
@@ -66,6 +69,35 @@ final class OwnershipTest extends EngineTestCase
         foreach ($operations as $name => $operation) {
             self::assertSame(NoActiveTransactionException::class, $this->thrown($operation), $name);
         }
+    }
+
+    /**
+     * Test (8), `finalizeConsumption` (D21): it is Consumer-owned only, so it needs the consumer's open transaction
+     * and changes nothing without one; `verify` in `TransactionalConsume` and `releaseConsumption` stay Library-owned
+     * and refuse an open transaction, also without writing anything.
+     */
+    public function testFinalizeIsConsumerOwnedAndTheOtherReservationOperationsAreLibraryOwned(): void
+    {
+        $issued = $this->issued();
+        $reservation = $this->service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume)->reservation;
+        self::assertInstanceOf(ConsumeReservation::class, $reservation);
+
+        self::assertSame(NoActiveTransactionException::class, $this->thrown(fn() => $this->service->finalizeConsumption($reservation)));
+        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId), 'Nothing changed without a transaction.');
+
+        $this->pdo->beginTransaction();
+
+        self::assertSame(ActiveTransactionException::class, $this->thrown(fn() => $this->service->releaseConsumption($reservation)));
+        self::assertSame(
+            ActiveTransactionException::class,
+            $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume)),
+        );
+        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+
+        $this->service->finalizeConsumption($reservation);
+        $this->pdo->commit();
+
+        self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId));
     }
 
     /**
