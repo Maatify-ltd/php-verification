@@ -2,7 +2,8 @@
 #
 # Single canonical definition used by `composer test:integration` and
 # `composer verify:consumer` (via scripts/with-integration-db.sh). It provisions
-# only the real database the package persists to. The PHP runner stays on the
+# the real database the package persists to and a disposable Redis that only the
+# optional-adapter conformance tests use (no consumer runtime dependency). The PHP runner stays on the
 # host/CI PHP runtime; nothing here is a consumer runtime dependency.
 #
 # - No fixed container_name: the orchestrator passes a unique Compose project.
@@ -26,3 +27,16 @@ services:
       interval: 2s
       timeout: 5s
       retries: 60
+
+  # Disposable Redis for the reference adapters' conformance tests (design D17). No persistence and no eviction:
+  # a key that disappears would hide a stale entry, not model one.
+  redis:
+    image: ${VERIFICATION_INTEGRATION_REDIS_IMAGE:-redis:7.4}
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1::6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

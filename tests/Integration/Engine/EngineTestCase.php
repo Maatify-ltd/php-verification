@@ -71,6 +71,8 @@ abstract class EngineTestCase extends TestCase
         ?PDO $pdo = null,
         ?VerificationReadCacheInterface $cache = null,
         int $reservationSeconds = 30,
+        int $readCacheTtl = 30,
+        ?\Psr\Log\LoggerInterface $logger = null,
     ): CoreVerificationService {
         return new CoreVerificationService(
             $pdo ?? $this->pdo,
@@ -80,6 +82,8 @@ abstract class EngineTestCase extends TestCase
             $throttle,
             cache: $cache,
             consumeReservationSeconds: $reservationSeconds,
+            readCacheTtlSeconds: $readCacheTtl,
+            logger: $logger,
         );
     }
 

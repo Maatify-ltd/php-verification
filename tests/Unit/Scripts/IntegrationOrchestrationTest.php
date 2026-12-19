@@ -43,6 +43,13 @@ final class IntegrationOrchestrationTest extends TestCase
         self::assertSame(0, $status);
     }
 
+    public function testTheRunExportsTheDisposableRedisEndpointToTheCommand(): void
+    {
+        [$status] = $this->invoke(true, 'test "$VERIFICATION_INTEGRATION_REDIS_HOST" = 127.0.0.1 && test "$VERIFICATION_INTEGRATION_REDIS_PORT" = 49152');
+
+        self::assertSame(0, $status);
+    }
+
     public function testAFailingCommandKeepsItsOwnStatusAndStillTearsDown(): void
     {
         [$status] = $this->invoke(downSucceeds: true, command: 'exit 3');

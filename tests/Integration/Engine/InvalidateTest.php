@@ -171,6 +171,7 @@ final class InvalidateTest extends EngineTestCase
         $cache = new RecordingCache();
         $service = $this->build(cache: $cache);
         $service->issue($this->actor(), $this->email());
+        $cache->dropped = []; // the setup's own writes dropped the actor too (P6); only what follows is under test
 
         $service->invalidateAllFor($this->actor('nobody'), $this->email());
         self::assertSame([], $cache->dropped, 'Nothing changed, so nothing is dropped.');
@@ -208,6 +209,7 @@ final class InvalidateTest extends EngineTestCase
         $second = $service->issue($this->actor(), $this->reset());
         self::assertInstanceOf(Issued::class, $first);
         self::assertInstanceOf(Issued::class, $second);
+        $cache->dropped = []; // the setup's own writes dropped the actor too (P6); only what follows is under test
         $this->holdOneScopeLock($this->intCol($this->scopeRow('42', 'password_reset'), 'id'));
         $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
 
@@ -223,6 +225,7 @@ final class InvalidateTest extends EngineTestCase
         $cache = new RecordingCache();
         $service = $this->build(cache: $cache);
         $service->issue($this->actor(), $this->email());
+        $cache->dropped = []; // the setup's own writes dropped the actor too (P6); only what follows is under test
         $this->holdOneScopeLock($this->intCol($this->scopeRow(), 'id'));
         $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
 
@@ -235,6 +238,7 @@ final class InvalidateTest extends EngineTestCase
         $cache = new RecordingCache();
         $service = $this->build(cache: $cache);
         $service->issue($this->actor(), $this->email());
+        $cache->dropped = []; // the setup's own writes dropped the actor too (P6); only what follows is under test
 
         $this->pdo->beginTransaction();
         $service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnership::Consumer);
