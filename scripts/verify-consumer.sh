@@ -88,7 +88,8 @@ JSON
 # that the extension really is unloaded and that no Redis client class exists, failing closed otherwise.
 php_without_redis() {
     local scan filtered file status=0
-    scan="$(php --ini | sed -n 's/^Scan for additional .ini files in: *//p')"
+    # PHP 8.5 and later print the paths of `php --ini` in double quotes; older versions print them bare.
+    scan="$(php --ini | sed -n 's/^Scan for additional .ini files in: *//p' | tr -d '"')"
     filtered="$(mktemp -d "${TMPDIR:-/tmp}/maatify-php-verification-ini.XXXXXX")"
     if [ -n "$scan" ] && [ "$scan" != "(none)" ] && [ -d "$scan" ]; then
         for file in "$scan"/*.ini; do
