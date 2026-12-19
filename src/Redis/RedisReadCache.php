@@ -51,11 +51,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         if not raw then
             return false
         end
-        local ok, decoded = pcall(cjson.decode, raw)
-        if ok and type(decoded) == 'table' and type(decoded['g']) == 'string' and decoded['g'] ~= generation then
-            return false
-        end
-        return raw
+        return {generation, raw}
         LUA;
 
     private const string BEGIN = <<<'LUA'
@@ -117,13 +113,17 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
 
     public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView
     {
-        $raw = $this->run(self::FETCH, [$this->generationKey($actor), $this->entryKey($actor, $purpose)], []);
+        $reply = $this->run(self::FETCH, [$this->generationKey($actor), $this->entryKey($actor, $purpose)], []);
 
-        if ($raw === null) {
+        if ($reply === null) {
             return null;
         }
 
-        return is_string($raw) ? self::decode($raw) : throw new VerificationInfrastructureException('The Redis cache returned an unexpected entry.');
+        if (!is_array($reply) || count($reply) !== 2 || !is_string($reply[0]) || !is_string($reply[1])) {
+            throw new VerificationInfrastructureException('The Redis cache returned an unexpected entry.');
+        }
+
+        return self::decode($reply[1], $reply[0]);
     }
 
     public function put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool
@@ -207,10 +207,10 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
     /**
      * The whole stored schema, strictly: exactly the keys `g` (non-empty string), `l` (list of `[flow id, UTC time,
      * attempts]`), `x` (bool) and `n` (null or UTC time), every time in the exact format `encode` writes (so an
-     * invalid calendar date that a parser would normalize is refused). A valid entry of another generation never
-     * reaches here (the script answers a miss); anything that is not exactly what `encode` writes is corrupt.
+     * invalid calendar date that a parser would normalize is refused). A valid entry of another generation is a miss
+     * (`null`, decided after the payload is validated); anything that is not exactly what `encode` writes is corrupt.
      */
-    private static function decode(string $raw): FlowView
+    private static function decode(string $raw, string $generation): ?FlowView
     {
         try {
             $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
@@ -229,6 +229,10 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
             throw new VerificationInfrastructureException(self::CORRUPT);
         }
 
+        // The whole payload was validated above, so only now does a different generation mean an ordinary miss: a
+        // corrupt entry is an infrastructure failure whatever generation it carries.
+        $stale = $data['g'] !== $generation;
+
         try {
             $flows = [];
 
@@ -240,7 +244,9 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
                 $flows[] = new LiveFlow(new FlowId($row[0]), self::time($row[1]), $row[2]);
             }
 
-            return new FlowView($flows, $data['x'], $data['n'] === null ? null : self::time($data['n']));
+            $view = new FlowView($flows, $data['x'], $data['n'] === null ? null : self::time($data['n']));
+
+            return $stale ? null : $view;
         } catch (VerificationInfrastructureException $exception) {
             throw $exception;
         } catch (\Throwable $exception) {

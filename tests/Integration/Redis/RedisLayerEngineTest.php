@@ -106,7 +106,15 @@ final class RedisLayerEngineTest extends EngineTestCase
         self::assertFalse($unproven->isComplete());
     }
 
-    public function testACorruptRedisEntryIsLoggedAndTheDatabaseAnswersTheSameView(): void
+    /** @return iterable<string, array{bool}> */
+    public static function generations(): iterable
+    {
+        yield 'the current generation' => [false];
+        yield 'a different, live generation' => [true];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('generations')]
+    public function testACorruptRedisEntryIsLoggedAndTheDatabaseAnswersTheSameView(bool $otherGeneration): void
     {
         $logger = new class extends \Psr\Log\AbstractLogger {
             /** @var list<string> */
@@ -135,7 +143,8 @@ final class RedisLayerEngineTest extends EngineTestCase
             self::assertIsString($key);
             $stored = $this->redis->command('GET', $key);
             self::assertIsString($stored);
-            $this->redis->command('SET', $key, str_replace('"x":false', '"x":"corrupt"', $stored), 'EX', 60);
+            $corrupt = str_replace('"x":false', '"x":"corrupt"', $stored);
+            $this->redis->command('SET', $key, $otherGeneration ? (string) preg_replace('/"g":"[^"]*"/', '"g":"a-different-generation"', $corrupt, 1) : $corrupt, 'EX', 60);
         }
 
         $served = $service->inspect($actor, $this->email(), ReadConsistency::Cached);

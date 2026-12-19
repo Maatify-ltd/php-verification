@@ -88,7 +88,7 @@ final class RedisReplyContractTest extends TestCase
     #[DataProvider('corruptPayloads')]
     public function testAPayloadThatIsNotExactlyWhatTheAdapterWritesIsAFailureNeverAView(string $payload): void
     {
-        $this->expectOrFail(static fn() => Fixtures::cache(new ScriptedClient([$payload]), 'p:')->get(self::actor(), self::purpose()));
+        $this->expectOrFail(static fn() => Fixtures::cache(new ScriptedClient([['gen', $payload]]), 'p:')->get(self::actor(), self::purpose()));
     }
 
     public function testAnExactPayloadRoundTrips(): void
@@ -97,7 +97,9 @@ final class RedisReplyContractTest extends TestCase
         $view = new FlowView([new \Maatify\Verification\Result\LiveFlow(new \Maatify\Verification\Value\FlowId(7), $at, 2)], true, $at);
         $payload = \Maatify\Verification\Tests\Support\Redis\Inspector::payload('gen', $view);
 
-        self::assertEquals($view, Fixtures::cache(new ScriptedClient([$payload]), 'p:')->get(self::actor(), self::purpose()));
+        self::assertEquals($view, Fixtures::cache(new ScriptedClient([['gen', $payload]]), 'p:')->get(self::actor(), self::purpose()));
+        self::assertNull(Fixtures::cache(new ScriptedClient([['other', $payload]]), 'p:')->get(self::actor(), self::purpose()), 'A valid entry of another generation is a miss.');
+        $this->expectOrFail(static fn() => Fixtures::cache(new ScriptedClient([['other', str_replace('"x":true', '"x":"invalid"', $payload)]]), 'p:')->get(self::actor(), self::purpose()));
     }
 
     // ----- cache: get -------------------------------------------------------------------------------------
@@ -105,9 +107,13 @@ final class RedisReplyContractTest extends TestCase
     public function testGetTreatsNilAsAnOrdinaryMissAndAnUndecodablePayloadAsAFailure(): void
     {
         self::assertNull(Fixtures::cache(new ScriptedClient([null]), 'p:')->get(self::actor(), self::purpose()), 'nil is a miss, not an error');
-        self::assertInstanceOf(FlowView::class, Fixtures::cache(new ScriptedClient([self::view()]), 'p:')->get(self::actor(), self::purpose()));
+        self::assertInstanceOf(FlowView::class, Fixtures::cache(new ScriptedClient([['gen', self::view()]]), 'p:')->get(self::actor(), self::purpose()));
 
-        foreach (['not json', '[]', '{"l":"x"}', '{"g":"x","l":[[1,"bad-date",3]]}', '{"g":"x","l":[["a","2026-01-01T00:00:00.000000",3]]}', '{"g":"x","l":[],"n":"bad"}', 7, ['x']] as $reply) {
+        foreach (['not json', '[]', '{"l":"x"}', '{"g":"x","l":[[1,"bad-date",3]]}', '{"g":"x","l":[["a","2026-01-01T00:00:00.000000",3]]}', '{"g":"x","l":[],"n":"bad"}'] as $payload) {
+            $this->expectOrFail(static fn() => Fixtures::cache(new ScriptedClient([['x', $payload]]), 'p:')->get(self::actor(), self::purpose()));
+        }
+
+        foreach ([7, 'bare string', ['x'], ['x', 7], [1, 'x'], ['a', 'b', 'c']] as $reply) {
             $this->expectOrFail(static fn() => Fixtures::cache(new ScriptedClient([$reply]), 'p:')->get(self::actor(), self::purpose()));
         }
     }

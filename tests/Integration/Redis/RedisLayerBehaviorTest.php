@@ -274,6 +274,26 @@ final class RedisLayerBehaviorTest extends TestCase
         $this->expectFailure(fn() => $cache->get($this->actor, $this->email()), 'a corrupt entry must never be served or taken for a miss');
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('corruptStoredEntries')]
+    public function testACorruptEntryOfAnotherGenerationIsStillAFailureNotAMiss(string $payload): void
+    {
+        $cache = Fixtures::cache($this->redis, $this->prefix);
+        $cache->beginRead($this->actor);
+        // The generation is a different, live one: only a well-formed entry may be a miss for that reason.
+        $this->redis->command('SET', $this->prefix . 'e:' . $this->actor->canonical() . ':email_verification', str_replace('CURRENT', 'a-different-generation', $payload), 'EX', 60);
+
+        $this->expectFailure(fn() => $cache->get($this->actor, $this->email()), 'a corrupt entry is a failure whatever generation it carries');
+    }
+
+    public function testTheExactReportedCaseIsAFailure(): void
+    {
+        $cache = Fixtures::cache($this->redis, $this->prefix);
+        $cache->beginRead($this->actor);
+        $this->redis->command('SET', $this->prefix . 'e:' . $this->actor->canonical() . ':email_verification', '{"g":"old","l":[],"x":"invalid","n":null}', 'EX', 60);
+
+        $this->expectFailure(fn() => $cache->get($this->actor, $this->email()), 'a stale-generation entry with a wrong-typed flag is corrupt, not a miss');
+    }
+
     public function testAValidEntryOfAnotherGenerationIsAnOrdinaryMiss(): void
     {
         $cache = Fixtures::cache($this->redis, $this->prefix);
@@ -565,5 +585,58 @@ final class RedisLayerBehaviorTest extends TestCase
         $this->redis->command('SET', $this->prefix . 'foreign', 'x');
         Fixtures::throttle($this->redis, $this->prefix, $registry, ['complete' => true, 'retired' => [['prefix' => 'old:', 'purposes' => ['email_verification'], 'maxTtlSeconds' => $max]]])->eraseActor($this->actor->type, $this->actor->id);
         self::assertSame(0, $this->redis->command('EXISTS', $key), 'Erasure at the widest bound verifies and deletes.');
+    }
+
+    // ----- writers of one throttle namespace must share their issuance policies (F13-R2-02) --------------
+
+    private function registryWithWindow(int $window, int $allowed): VerificationPolicyRegistry
+    {
+        return new VerificationPolicyRegistry([Policies::email(limits: [$window => $allowed])]);
+    }
+
+    /** Two counts 30 minutes old, as if the long-window instance had written them. */
+    private function seedLongWindowCounts(): void
+    {
+        $time = $this->redis->command('TIME');
+        self::assertIsArray($time);
+        self::assertTrue(is_numeric($time[0] ?? null) && is_numeric($time[1] ?? null));
+        $now = (int) $time[0] * 1000 + intdiv((int) $time[1], 1000);
+        $key = $this->prefix . 't:' . $this->actor->canonical() . ':email_verification';
+        $this->redis->command('ZADD', $key, $now - 1_800_000, 'a', $now - 1_790_000, 'b');
+        $this->redis->command('PEXPIRE', $key, 3_600_000);
+    }
+
+    public function testWritersWithTheSamePoliciesShareTheirCountsAndTheyAreEnforced(): void
+    {
+        $this->seedLongWindowCounts();
+        $first = Fixtures::throttle($this->redis, $this->prefix, $this->registryWithWindow(3600, 2));
+        $second = Fixtures::throttle($this->redis, $this->prefix, $this->registryWithWindow(3600, 2));
+
+        self::assertSame(1800, $this->consume($first, $this->email()), 'the existing counts refuse the call (about half an hour is left)');
+        self::assertSame(1800, $this->consume($second, $this->email()), 'a second writer with the same policy sees the same counts');
+    }
+
+    public function testAWriterWithAShorterWindowPrunesCountsALongerWindowStillNeeds(): void
+    {
+        $this->seedLongWindowCounts();
+        $long = Fixtures::throttle($this->redis, $this->prefix, $this->registryWithWindow(3600, 2));
+        $short = Fixtures::throttle($this->redis, $this->prefix, $this->registryWithWindow(60, 100));
+
+        self::assertNotNull($this->consume($long, $this->email()), 'before: the long window refuses');
+        self::assertNull($this->consume($short, $this->email()), 'a short-window writer prunes everything older than its own widest window...');
+        self::assertNull($this->consume($long, $this->email()), '...so the long-window writer now allows what it had to refuse: the hazard that the documentation forbids (mixed policies on one namespace are unsupported, even with a complete history declaration).');
+    }
+
+    public function testASupportedTransitionRotatesThePrefixAndKeepsTheOldOneErasable(): void
+    {
+        $this->seedLongWindowCounts();
+        $old = $this->prefix;
+        $new = $old . 'next:';
+        $history = ['complete' => true, 'retired' => [['prefix' => $old, 'purposes' => ['email_verification'], 'maxTtlSeconds' => 3600]]];
+        $next = Fixtures::throttle($this->redis, $new, $this->registryWithWindow(60, 100), $history);
+
+        self::assertNull($this->consume($next, $this->email()), 'the new policy starts on a new namespace: the old counts are not carried (a documented loss, never a mixed write)');
+        $next->eraseActor($this->actor->type, $this->actor->id);
+        self::assertSame(0, $this->redis->command('EXISTS', $old . 't:' . $this->actor->canonical() . ':email_verification'), 'the retired namespace is still reached by erasure through the history declaration');
     }
 }

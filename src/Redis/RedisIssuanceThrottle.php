@@ -25,6 +25,12 @@ use Throwable;
  * for the stored score and for every key expiry, whatever the application's clock says. The application's
  * `ClockInterface` stays the source for everything the engine itself decides.
  *
+ * Identical policies: every writer to one throttle namespace (one prefix) must be built from the same issuance
+ * limits. Each call prunes counts older than the widest window of the calling registry, so a writer with a shorter
+ * window deletes counts that a longer-window writer still needs, and the history declaration does not prevent
+ * that (it only governs erasure). A change of limits is a coordinated transition to a new prefix; counts are not
+ * carried over, and a window that is lengthened starts under-counting until it refills.
+ *
  * It is weaker than the ledger-backed default in one known way: Redis memory is volatile, so a restart, an
  * eviction or a rollback of the server's history forgets or reverts counts. Use a dedicated instance with
  * `noeviction` and persistence suited to it; the cooldown ladder, the floor and the guess budget stay in the
