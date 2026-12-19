@@ -18,13 +18,16 @@ final class FlakyClient implements ScriptClientInterface
     public int $attempts = 0;
     public int $delivered = 0;
 
+    /** @var (\Closure(string, list<string>): bool)|null Fails just the calls it answers true for (one operation mid-flow). */
+    public ?\Closure $failWhen = null;
+
     public function __construct(private readonly ScriptClientInterface $inner) {}
 
     public function eval(string $script, array $keys, array $arguments): int|string|array|null
     {
         ++$this->attempts;
 
-        if ($this->down) {
+        if ($this->down || ($this->failWhen !== null && ($this->failWhen)($script, $keys))) {
             throw new RuntimeException('The Redis connection is down.');
         }
 

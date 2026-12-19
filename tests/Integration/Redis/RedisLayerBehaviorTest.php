@@ -639,4 +639,27 @@ final class RedisLayerBehaviorTest extends TestCase
         $next->eraseActor($this->actor->type, $this->actor->id);
         self::assertSame(0, $this->redis->command('EXISTS', $old . 't:' . $this->actor->canonical() . ':email_verification'), 'the retired namespace is still reached by erasure through the history declaration');
     }
+
+    // ----- required command permissions (F13-R3-04) ----------------------------------------------------
+
+    public function testAnAclThatDeniesACommandTheScriptsNeedLeavesAKeyWithoutALifetimeSoSuchAnAclIsUnsupported(): void
+    {
+        $user = 'limited-' . bin2hex(random_bytes(4));
+        $this->redis->command('ACL', 'SETUSER', $user, 'on', '>pw', '~*', '&*', '+@all', '-expire');
+
+        try {
+            $limited = Endpoint::resp();
+            self::assertSame('OK', $limited->command('AUTH', $user, 'pw'));
+            $token = Fixtures::cache($this->redis, $this->prefix)->beginRead($this->actor);
+            $cache = Fixtures::cache($limited, $this->prefix);
+            $failure = Raised::by(fn() => $cache->put($token, $this->email(), new FlowView([], false, null), 60));
+
+            self::assertInstanceOf(VerificationInfrastructureException::class, $failure, 'the denied command surfaces as a failure, never as a success');
+            $index = $this->prefix . 'p:' . $this->actor->canonical();
+            self::assertSame(1, $this->redis->command('EXISTS', $index), 'a Lua script is not rolled back: the index written before the denied EXPIRE stays...');
+            self::assertSame(-1, $this->redis->command('PTTL', $index), '...without a lifetime. The documented precondition (every command the scripts use is permitted) is what bounds every key; a partial ACL is outside the supported configuration.');
+        } finally {
+            $this->redis->command('ACL', 'DELUSER', $user);
+        }
+    }
 }

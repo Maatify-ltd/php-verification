@@ -311,4 +311,14 @@ final class RedisReplyContractTest extends TestCase
         self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history($max + 1))));
         self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history(PHP_INT_MAX))));
     }
+
+    public function testAnOmittedHistoryIsTheLanguagesArgumentCountErrorAndAMalformedOneIsALogicException(): void
+    {
+        $client = new ScriptedClient([]);
+        $registry = Fixtures::registry();
+
+        self::assertInstanceOf(\ArgumentCountError::class, Raised::by(static fn() => (new \ReflectionClass(\Maatify\Verification\Redis\RedisReadCache::class))->newInstance($client, $registry, 'p:')), 'the cache');
+        self::assertInstanceOf(\ArgumentCountError::class, Raised::by(static fn() => (new \ReflectionClass(\Maatify\Verification\Redis\RedisIssuanceThrottle::class))->newInstance($client, $registry, 'p:')), 'the throttle');
+        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::cache($client, 'p:', ['complete' => 'yes', 'retired' => []])));
+    }
 }
