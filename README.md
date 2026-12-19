@@ -36,7 +36,7 @@ A standalone Composer library that issues short-lived one-time codes to a generi
 
 - Issue and verify OTP or token codes, with per-flow attempts, a shared per-scope guess budget and an escalating resend cooldown with a floor.
 - Two ways to consume a code: immediately, or reserved and finalized inside your own database transaction.
-- An eligibility-neutral recovery flow: a subject with an account and one without are indistinguishable to the consumer.
+- An eligibility-neutral recovery flow: for the outcomes the qualification tests exercise (results, views, counters, cooldown, refusals), a subject with an account and one without receive the same answers from the library. Responses, delivery and timing at the Host are the Host's to keep neutral.
 - Invalidation, erasure and a bounded purge of expired rows.
 - An optional read cache for display only (a conformance suite and an in-memory implementation ship; no Redis adapter ships).
 - A single time source (your `ClockInterface`), secrets that never reach logs or serialization, and failures that fail closed.
@@ -79,7 +79,7 @@ Every failure of a verification is an exception from the library's hierarchy (wr
 
 ## Security and Trust Boundaries
 
-A raw code or key never reaches a log, a message or a serialization; comparisons are constant time; the cache and the throttle backend never decide. The Host owns key management, delivery, account-existence decisions, sharing one transaction with `finalizeConsumption`, dropping the cache after its own commits, scheduling the purge and keeping its own responses neutral. See [Security and trust boundaries](VERIFICATION_PACKAGE_REFERENCE.md#security-and-trust-boundaries) and [Qualification and supported platforms](VERIFICATION_PACKAGE_REFERENCE.md#qualification-and-supported-platforms).
+A raw code or key never reaches a log, a message or a serialization; the fingerprint comparison uses `hash_equals` (constant-time equality of the two fingerprints, not a guarantee about the timing of a whole request); the cache and the throttle backend never decide. The Host owns key management, delivery, account-existence decisions, sharing one transaction with `finalizeConsumption`, dropping the cache after its own commits, scheduling the purge and keeping its own responses neutral. See [Security and trust boundaries](VERIFICATION_PACKAGE_REFERENCE.md#security-and-trust-boundaries) and [Qualification and supported platforms](VERIFICATION_PACKAGE_REFERENCE.md#qualification-and-supported-platforms).
 
 ## Examples
 

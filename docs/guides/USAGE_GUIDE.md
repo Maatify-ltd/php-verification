@@ -45,7 +45,7 @@ Catch the library's `VerificationExceptionInterface`; every exception also maps 
 
 ## 2. An eligibility-neutral recovery flow
 
-**Input** a subject you derived (for example an HMAC of the email) used as the actor id, and a policy built with `eligibilityNeutral: true` and `maxReleasesPerWindow: 0`. **Public call** `startFlow()` for every request; call `materialize($flowId)` only when an account exists. **Result** the subject with an account and the subject without one go through the same flow, the same views, attempts, cooldown and refusals; the library keeps no trace of which one has a code. **Boundary** you decide whether an account exists and whether to materialize and send; `releaseIssuance` is refused for this policy, so a failed delivery changes nothing visible. Keep your own responses and timing neutral too: that part is yours.
+**Input** a subject you derived (for example an HMAC of the email) used as the actor id, and a policy built with `eligibilityNeutral: true` and `maxReleasesPerWindow: 0`. **Public call** `startFlow()` for every request; call `materialize($flowId)` only when an account exists. **Result** the subject with an account and the subject without one get the same results from the library in the outcomes the qualification tests exercise: the same flow, views, attempts, cooldown and refusals (internally a code row exists only for the flow you materialized, and nothing the library returns reports it). **Boundary** you decide whether an account exists and whether to materialize and send; `releaseIssuance` is refused for this policy, so a failed delivery changes nothing the library reports. Keep your own responses and timing neutral too: that part is yours.
 
 ## 3. Consume in your own transaction
 

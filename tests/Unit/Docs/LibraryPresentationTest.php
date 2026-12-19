@@ -130,6 +130,28 @@ final class LibraryPresentationTest extends TestCase
         }
     }
 
+    /** F11-R1-03: the security and neutrality statements stay scoped to what the tests prove. */
+    public function testNoDocumentMakesACategoricalConstantTimeOrIndistinguishabilityClaim(): void
+    {
+        foreach (['README.md', 'VERIFICATION_PACKAGE_REFERENCE.md', 'docs/guides/USAGE_GUIDE.md', 'llms.txt'] as $file) {
+            $text = self::read($file);
+
+            foreach ([
+                '/comparisons? (is|are) (compared )?(in )?constant[- ]time/i',
+                '/(is|are) compared in constant time/i',
+                '/are indistinguishable to the consumer/i',
+                '/is not distinguishable from outside/i',
+                '/keeps no trace of which one has a code/i',
+                '/constant[- ]time (request|response|verification)/i',
+            ] as $pattern) {
+                self::assertDoesNotMatchRegularExpression($pattern, $text, $file . ' makes an unscoped claim: ' . $pattern);
+            }
+        }
+
+        self::assertStringContainsString('not a guarantee about the timing of a whole request', self::read('README.md'));
+        self::assertStringContainsString("the Host's to keep neutral", self::read('README.md'));
+    }
+
     public function testTheChangelogIsKeepAChangelogWithoutADatedOrTaggedUnpublishedRelease(): void
     {
         $changelog = self::read('CHANGELOG.md');

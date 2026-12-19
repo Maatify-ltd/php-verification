@@ -8,43 +8,71 @@ declare(strict_types=1);
 //   Public call  verify(..., ConsumeMode::TransactionalConsume), then finalizeConsumption() inside your transaction
 //   Result       a ConsumeReservation, then a CacheInvalidationHandle after your commit
 //   Boundary     your transaction, your effect, and calling releaseConsumption() only after a CONFIRMED rollback
+//
+// The "effect" here is a row in a temporary table on the same connection (a stand-in for your own write, for
+// example setting a password), so the example can show that the effect and the consumption commit or roll back together.
 
 use Maatify\Verification\Enum\ConsumeMode;
+use Maatify\Verification\Result\Issued;
+use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
 
 require __DIR__ . '/bootstrap.php';
 
 $pdo = examplePdo();
 $service = exampleService($pdo, [examplePolicy('email_verification')]);
-$actor = exampleActor();
 $purpose = new VerificationPurpose('email_verification');
+$pdo->exec('CREATE TEMPORARY TABLE example_effect (note VARCHAR(40) NOT NULL) ENGINE=InnoDB');
 
-$issued = $service->issue($actor, $purpose);
-$code = $issued instanceof \Maatify\Verification\Result\Issued ? $issued->code->reveal() : '';
+$effects = static function () use ($pdo): int {
+    $statement = $pdo->query('SELECT COUNT(*) FROM example_effect');
 
-exampleStep('1. verify outside any transaction: the flow is reserved, not consumed yet');
-$reserved = $service->verify($actor, $purpose, $code, mode: ConsumeMode::TransactionalConsume);
-exampleExpect($reserved->isReserved() && $reserved->reservation !== null, 'a reservation was returned');
-$reservation = $reserved->reservation ?? throw new LogicException('No reservation.');
+    return $statement === false ? -1 : (int) $statement->fetchColumn();
+};
 
-exampleStep('2. your transaction: do your effect and finalize together');
+/** A fresh actor with an issued code and a reservation for it. */
+$reserve = static function () use ($service, $purpose): array {
+    $actor = exampleActor();
+    $issued = $service->issue($actor, $purpose);
+    $code = $issued instanceof Issued ? $issued->code->reveal() : '';
+    $reserved = $service->verify($actor, $purpose, $code, mode: ConsumeMode::TransactionalConsume);
+
+    return [$actor, $code, $reserved->reservation ?? throw new LogicException('No reservation.')];
+};
+
+$liveFlows = static fn(ActorKey $actor): int => count($service->inspect($actor, $purpose)->liveFlows);
+
+exampleStep('1. commit: your effect and the consumption become permanent together');
+[$actor, , $reservation] = $reserve();
+exampleExpect($liveFlows($actor) === 1, 'after verify the flow is reserved, not consumed');
 $pdo->beginTransaction();
-// ... your own writes go here, in the same transaction ...
+$pdo->exec("INSERT INTO example_effect (note) VALUES ('password changed')");
 $handle = $service->finalizeConsumption($reservation);
 $pdo->commit();
 $handle->invalidate();
-exampleExpect($service->inspect($actor, $purpose)->liveFlows === [], 'after your commit the flow is consumed');
-
-exampleStep('3. the other path: your effect failed and you CONFIRMED the rollback, so give the code back');
-$other = exampleActor();
-$again = $service->issue($other, $purpose);
-$code2 = $again instanceof \Maatify\Verification\Result\Issued ? $again->code->reveal() : '';
-$second = $service->verify($other, $purpose, $code2, mode: ConsumeMode::TransactionalConsume);
-$pdo->beginTransaction();
-$pdo->rollBack(); // your effect failed: nothing of yours was committed
-exampleExpect($service->releaseConsumption($second->reservation ?? throw new LogicException('No reservation.')), 'the flow is active again');
-exampleExpect(!$service->verify($other, $purpose, $code2)->isReserved(), 'the same code still works, consumed immediately this time');
-$service->eraseActor($other);
-
+exampleExpect($effects() === 1 && $liveFlows($actor) === 0, 'the effect exists and the flow is consumed');
 $service->eraseActor($actor);
+
+exampleStep('2. your effect failed BEFORE finalizing: roll back, confirm it, then give the code back');
+[$actor, $code, $reservation] = $reserve();
+$pdo->beginTransaction();
+$pdo->exec("INSERT INTO example_effect (note) VALUES ('this one fails')");
+$pdo->rollBack();
+exampleExpect($effects() === 1, 'the failed effect left nothing behind');
+exampleExpect($service->releaseConsumption($reservation), 'releaseConsumption restored the flow to active');
+exampleExpect(!$service->verify($actor, $purpose, $code)->isReserved(), 'the same code still works');
+$service->eraseActor($actor);
+
+exampleStep('3. the commit failed AFTER a successful in-transaction finalize: the consumption rolled back with your effect');
+[$actor, $code, $reservation] = $reserve();
+$pdo->beginTransaction();
+$pdo->exec("INSERT INTO example_effect (note) VALUES ('rolled back with the finalize')");
+$service->finalizeConsumption($reservation);
+$pdo->rollBack(); // in real code: the commit threw, and you confirmed the transaction did not commit
+exampleExpect($effects() === 1, 'the effect is gone');
+exampleExpect($liveFlows($actor) === 1, 'the flow was NOT consumed: finalize rolled back with the effect');
+exampleExpect($service->releaseConsumption($reservation), 'after the confirmed rollback releaseConsumption gives the code back');
+exampleExpect(!$service->verify($actor, $purpose, $code)->isReserved(), 'the same code still works');
+$service->eraseActor($actor);
+
 exampleStep('done');

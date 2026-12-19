@@ -6,7 +6,7 @@ declare(strict_types=1);
 //
 //   Input        a subject (for example an HMAC of the email) as the actor id
 //   Public call  startFlow(), materialize() only when an account exists, verify(), inspect()
-//   Result       the same visible behaviour for a subject with and without an account
+//   Result       the same library answers for a subject with and without an account (for the outcomes shown here)
 //   Boundary     the library never learns whether the account exists; you decide whether to call materialize()
 
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
