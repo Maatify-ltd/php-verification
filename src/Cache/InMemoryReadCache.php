@@ -17,7 +17,8 @@ use Maatify\Verification\Value\VerificationPurpose;
  *
  * It is the reference implementation of the contract and the test double of the conformance suite; it shares
  * nothing between processes, so it only helps a long-running worker or a test. Single-threaded PHP makes each
- * method atomic.
+ * method atomic. Memory stays bounded by what is live: every `put` sweeps the entries whose lifetime has passed,
+ * and an invalidation forgets the actor's generation (a token observed before it can never match a later one).
  */
 final class InMemoryReadCache implements VerificationReadCacheInterface
 {
@@ -62,7 +63,9 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
             return false;
         }
 
-        $this->entries[$key][$purpose->value] = [$view, $this->clock->now()->getTimestamp() + $ttlSeconds];
+        $now = $this->clock->now()->getTimestamp();
+        $this->sweep($now);
+        $this->entries[$key][$purpose->value] = [$view, $now + $ttlSeconds];
 
         return true;
     }
@@ -70,8 +73,28 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
     public function invalidateActor(ActorKey $actor): void
     {
         $key = $actor->canonical();
-        $this->generations[$key] = (string) ++$this->counter;
-        unset($this->entries[$key]);
+        unset($this->generations[$key], $this->entries[$key]);
+    }
+
+    /** How many entries are held, expired ones included until the next `put` sweeps them; for diagnostics and tests. */
+    public function entryCount(): int
+    {
+        return array_sum(array_map('count', $this->entries));
+    }
+
+    private function sweep(int $now): void
+    {
+        foreach ($this->entries as $key => $purposes) {
+            foreach ($purposes as $purpose => $entry) {
+                if ($entry[1] <= $now) {
+                    unset($this->entries[$key][$purpose]);
+                }
+            }
+
+            if ($this->entries[$key] === []) {
+                unset($this->entries[$key]);
+            }
+        }
     }
 
     private function generationOf(string $key): string

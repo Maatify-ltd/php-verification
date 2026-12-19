@@ -12,6 +12,7 @@ use Maatify\Verification\Result\FlowView;
 use Maatify\Verification\Testing\ReadCacheConformance;
 use Maatify\Verification\Tests\Support\MutableClock;
 use Maatify\Verification\Value\ActorKey;
+use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 
@@ -34,6 +35,31 @@ final class ReadCacheConformanceTest extends TestCase
                 },
             ),
         );
+    }
+
+    public function testTheInMemoryCacheDoesNotGrowWithExpiredEntriesOrInvalidatedActors(): void
+    {
+        $clock = MutableClock::at('2026-06-01 10:00:00');
+        $cache = new InMemoryReadCache($clock);
+        $view = new FlowView([], false, null);
+        $purpose = new VerificationPurpose('email_verification');
+
+        for ($i = 1; $i <= 200; ++$i) {
+            $actor = new ActorKey(new ActorType('customer'), (string) $i);
+            $cache->put($cache->beginRead($actor), $purpose, $view, 1);
+        }
+
+        self::assertSame(200, $cache->entryCount());
+        $clock->advance('+5 seconds');
+        $actor = new ActorKey(new ActorType('customer'), '1');
+        $cache->put($cache->beginRead($actor), $purpose, $view, 60);
+        self::assertSame(1, $cache->entryCount(), 'Expired entries are swept by the next put.');
+
+        $old = $cache->beginRead($actor);
+        $cache->invalidateActor($actor);
+        self::assertSame(0, $cache->entryCount());
+        self::assertFalse($cache->put($old, $purpose, $view, 60), 'A forgotten generation never matches a later token.');
+        self::assertNotSame($old->generation, $cache->beginRead($actor)->generation);
     }
 
     /** @return iterable<string, array{string, Closure(MutableClock): VerificationReadCacheInterface}> */
