@@ -11,7 +11,6 @@ namespace Maatify\Verification\Tests\Integration\Support;
 
 use Maatify\Verification\Exception\VerificationRateLimitedException;
 use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Tests\Support\MutableClock;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\Redis\RedisIssuanceThrottle;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
@@ -31,7 +30,6 @@ $client = new RespClient($job['host'], $job['port']);
 $client->command('PING');
 $throttle = new RedisIssuanceThrottle(
     $client,
-    MutableClock::at('2026-06-01 10:00:00'),
     new VerificationPolicyRegistry([Policies::email(limits: [3600 => 3])]),
     $job['prefix'],
 );

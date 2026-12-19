@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support\Redis;
 
-use Maatify\SharedCommon\Contracts\ClockInterface;
 use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
@@ -21,20 +20,27 @@ use Throwable;
  * {@see VerificationInfrastructureException}. It applies the same `window => allowed` limits of the policy as the
  * built-in throttle, counted over a sliding window of its own entries.
  *
+ * Time model: the window is measured by the Redis server's own clock (`TIME`, read inside the script) for BOTH the
+ * stored score and the key expiry, so an entry can neither be discarded before it stops counting nor outlive its
+ * window, whatever the application's `ClockInterface` says (a frozen, skewed or jumped application clock cannot
+ * reopen a window). The application clock is deliberately not an input of this throttle; the Redis server is the
+ * time authority of this adapter, and the engine's own decisions (cooldown, expiry) keep using the injected clock.
+ *
  * It is weaker than the ledger-backed default in one known way: Redis memory is volatile, so a restart or an
  * eviction forgets the counts. The cooldown ladder, the floor and the guess budget stay in the database either way.
  */
 final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleInterface
 {
     private const string CONSUME = <<<'LUA'
-        local now = tonumber(ARGV[1])
-        local widest = tonumber(ARGV[2])
-        local pairs_count = tonumber(ARGV[3])
+        local time = redis.call('TIME')
+        local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+        local widest = tonumber(ARGV[1])
+        local pairs_count = tonumber(ARGV[2])
         redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - widest)
         local retry = 0
         for i = 0, pairs_count - 1 do
-            local window = tonumber(ARGV[4 + i * 2])
-            local allowed = tonumber(ARGV[5 + i * 2])
+            local window = tonumber(ARGV[3 + i * 2])
+            local allowed = tonumber(ARGV[4 + i * 2])
             local inside = redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. (now - window), '+inf')
             if #inside >= allowed then
                 local oldest = tonumber(redis.call('ZSCORE', KEYS[1], inside[#inside - allowed + 1]))
@@ -47,9 +53,9 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
         if retry > 0 then
             return retry
         end
-        redis.call('ZADD', KEYS[1], now, ARGV[4 + pairs_count * 2])
+        redis.call('ZADD', KEYS[1], now, ARGV[3 + pairs_count * 2])
         redis.call('PEXPIRE', KEYS[1], widest)
-        redis.call('SADD', KEYS[2], ARGV[5 + pairs_count * 2])
+        redis.call('SADD', KEYS[2], ARGV[4 + pairs_count * 2])
         redis.call('PEXPIRE', KEYS[2], widest)
         return 0
         LUA;
@@ -65,7 +71,6 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
 
     public function __construct(
         private RespClient $client,
-        private ClockInterface $clock,
         private VerificationPolicyRegistry $policies,
         private string $prefix,
     ) {}
@@ -74,8 +79,6 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
     {
         $policy = $this->policies->get($actorType, $purpose);
         $actor = new ActorKey($actorType, $actorId);
-        $now = $this->clock->now();
-        $nowMs = $now->getTimestamp() * 1000 + (int) $now->format('v');
         /** @var list<int> $arguments */
         $arguments = [];
 
@@ -90,7 +93,6 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
             2,
             $this->key($actor, $purpose),
             $this->indexKey($actor),
-            $nowMs,
             max(0, ...array_keys($policy->issuanceLimits)) * 1000,
             count($policy->issuanceLimits),
             ...$arguments,

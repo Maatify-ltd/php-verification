@@ -24,11 +24,35 @@ use RuntimeException;
  *
  * Keys: `g:<actor>` the generation (a random value; its absence is a generation nobody holds), `e:<actor>:<purpose>`
  * an entry, `p:<actor>` the purposes that have an entry. An invalidation deletes all of them, so it leaves nothing
- * keyed by the actor id behind. An entry carries the generation it was stored under, which lets a test prove that no
- * entry survives a generation that is not current.
+ * keyed by the actor id behind. An entry carries the generation it was stored under, and `get` is one script that
+ * serves it only while that generation is the one current right now, so an entry can never outlive its generation.
+ *
+ * Lifetimes: an accepted entry lives at most {@see self::MAX_ENTRY_SECONDS} (a longer one is refused, nothing is
+ * stored), while the generation and the purposes index are renewed to 86400 seconds by every `put`; they therefore
+ * outlive every entry, and an invalidation can always find what it must delete. The engine's own lifetime is capped
+ * at 300 seconds, well inside the limit.
  */
 final class RedisReadCache implements VerificationReadCacheInterface
 {
+    /** The longest entry lifetime accepted; the generation and the index are renewed to 86400 seconds on each put. */
+    public const int MAX_ENTRY_SECONDS = 3600;
+
+    private const string FETCH = <<<'LUA'
+        local generation = redis.call('GET', KEYS[1])
+        if not generation then
+            return false
+        end
+        local raw = redis.call('GET', KEYS[2])
+        if not raw then
+            return false
+        end
+        local ok, decoded = pcall(cjson.decode, raw)
+        if not ok or type(decoded) ~= 'table' or decoded['g'] ~= generation then
+            return false
+        end
+        return raw
+        LUA;
+
     private const string BEGIN = <<<'LUA'
         local g = redis.call('GET', KEYS[1])
         if not g then
@@ -74,14 +98,14 @@ final class RedisReadCache implements VerificationReadCacheInterface
 
     public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView
     {
-        $raw = $this->client->command('GET', $this->entryKey($actor, $purpose));
+        $raw = $this->client->command('EVAL', self::FETCH, 2, $this->generationKey($actor), $this->entryKey($actor, $purpose));
 
         return is_string($raw) ? self::decode($raw) : null;
     }
 
     public function put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool
     {
-        if ($ttlSeconds < 1) {
+        if ($ttlSeconds < 1 || $ttlSeconds > self::MAX_ENTRY_SECONDS) {
             return false;
         }
 

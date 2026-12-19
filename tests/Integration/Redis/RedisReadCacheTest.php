@@ -77,6 +77,63 @@ final class RedisReadCacheTest extends TestCase
         self::assertSame([], $this->client->command('KEYS', $prefix . '*'), 'Erasure treats the cached actor id as personal data.');
     }
 
+    /** F10-R1-02: an entry is served only under the generation that is current right now. */
+    public function testAnEntryWhoseGenerationExpiredIsNeverServed(): void
+    {
+        $prefix = $this->prefix();
+        $cache = new RedisReadCache($this->client, $prefix);
+        $actor = new ActorKey(new ActorType('customer'), '42');
+        $purpose = new VerificationPurpose('email_verification');
+        $cache->put($cache->beginRead($actor), $purpose, new \Maatify\Verification\Result\FlowView([], false, null), 3600);
+        self::assertNotNull($cache->get($actor, $purpose));
+
+        $this->client->command('PEXPIRE', $prefix . 'g:' . $actor->canonical(), 1);
+        usleep(50_000);
+
+        self::assertNull($cache->get($actor, $purpose), 'The generation is gone, so the entry is orphaned and must not be served.');
+        $cache->invalidateActor($actor);
+        self::assertSame([], $this->client->command('KEYS', $prefix . '*'));
+    }
+
+    public function testAnEntryStoredUnderAnotherGenerationIsNeverServed(): void
+    {
+        $prefix = $this->prefix();
+        $cache = new RedisReadCache($this->client, $prefix);
+        $actor = new ActorKey(new ActorType('customer'), '42');
+        $purpose = new VerificationPurpose('email_verification');
+        $cache->beginRead($actor);
+        $leftover = RedisReadCache::encode('an-older-generation', new \Maatify\Verification\Result\FlowView([], false, null));
+        $this->client->command('SET', $prefix . 'e:' . $actor->canonical() . ':' . $purpose->value, $leftover, 'EX', 60);
+
+        self::assertNull($cache->get($actor, $purpose), 'An entry that does not carry the current generation is not served, whatever left it there.');
+    }
+
+    public function testAnEntryLifetimeIsBoundedAndTheGenerationAndIndexOutliveIt(): void
+    {
+        $prefix = $this->prefix();
+        $cache = new RedisReadCache($this->client, $prefix);
+        $actor = new ActorKey(new ActorType('customer'), '42');
+        $purpose = new VerificationPurpose('email_verification');
+        $view = new \Maatify\Verification\Result\FlowView([], false, null);
+
+        self::assertFalse($cache->put($cache->beginRead($actor), $purpose, $view, RedisReadCache::MAX_ENTRY_SECONDS + 1), 'A lifetime beyond what the generation covers is refused.');
+        self::assertNull($cache->get($actor, $purpose));
+        self::assertSame([], $this->client->command('KEYS', $prefix . 'e:*'), 'Nothing was stored.');
+
+        self::assertTrue($cache->put($cache->beginRead($actor), $purpose, $view, RedisReadCache::MAX_ENTRY_SECONDS));
+        $entry = $this->ttlMs($prefix . 'e:' . $actor->canonical() . ':' . $purpose->value);
+
+        self::assertGreaterThan($entry - 5000, $this->ttlMs($prefix . 'g:' . $actor->canonical()), 'The generation outlives the longest entry.');
+        self::assertGreaterThan($entry - 5000, $this->ttlMs($prefix . 'p:' . $actor->canonical()), 'So does the index that lets an invalidation find it.');
+    }
+
+    private function ttlMs(string $key): int
+    {
+        $value = $this->client->command('PTTL', $key);
+
+        return is_int($value) ? $value : -1;
+    }
+
     public function testAnUnreachableRedisThrowsAndNeverReturnsAView(): void
     {
         $dead = new RedisReadCache(new RespClient('127.0.0.1', 1, 0.2), $this->prefix());

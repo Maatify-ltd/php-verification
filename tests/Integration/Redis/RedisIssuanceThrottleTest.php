@@ -43,7 +43,6 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
     {
         return new RedisIssuanceThrottle(
             $client ?? $this->redis,
-            $this->clock,
             new VerificationPolicyRegistry([Policies::email(limits: $window === null ? [3600 => $perWindow] : [$window => $perWindow]), Policies::reset()]),
             $this->prefix,
         );
@@ -60,46 +59,75 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
         }
     }
 
-    public function testItAllowsTheLimitThenRefusesWithTheExactWaitAndAllowsAgainWhenTheWindowPasses(): void
+    /** The window is Redis's own clock, so these tests wait in real time with windows of a couple of seconds. */
+    public function testItAllowsTheLimitThenRefusesWithTheWaitAndAllowsAgainWhenTheWindowReallyPasses(): void
     {
-        $throttle = $this->throttle();
+        $throttle = $this->throttle(perWindow: 2, window: 2);
+        $start = microtime(true);
 
         self::assertNull($this->consume($throttle));
-        $this->clock->advance('+10 minutes');
-        self::assertNull($this->consume($throttle));
-        $this->clock->advance('+10 minutes');
+        usleep(300_000);
         self::assertNull($this->consume($throttle));
 
-        $this->clock->advance('+10 minutes');
-        self::assertSame(1800, $this->consume($throttle), 'The oldest entry leaves the hour 30 minutes from now.');
+        $wait = $this->consume($throttle);
+        self::assertContains($wait, [1, 2], 'The oldest entry leaves about 1.7 seconds from now: reported rounded up.');
 
-        $this->clock->advance('+30 minutes');
-        self::assertNull($this->consume($throttle), 'The oldest entry has left the window.');
-        self::assertSame(600, $this->consume($throttle), 'Now the second one is the oldest inside.');
+        usleep((int) max(0, (2.1 - (microtime(true) - $start)) * 1_000_000));
+        self::assertNull($this->consume($throttle), 'The oldest entry has really left the window.');
+        self::assertNotNull($this->consume($throttle), 'The second one and the new one are inside: the limit holds again.');
     }
 
     public function testARefusedCallConsumesNothingAndALimitIsPerActorAndPurpose(): void
     {
-        $throttle = $this->throttle(perWindow: 1);
+        $throttle = $this->throttle(perWindow: 1, window: 2);
+        $start = microtime(true);
         self::assertNull($this->consume($throttle));
-        $first = $this->consume($throttle);
-        $this->clock->advance('+1 minute');
-        $second = $this->consume($throttle);
+        self::assertNotNull($this->consume($throttle));
+        usleep(400_000);
+        self::assertNotNull($this->consume($throttle));
 
-        self::assertSame(3600, $first);
-        self::assertSame(3540, $second, 'Refusals did not push the window forward.');
         self::assertNull($this->consume($throttle, '43'), 'Another actor has its own window.');
         self::assertNull($this->consume($throttle, '42', 'password_reset'), 'Another purpose has its own window.');
+
+        usleep((int) max(0, (2.1 - (microtime(true) - $start)) * 1_000_000));
+        self::assertNull($this->consume($throttle), 'The refusals were not recorded: the window of the one allowed call is what ended.');
     }
 
-    public function testASubSecondWindowIsHonouredAtMillisecondResolution(): void
+    public function testAMinimalWindowIsHonouredInRealTime(): void
     {
         $throttle = $this->throttle(perWindow: 1, window: 1);
 
         self::assertNull($this->consume($throttle));
         self::assertSame(1, $this->consume($throttle), 'A wait under a second is reported as one second.');
-        $this->clock->advance('+1 second');
+        usleep(1_150_000);
         self::assertNull($this->consume($throttle));
+    }
+
+    /** F10-R1-01 witnesses: whatever the application clock says, the window is Redis's own time. */
+    public function testAnApplicationClockThatJumpsForwardNeverReopensTheWindow(): void
+    {
+        $service = $this->build(throttle: $this->throttle(perWindow: 1));
+
+        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()));
+        $service->invalidateAllFor($this->actor(), $this->email());
+        $this->clock->advance('+3 hours');
+
+        self::assertSame(VerificationRateLimitedException::class, $this->thrown(fn() => $service->startFlow($this->actor(), $this->email())), 'Three application hours are not three Redis hours.');
+    }
+
+    public function testAFrozenOrOffsetApplicationClockNeitherLosesNorKeepsAttempts(): void
+    {
+        $service = $this->build(throttle: $this->throttle(perWindow: 1, window: 2));
+        $this->clock->advance('-90 days');
+
+        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()));
+        $service->invalidateAllFor($this->actor(), $this->email());
+        self::assertSame(VerificationRateLimitedException::class, $this->thrown(fn() => $service->startFlow($this->actor(), $this->email())), 'Frozen far in the past, the attempt still counts.');
+
+        usleep(2_200_000);
+        $this->clock->advance('+2 minutes');
+        self::assertSame(1, $this->tableCount(Tables::LEDGER), 'The refusal created nothing.');
+        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()), 'Two real seconds passed, so the window really reopened.');
     }
 
     public function testAnUnreachableBackendFailsClosed(): void
