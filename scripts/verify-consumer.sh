@@ -87,20 +87,20 @@ JSON
 # the real-client tests), so the harness runs PHP from a scan directory that leaves it out, and consumer.php asserts
 # that the extension really is unloaded and that no Redis client class exists, failing closed otherwise.
 php_without_redis() {
-    local scan filtered
+    local scan filtered file status=0
     scan="$(php --ini | sed -n 's/^Scan for additional .ini files in: *//p')"
     filtered="$(mktemp -d "${TMPDIR:-/tmp}/maatify-php-verification-ini.XXXXXX")"
     if [ -n "$scan" ] && [ "$scan" != "(none)" ] && [ -d "$scan" ]; then
-        local file
         for file in "$scan"/*.ini; do
             [ -e "$file" ] || continue
-            case "$(basename "$file")" in
-                *redis*) continue ;;
-            esac
-            cp "$file" "$filtered/"
+            # Content, not file name: only the line that loads redis is dropped, so a file that loads other
+            # extensions too (PDO, ...) keeps them.
+            grep -viE '^[[:space:]]*(zend_)?extension[[:space:]]*=[[:space:]]*"?([^"[:space:];]*/)?redis(\.so|\.dll)?"?[[:space:]]*(;.*)?$' "$file" > "$filtered/$(basename "$file")" || true
         done
     fi
-    local status=0
+    if [ "${VERIFICATION_CONSUMER_DEBUG_INI:-}" = 1 ] || ! PHP_INI_SCAN_DIR="$filtered" php -r 'exit(extension_loaded("pdo") ? 0 : 1);'; then
+        echo "ini scan dir: ${scan:-none}; filtered copy holds: $(ls "$filtered" | tr '\n' ' ')" >&2
+    fi
     PHP_INI_SCAN_DIR="$filtered" VERIFICATION_CONSUMER_NO_REDIS_CLIENTS=1 php "$@" || status=$?
     rm -rf "$filtered"
     return "$status"

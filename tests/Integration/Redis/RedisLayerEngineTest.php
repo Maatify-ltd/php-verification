@@ -169,7 +169,13 @@ final class RedisLayerEngineTest extends EngineTestCase
 
         self::assertNotSame('', $dump, 'Redis really held data.');
         self::assertInstanceOf(\Maatify\Verification\Result\Issued::class, $issued);
-        self::assertStringNotContainsString($issued->code->reveal(), $dump, 'The code is never stored in Redis.');
+        // The code is six random digits, and the dump holds random hex (generations, run prefix): a bare substring match
+        // would fail by chance (it did, in CI). A stored code would stand alone as a key segment or a value, so it is
+        // looked for as a token bounded by anything that is not a letter or digit.
+        $token = static fn(string $needle): string => '/(?<![0-9A-Za-z])' . preg_quote($needle, '/') . '(?![0-9A-Za-z])/';
+        self::assertSame(1, preg_match($token('574154'), "k:574154\n\"574154\""), 'The matcher finds a stored code as a key segment or a value.');
+        self::assertSame(0, preg_match($token('574154'), 'it:5357415483ae:c'), 'And ignores the same digits inside random hex.');
+        self::assertSame(0, preg_match($token($issued->code->reveal()), $dump), 'The code is never stored in Redis.');
         self::assertStringNotContainsString($issued->code->fingerprint(), $dump, 'Nor its fingerprint.');
         self::assertStringNotContainsString(str_repeat('k', 32), $dump, 'Nor any key material.');
         self::assertStringContainsString('401', $dump, 'The actor id is in the keys: that is exactly why erasure must reach them.');
