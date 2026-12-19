@@ -2,8 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Maatify\Verification\Tests\Support\Redis;
+namespace Maatify\Verification\Redis;
 
+use LogicException;
 use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
@@ -14,23 +15,24 @@ use Maatify\Verification\Value\VerificationPurpose;
 use Throwable;
 
 /**
- * The reference Redis implementation of the issuance throttle contract (design D10, D17). One Lua script decides
- * and consumes in a single step, so two concurrent calls cannot both pass if either exhausts the limit; an allowed
- * call is recorded and never refunded; and a backend that cannot answer fails closed with a
- * {@see VerificationInfrastructureException}. It applies the same `window => allowed` limits of the policy as the
- * built-in throttle, counted over a sliding window of its own entries.
+ * The Redis implementation of the issuance throttle contract (design D10, D17, 3.2 و). One Lua script decides and
+ * consumes in a single step, so two concurrent calls cannot both pass if either exhausts the limit; an allowed
+ * call is recorded and never refunded; and a backend that cannot answer, or answers anything but a documented
+ * reply, fails closed with a {@see VerificationInfrastructureException}. It applies the `window => allowed` limits
+ * of the policy, counted over a sliding window of its own entries.
  *
- * Time model: the window is measured by the Redis server's own clock (`TIME`, read inside the script) for BOTH the
- * stored score and the key expiry, so an entry can neither be discarded before it stops counting nor outlive its
- * window, whatever the application's `ClockInterface` says (a frozen, skewed or jumped application clock cannot
- * reopen a window). The application clock is deliberately not an input of this throttle; the Redis server is the
- * time authority of this adapter, and the engine's own decisions (cooldown, expiry) keep using the injected clock.
+ * Time: the Redis server's own clock (`TIME`, read inside the script) is the only time authority of this adapter,
+ * for the stored score and for every key expiry, whatever the application's clock says. The application's
+ * `ClockInterface` stays the source for everything the engine itself decides.
  *
- * It is weaker than the ledger-backed default in one known way: Redis memory is volatile, so a restart or an
- * eviction forgets the counts. The cooldown ladder, the floor and the guess budget stay in the database either way.
+ * It is weaker than the ledger-backed default in one known way: Redis memory is volatile, so a restart, an
+ * eviction or a rollback of the server's history forgets or reverts counts. Use a dedicated instance with
+ * `noeviction` and persistence suited to it; the cooldown ladder, the floor and the guess budget stay in the
+ * database either way. Every key has a lifetime; the purposes index never expires before any key it points to.
  */
 final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleInterface
 {
+    /** Replies: `0` allowed, a positive integer the wait in milliseconds. */
     private const string CONSUME = <<<'LUA'
         local time = redis.call('TIME')
         local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
@@ -56,24 +58,31 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
         redis.call('ZADD', KEYS[1], now, ARGV[3 + pairs_count * 2])
         redis.call('PEXPIRE', KEYS[1], widest)
         redis.call('SADD', KEYS[2], ARGV[4 + pairs_count * 2])
-        redis.call('PEXPIRE', KEYS[2], widest)
+        if redis.call('PTTL', KEYS[2]) < widest then
+            redis.call('PEXPIRE', KEYS[2], widest)
+        end
         return 0
         LUA;
 
-    private const string ERASE = <<<'LUA'
-        local purposes = redis.call('SMEMBERS', KEYS[1])
-        for _, purpose in ipairs(purposes) do
-            redis.call('DEL', ARGV[1] .. purpose)
-        end
-        redis.call('DEL', KEYS[1])
-        return 1
-        LUA;
+    private ErasureScope $history;
 
+    /**
+     * @param array<mixed> $history The mandatory declaration of key history, see {@see ErasureScope::fromArray()}.
+     *
+     * @throws LogicException When the prefix is empty or the history declaration is missing a part or malformed.
+     */
     public function __construct(
-        private RespClient $client,
+        private ScriptClientInterface $client,
         private VerificationPolicyRegistry $policies,
         private string $prefix,
-    ) {}
+        array $history,
+    ) {
+        if ($prefix === '') {
+            throw new LogicException('The Redis key prefix must not be empty.');
+        }
+
+        $this->history = ErasureScope::fromArray($history);
+    }
 
     public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
     {
@@ -87,26 +96,23 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
             $arguments[] = $allowed;
         }
 
-        $command = [
-            'EVAL',
-            self::CONSUME,
-            2,
-            $this->key($actor, $purpose),
-            $this->indexKey($actor),
-            max(0, ...array_keys($policy->issuanceLimits)) * 1000,
-            count($policy->issuanceLimits),
-            ...$arguments,
-            bin2hex(random_bytes(8)),
-            $purpose->value,
-        ];
-
         try {
-            $retryMs = $this->client->command(...$command);
+            $retryMs = $this->client->eval(
+                self::CONSUME,
+                [$this->key($actor, $purpose), $this->indexKey($actor)],
+                [
+                    max(0, ...array_keys($policy->issuanceLimits)) * 1000,
+                    count($policy->issuanceLimits),
+                    ...$arguments,
+                    bin2hex(random_bytes(8)),
+                    $purpose->value,
+                ],
+            );
         } catch (Throwable $exception) {
             throw new VerificationInfrastructureException('The issuance throttle backend cannot answer.', previous: $exception);
         }
 
-        if (!is_int($retryMs)) {
+        if (!is_int($retryMs) || $retryMs < 0) {
             throw new VerificationInfrastructureException('The issuance throttle backend returned an unexpected answer.');
         }
 
@@ -118,12 +124,24 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
     public function eraseActor(ActorType $actorType, string $actorId): void
     {
         $actor = new ActorKey($actorType, $actorId);
+        $widest = 1;
 
-        try {
-            $this->client->command('EVAL', self::ERASE, 1, $this->indexKey($actor), $this->prefix . 't:' . $actor->canonical() . ':');
-        } catch (Throwable $exception) {
-            throw new VerificationInfrastructureException('The issuance throttle backend could not erase the actor.', previous: $exception);
+        foreach ($this->policies->all() as $policy) {
+            if ($policy->actorType->value === $actorType->value) {
+                $widest = max($widest, ...array_keys($policy->issuanceLimits));
+            }
         }
+
+        $this->history->erase(
+            $this->client,
+            $actor,
+            $this->prefix,
+            'ti:',
+            't:',
+            '',
+            ErasureScope::registryPurposes($this->policies, $actor),
+            $widest,
+        );
     }
 
     private function key(ActorKey $actor, VerificationPurpose $purpose): string

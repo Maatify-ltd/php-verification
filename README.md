@@ -38,7 +38,7 @@ A standalone Composer library that issues short-lived one-time codes to a generi
 - Two ways to consume a code: immediately, or reserved and finalized inside your own database transaction.
 - An eligibility-neutral recovery flow: for the outcomes the qualification tests exercise (results, views, counters, cooldown, refusals), a subject with an account and one without receive the same answers from the library. Responses, delivery and timing at the Host are the Host's to keep neutral.
 - Invalidation, erasure and a bounded purge of expired rows.
-- An optional read cache for display only (a conformance suite and an in-memory implementation ship; no Redis adapter ships).
+- An optional read cache for display only (a conformance suite and an in-memory implementation ship), and an optional Redis layer (a read cache, an issuance throttle and two thin client bridges) that is dormant unless you wire it in.
 - A single time source (your `ClockInterface`), secrets that never reach logs or serialization, and failures that fail closed.
 
 ## Requirements
@@ -46,6 +46,7 @@ A standalone Composer library that issues short-lived one-time codes to a generi
 - PHP `^8.4` with `ext-pdo` and `ext-pdo_mysql`. Verified minors: 8.4 (lowest and latest dependencies), 8.5 and 8.6.
 - MariaDB 11.4. It is the only qualified database; MySQL, other MariaDB versions and other engines are not supported.
 - Installed with Composer: `maatify/exceptions`, `maatify/php-persistence`, `maatify/shared-common` and `psr/log`.
+- Optional: `ext-redis` or `predis/predis` only if you use the Redis layer; the package does not require either.
 - You provide a PDO connection in exception mode, HMAC master keys (at least 32 random bytes, versioned), a clock, and the schema applied from `schema/001_verification_tables.sql`.
 
 ## Installation

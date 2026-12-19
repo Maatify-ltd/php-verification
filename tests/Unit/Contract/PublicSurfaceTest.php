@@ -8,6 +8,7 @@ use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
+use Maatify\Verification\Redis\ScriptClientInterface;
 use Maatify\Verification\VerificationServiceInterface;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
@@ -121,6 +122,23 @@ final class PublicSurfaceTest extends TestCase
             'invalidateActor' => 'invalidateActor(ActorKey $actor): void',
             'put' => 'put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool',
         ], self::signatures(VerificationReadCacheInterface::class));
+    }
+
+    /** The one port of the optional Redis layer (design 3.2): a single method, nothing else is asked of a client. */
+    public function testTheRedisScriptClientPort(): void
+    {
+        $methods = (new ReflectionClass(ScriptClientInterface::class))->getMethods();
+
+        self::assertCount(1, $methods);
+        self::assertSame('eval', $methods[0]->getName());
+        self::assertSame(['script' => 'string', 'keys' => 'array', 'arguments' => 'array'], array_combine(
+            array_map(static fn(ReflectionParameter $p): string => $p->getName(), $methods[0]->getParameters()),
+            array_map(static fn(ReflectionParameter $p): string => (string) $p->getType(), $methods[0]->getParameters()),
+        ));
+        $return = (string) $methods[0]->getReturnType();
+        $parts = explode('|', $return);
+        sort($parts);
+        self::assertSame(['array', 'int', 'null', 'string'], $parts, 'The reply is nil, an integer, a string or a list, nothing else.');
     }
 
     public function testTheKeyProviderContract(): void

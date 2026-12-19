@@ -12,7 +12,7 @@ namespace Maatify\Verification\Tests\Integration\Support;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
 use Maatify\Verification\Policy\VerificationPolicyRegistry;
 use Maatify\Verification\Tests\Support\Policies;
-use Maatify\Verification\Tests\Support\Redis\RedisIssuanceThrottle;
+use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
@@ -28,10 +28,10 @@ if (!is_array($job) || !is_string($job['host'] ?? null) || !is_int($job['port'] 
 
 $client = new RespClient($job['host'], $job['port']);
 $client->command('PING');
-$throttle = new RedisIssuanceThrottle(
+$throttle = Fixtures::throttle(
     $client,
-    new VerificationPolicyRegistry([Policies::email(limits: [3600 => 3])]),
     $job['prefix'],
+    new VerificationPolicyRegistry([Policies::email(limits: [3600 => 3])]),
 );
 
 touch($job['gate'] . '/ready-' . getmypid());

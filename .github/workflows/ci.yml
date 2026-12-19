@@ -29,7 +29,7 @@ concurrency:
 
 env:
   COMPOSER_NO_INTERACTION: "1"
-  PHP_EXTENSIONS: pdo, pdo_mysql, mbstring, xml, dom, xmlwriter, tokenizer, phar, openssl, curl
+  PHP_EXTENSIONS: pdo, pdo_mysql, mbstring, xml, dom, xmlwriter, tokenizer, phar, openssl, curl, redis
 
 jobs:
   quality:

@@ -9,7 +9,10 @@ use Maatify\Verification\Testing\ReadCacheConformance;
 use Maatify\Verification\Tests\Support\Pipes;
 use Maatify\Verification\Tests\Support\ProcessRunner;
 use Maatify\Verification\Tests\Support\Redis\RacyRedisReadCache;
-use Maatify\Verification\Tests\Support\Redis\RedisReadCache;
+use Maatify\Verification\Redis\RedisReadCache;
+use Maatify\Verification\Tests\Support\Redis\Fixtures;
+use Maatify\Verification\Tests\Support\Redis\Inspector;
+use Maatify\Verification\Tests\Support\Redis\RespScriptClient;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\ActorType;
@@ -41,7 +44,7 @@ final class RedisReadCacheTest extends TestCase
         self::assertSame(
             [],
             ReadCacheConformance::failures(
-                fn(): VerificationReadCacheInterface => new RedisReadCache(RespClient::fromEnvironment(), $this->prefix()),
+                fn(): VerificationReadCacheInterface => Fixtures::cache(RespClient::fromEnvironment(), $this->prefix()),
                 static function (int $seconds): void {
                     sleep($seconds);
                 },
@@ -52,7 +55,7 @@ final class RedisReadCacheTest extends TestCase
     public function testThePutIsOneRedisCommand(): void
     {
         $client = RespClient::fromEnvironment();
-        $cache = new RedisReadCache($client, $this->prefix());
+        $cache = Fixtures::cache($client, $this->prefix());
         $actor = new ActorKey(new ActorType('customer'), '42');
         $token = $cache->beginRead($actor);
         $before = $client->commands;
@@ -65,7 +68,7 @@ final class RedisReadCacheTest extends TestCase
     public function testAnInvalidationLeavesNothingKeyedByTheActorBehind(): void
     {
         $prefix = $this->prefix();
-        $cache = new RedisReadCache($this->client, $prefix);
+        $cache = Fixtures::cache($this->client, $prefix);
         $actor = new ActorKey(new ActorType('customer'), '42');
         $view = new \Maatify\Verification\Result\FlowView([], false, null);
         $cache->put($cache->beginRead($actor), new VerificationPurpose('email_verification'), $view, 60);
@@ -81,7 +84,7 @@ final class RedisReadCacheTest extends TestCase
     public function testAnEntryWhoseGenerationExpiredIsNeverServed(): void
     {
         $prefix = $this->prefix();
-        $cache = new RedisReadCache($this->client, $prefix);
+        $cache = Fixtures::cache($this->client, $prefix);
         $actor = new ActorKey(new ActorType('customer'), '42');
         $purpose = new VerificationPurpose('email_verification');
         $cache->put($cache->beginRead($actor), $purpose, new \Maatify\Verification\Result\FlowView([], false, null), 3600);
@@ -98,11 +101,11 @@ final class RedisReadCacheTest extends TestCase
     public function testAnEntryStoredUnderAnotherGenerationIsNeverServed(): void
     {
         $prefix = $this->prefix();
-        $cache = new RedisReadCache($this->client, $prefix);
+        $cache = Fixtures::cache($this->client, $prefix);
         $actor = new ActorKey(new ActorType('customer'), '42');
         $purpose = new VerificationPurpose('email_verification');
         $cache->beginRead($actor);
-        $leftover = RedisReadCache::encode('an-older-generation', new \Maatify\Verification\Result\FlowView([], false, null));
+        $leftover = Inspector::payload('an-older-generation', new \Maatify\Verification\Result\FlowView([], false, null));
         $this->client->command('SET', $prefix . 'e:' . $actor->canonical() . ':' . $purpose->value, $leftover, 'EX', 60);
 
         self::assertNull($cache->get($actor, $purpose), 'An entry that does not carry the current generation is not served, whatever left it there.');
@@ -111,7 +114,7 @@ final class RedisReadCacheTest extends TestCase
     public function testAnEntryLifetimeIsBoundedAndTheGenerationAndIndexOutliveIt(): void
     {
         $prefix = $this->prefix();
-        $cache = new RedisReadCache($this->client, $prefix);
+        $cache = Fixtures::cache($this->client, $prefix);
         $actor = new ActorKey(new ActorType('customer'), '42');
         $purpose = new VerificationPurpose('email_verification');
         $view = new \Maatify\Verification\Result\FlowView([], false, null);
@@ -136,7 +139,7 @@ final class RedisReadCacheTest extends TestCase
 
     public function testAnUnreachableRedisThrowsAndNeverReturnsAView(): void
     {
-        $dead = new RedisReadCache(new RespClient('127.0.0.1', 1, 0.2), $this->prefix());
+        $dead = Fixtures::cache(new RespClient('127.0.0.1', 1, 0.2), $this->prefix());
         $actor = new ActorKey(new ActorType('customer'), '42');
         $threw = 0;
 
@@ -156,7 +159,7 @@ final class RedisReadCacheTest extends TestCase
     }
 
     /** Whether any entry of the actor was stored under a generation that is not the current one. */
-    private function staleEntries(RedisReadCache $cache, ActorKey $actor, int $purposes): int
+    private function staleEntries(Inspector $cache, ActorKey $actor, int $purposes): int
     {
         $stale = 0;
         $current = $cache->currentGeneration($actor);
@@ -198,11 +201,10 @@ final class RedisReadCacheTest extends TestCase
                 self::assertSame(0, proc_close($process), 'A child failed: ' . $error);
             }
 
-            $cache = new RedisReadCache($this->client, $prefix);
-            self::assertSame(0, $this->staleEntries($cache, $actor, 1500), 'Round ' . $round . ': an entry outlived its generation.');
+            self::assertSame(0, $this->staleEntries(new Inspector($this->client, $prefix), $actor, 1500), 'Round ' . $round . ': an entry outlived its generation.');
 
             for ($i = 0; $i < 1500; ++$i) {
-                $entries += $cache->entryGeneration($actor, new VerificationPurpose('purpose_' . $i)) === null ? 0 : 1;
+                $entries += (new Inspector($this->client, $prefix))->entryGeneration($actor, new VerificationPurpose('purpose_' . $i)) === null ? 0 : 1;
             }
         }
 
@@ -212,7 +214,7 @@ final class RedisReadCacheTest extends TestCase
     public function testTheInvariantCatchesANonAtomicAdapterWhenAnInvalidationLandsBetweenItsCheckAndItsSet(): void
     {
         $prefix = $this->prefix();
-        $real = new RedisReadCache($this->client, $prefix);
+        $real = Fixtures::cache($this->client, $prefix);
         $actor = new ActorKey(new ActorType('customer'), '42');
         $racy = new RacyRedisReadCache(
             RespClient::fromEnvironment(),
@@ -226,20 +228,21 @@ final class RedisReadCacheTest extends TestCase
         $stored = $racy->put($token, new VerificationPurpose('purpose_0'), new \Maatify\Verification\Result\FlowView([], false, null), 60);
 
         self::assertTrue($stored, 'The non-atomic adapter accepted a put whose generation had already moved.');
-        self::assertSame(1, $this->staleEntries($real, $actor, 1), 'The invariant sees the stale entry.');
+        self::assertSame(1, $this->staleEntries(new Inspector($this->client, $prefix), $actor, 1), 'The invariant sees the stale entry.');
 
-        $atomic = new RedisReadCache($this->client, $this->prefix());
+        $atomicPrefix = $this->prefix();
+        $atomic = Fixtures::cache($this->client, $atomicPrefix);
         $stale = $atomic->beginRead($actor);
         $atomic->invalidateActor($actor);
         self::assertFalse($atomic->put($stale, new VerificationPurpose('purpose_0'), new \Maatify\Verification\Result\FlowView([], false, null), 60));
-        self::assertSame(0, $this->staleEntries($atomic, $actor, 1), 'The atomic adapter refuses the same interleaving.');
+        self::assertSame(0, $this->staleEntries(new Inspector($this->client, $atomicPrefix), $actor, 1), 'The atomic adapter refuses the same interleaving.');
     }
 
     public function testAProcessSeesAnotherProcessesEntry(): void
     {
         $prefix = $this->prefix();
-        $a = new RedisReadCache(RespClient::fromEnvironment(), $prefix);
-        $b = new RedisReadCache(RespClient::fromEnvironment(), $prefix);
+        $a = Fixtures::cache(RespClient::fromEnvironment(), $prefix);
+        $b = Fixtures::cache(RespClient::fromEnvironment(), $prefix);
         $actor = new ActorKey(new ActorType('customer'), '42');
         $purpose = new VerificationPurpose('email_verification');
 

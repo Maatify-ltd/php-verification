@@ -44,6 +44,7 @@ final class ClockSourceTest extends TestCase
             "\$d = new \\DateTimeImmutable('now');",
             '$t = microtime(true);',
             '$t = hrtime(true);',
+            "local now = os.time()",
         ] as $line) {
             self::assertMatchesRegularExpression('~' . str_replace('~', '\~', self::FORBIDDEN) . '~i', $line, $line);
         }
@@ -56,6 +57,23 @@ final class ClockSourceTest extends TestCase
         ] as $line) {
             self::assertDoesNotMatchRegularExpression('~' . str_replace('~', '\~', self::FORBIDDEN) . '~i', $line, $line);
         }
+    }
+
+    /**
+     * The one sanctioned second clock (design 3.2 ز): the throttle script reads the Redis server's `TIME`, so its
+     * window is judged by one clock inside one atomic script. No other file of the layer may read it.
+     */
+    public function testOnlyTheThrottleScriptReadsTheRedisServerClock(): void
+    {
+        $files = [];
+
+        foreach (glob(dirname(__DIR__, 3) . '/src/Redis/{,Client/}*.php', GLOB_BRACE) ?: [] as $file) {
+            if (preg_match("~redis\.call\(\s*'TIME'~", (string) file_get_contents($file)) === 1) {
+                $files[] = basename($file);
+            }
+        }
+
+        self::assertSame(['RedisIssuanceThrottle.php'], $files);
     }
 
     /** @return list<string> */
