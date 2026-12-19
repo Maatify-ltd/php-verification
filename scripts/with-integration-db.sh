@@ -80,7 +80,7 @@ if [ -n "${VERIFICATION_INTEGRATION_NETWORK_CONTAINER:-}" ]; then
         exit 70
     fi
     compose_override=$(mktemp)
-    printf 'services:\n  database:\n    network_mode: "container:%s"\n    ports: !reset []\n' "$container_id" > "$compose_override"
+    printf 'services:\n  database:\n    network_mode: "container:%s"\n    ports: !reset []\n  redis:\n    network_mode: "container:%s"\n    ports: !reset []\n' "$container_id" "$container_id" > "$compose_override"
     compose+=(--file "$compose_override")
 fi
 
@@ -136,6 +136,15 @@ fi
 host="${endpoint%:*}"
 port="${endpoint##*:}"
 export VERIFICATION_INTEGRATION_DB_DSN="mysql:host=${host};port=${port};dbname=verification_integration;charset=utf8mb4"
+
+# The disposable Redis shares the run: same project, same teardown, same loopback or private namespace.
+if [ -n "$compose_override" ]; then
+    redis_endpoint=127.0.0.1:6379
+else
+    redis_endpoint="$("${compose[@]}" port redis 6379)"
+fi
+export VERIFICATION_INTEGRATION_REDIS_HOST="${redis_endpoint%:*}"
+export VERIFICATION_INTEGRATION_REDIS_PORT="${redis_endpoint##*:}"
 
 cd "$root"
 "$@"

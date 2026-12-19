@@ -101,6 +101,9 @@ final class CoreVerificationService implements VerificationServiceInterface
     /** The longest reservation a consumer may configure, in seconds. */
     public const int MAX_RESERVATION_SECONDS = 3600;
 
+    /** The longest lifetime of a cached `inspect` view a consumer may configure, in seconds. */
+    public const int MAX_READ_CACHE_TTL_SECONDS = 300;
+
     private const int ERASE_BATCH = 100;
 
     /** Consecutive batches that deleted nothing because the rows were locked elsewhere, before erasure reports `Failed`. */
@@ -113,6 +116,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     private readonly CodeFingerprinter $fingerprinter;
     private readonly IssuanceThrottleInterface $throttle;
     private readonly LoggerInterface $logger;
+    private readonly ?ReadCacheAccess $readCache;
 
     /**
      * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`.
@@ -124,6 +128,10 @@ final class CoreVerificationService implements VerificationServiceInterface
      *                                by `php-persistence`, and a value outside the range is refused by it.
      * @param int $consumeReservationSeconds How long a `TransactionalConsume` reservation lasts, 1 to
      *                                       {@see self::MAX_RESERVATION_SECONDS}; never beyond the flow's own expiry.
+     * @param int $readCacheTtlSeconds The ceiling on how long a cached `inspect` view may be served, 1 to
+     *                                 {@see self::MAX_READ_CACHE_TTL_SECONDS}; a flow that expired or a start time that
+     *                                 passed in the meantime is read against the clock, not from the entry. Unused
+     *                                 without a cache.
      *
      * @throws LogicException When `$pdo` is not in `PDO::ERRMODE_EXCEPTION` or the reservation length is out of range.
      * @throws InvalidTransactionConfigurationException When `$maxDeadlockRetries` is outside 0 to 3.
@@ -138,11 +146,16 @@ final class CoreVerificationService implements VerificationServiceInterface
         int $maxDeadlockRetries = 2,
         private readonly ?VerificationReadCacheInterface $cache = null,
         private readonly int $consumeReservationSeconds = 30,
+        int $readCacheTtlSeconds = 30,
     ) {
         Connection::requireExceptionMode($pdo);
 
         if ($consumeReservationSeconds < 1 || $consumeReservationSeconds > self::MAX_RESERVATION_SECONDS) {
             throw new LogicException('The reservation length must be between 1 and ' . self::MAX_RESERVATION_SECONDS . ' seconds.');
+        }
+
+        if ($readCacheTtlSeconds < 1 || $readCacheTtlSeconds > self::MAX_READ_CACHE_TTL_SECONDS) {
+            throw new LogicException('The read cache lifetime must be between 1 and ' . self::MAX_READ_CACHE_TTL_SECONDS . ' seconds.');
         }
 
         $this->scopes = new ScopeRepository($pdo);
@@ -152,6 +165,7 @@ final class CoreVerificationService implements VerificationServiceInterface
         $this->fingerprinter = new CodeFingerprinter($keys);
         $this->throttle = $throttle ?? new TableBackedIssuanceThrottle($pdo, $clock, $policies);
         $this->logger = $logger ?? new NullLogger();
+        $this->readCache = $cache === null ? null : new ReadCacheAccess($cache, $this->logger, $readCacheTtlSeconds);
     }
 
     /**
@@ -172,11 +186,15 @@ final class CoreVerificationService implements VerificationServiceInterface
             $this->callExternalThrottle($actor, $purpose);
         }
 
-        $outcome = $this->transact(
-            $ownership,
-            'startFlow',
-            fn(): StartOutcome => $this->start($actor, $purpose, $policy, $mode),
-        );
+        try {
+            $outcome = $this->transact(
+                $ownership,
+                'startFlow',
+                fn(): StartOutcome => $this->start($actor, $purpose, $policy, $mode),
+            );
+        } finally {
+            $this->afterLibraryWrite($ownership, $actor, 'startFlow');
+        }
 
         return $outcome instanceof StartOutcome ? $outcome : throw new LogicException('Unexpected start outcome.');
     }
@@ -190,11 +208,15 @@ final class CoreVerificationService implements VerificationServiceInterface
     {
         $this->assertOwnership(TransactionOwnership::Library);
 
-        $result = $this->transact(
-            TransactionOwnership::Library,
-            'materialize',
-            fn(): IssuedCode|Throwable => $this->materializeUnderLock($flowId),
-        );
+        try {
+            $result = $this->transact(
+                TransactionOwnership::Library,
+                'materialize',
+                fn(): IssuedCode|Throwable => $this->materializeUnderLock($flowId),
+            );
+        } finally {
+            $this->afterFlowWrite($flowId->value, 'materialize');
+        }
 
         if ($result instanceof Throwable) {
             throw $result;
@@ -244,11 +266,15 @@ final class CoreVerificationService implements VerificationServiceInterface
         $policy = $this->policies->get($actor->type, $purpose);
         $this->assertOwnership(TransactionOwnership::Library);
 
-        $result = $this->transact(
-            TransactionOwnership::Library,
-            'verify',
-            fn(): VerificationSuccess|Throwable => $this->verifyUnderLock($actor, $purpose, $policy, $code, $flowId, $mode),
-        );
+        try {
+            $result = $this->transact(
+                TransactionOwnership::Library,
+                'verify',
+                fn(): VerificationSuccess|Throwable => $this->verifyUnderLock($actor, $purpose, $policy, $code, $flowId, $mode),
+            );
+        } finally {
+            $this->afterLibraryWrite(TransactionOwnership::Library, $actor, 'verify');
+        }
 
         if ($result instanceof Throwable) {
             throw $result;
@@ -262,8 +288,9 @@ final class CoreVerificationService implements VerificationServiceInterface
      *
      * @throws VerificationInfrastructureException When storage fails.
      *
-     * Without a read cache (a later stage) `Cached` is served from the database, which the contract allows: a
-     * cached view may only lag, never differ in kind.
+     * `Cached` is served from the optional read cache when one is configured and the entry is there; on a miss, a
+     * failure or without a cache it is the database read, which the contract allows: a cached view may only lag,
+     * never differ in kind. Nothing but `inspect` reads the cache.
      */
     public function inspect(
         ActorKey $actor,
@@ -272,6 +299,27 @@ final class CoreVerificationService implements VerificationServiceInterface
     ): FlowView {
         $policy = $this->policies->get($actor->type, $purpose);
 
+        if ($consistency !== ReadConsistency::Cached || $this->readCache === null) {
+            return $this->inspectFresh($actor, $purpose, $policy);
+        }
+
+        $hit = $this->readCache->lookup($actor, $purpose, $this->clock->now());
+
+        if ($hit !== null) {
+            return $hit;
+        }
+
+        // The generation is observed before the database is read, so an invalidation that lands during the read
+        // makes the put below refuse the view and the entry is never refilled with a state older than the write.
+        $token = $this->readCache->begin($actor);
+        $view = $this->inspectFresh($actor, $purpose, $policy);
+        $this->readCache->store($token, $purpose, $view);
+
+        return $view;
+    }
+
+    private function inspectFresh(ActorKey $actor, VerificationPurpose $purpose, VerificationPolicy $policy): FlowView
+    {
         try {
             $now = $this->clock->now();
             $scope = $this->scopes->find($actor, $purpose);
@@ -319,11 +367,17 @@ final class CoreVerificationService implements VerificationServiceInterface
     ): bool {
         $this->assertOwnership($ownership);
 
-        $result = $this->transact(
-            $ownership,
-            'releaseIssuance',
-            fn(): bool|Throwable => $this->releaseUnderLock($issued),
-        );
+        try {
+            $result = $this->transact(
+                $ownership,
+                'releaseIssuance',
+                fn(): bool|Throwable => $this->releaseUnderLock($issued),
+            );
+        } finally {
+            if ($ownership === TransactionOwnership::Library) {
+                $this->afterFlowWrite($issued->flowId->value, 'releaseIssuance');
+            }
+        }
 
         if ($result instanceof Throwable) {
             throw $result;
@@ -489,19 +543,23 @@ final class CoreVerificationService implements VerificationServiceInterface
     ): bool {
         $this->assertOwnership(TransactionOwnership::Library);
 
-        $restored = $this->transact(
-            TransactionOwnership::Library,
-            'releaseConsumption',
-            function () use ($reservation): bool {
-                // Skip a row another transaction holds: a consumer that ran `finalize` and has not ended its
-                // transaction holds it, and the answer then is "not restored", without waiting.
-                if ($this->flows->findForUpdateSkipLocked($reservation->flowId->value) === null) {
-                    return false;
-                }
+        try {
+            $restored = $this->transact(
+                TransactionOwnership::Library,
+                'releaseConsumption',
+                function () use ($reservation): bool {
+                    // Skip a row another transaction holds: a consumer that ran `finalize` and has not ended its
+                    // transaction holds it, and the answer then is "not restored", without waiting.
+                    if ($this->flows->findForUpdateSkipLocked($reservation->flowId->value) === null) {
+                        return false;
+                    }
 
-                return $this->flows->restore($reservation->flowId->value, $reservation->token(), $this->clock->now());
-            },
-        );
+                    return $this->flows->restore($reservation->flowId->value, $reservation->token(), $this->clock->now());
+                },
+            );
+        } finally {
+            $this->afterFlowWrite($reservation->flowId->value, 'releaseConsumption');
+        }
 
         return $restored === true;
     }
@@ -653,6 +711,41 @@ final class CoreVerificationService implements VerificationServiceInterface
         }
 
         return [$deleted, $cursor, $candidates, $remaining];
+    }
+
+    /**
+     * Drops the actor's cached views after a write the library committed itself (design D17): in a `finally`, so a
+     * commit whose outcome is unknown is covered too. With `Consumer` ownership the consumer's commit is not the
+     * library's to see, so the consumer drops the views itself.
+     */
+    private function afterLibraryWrite(TransactionOwnership $ownership, ActorKey $actor, string $operation): void
+    {
+        if ($this->cache !== null && $ownership === TransactionOwnership::Library) {
+            $this->dropCache($actor, $operation);
+        }
+    }
+
+    /** The same drop for an operation that knows the flow and not the actor; the owner is one plain read. */
+    private function afterFlowWrite(int $flowId, string $operation): void
+    {
+        if ($this->cache === null) {
+            return;
+        }
+
+        try {
+            $owner = $this->flows->ownerOf($flowId);
+        } catch (Throwable $exception) {
+            $this->logger->warning('Could not find the actor of a flow to drop its cached views; the cache lifetime bounds the staleness.', [
+                'operation' => $operation,
+                'exception' => $exception::class,
+            ]);
+
+            return;
+        }
+
+        if ($owner !== null) {
+            $this->dropCache(new ActorKey(new ActorType($owner[0]), $owner[1]), $operation);
+        }
     }
 
     private function dropCache(ActorKey $actor, string $operation): ErasureStatus
@@ -1030,6 +1123,8 @@ final class CoreVerificationService implements VerificationServiceInterface
                 'exception' => $exception::class,
             ]);
         }
+
+        $this->afterFlowWrite($flowId->value, 'issue');
     }
 
     private function callExternalThrottle(ActorKey $actor, VerificationPurpose $purpose): void
