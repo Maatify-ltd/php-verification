@@ -31,7 +31,7 @@ final class RedisReadCacheTest extends TestCase
     protected function setUp(): void
     {
         $this->client = RespClient::fromEnvironment();
-        $this->client->command('FLUSHALL');
+        $this->client->flushAll();
     }
 
     private function prefix(): string

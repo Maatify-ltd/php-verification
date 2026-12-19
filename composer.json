@@ -81,6 +81,7 @@
         "verify:php-floor": "@php scripts/verify-php-floor.php"
     },
     "config": {
+        "process-timeout": 1500,
         "optimize-autoloader": true,
         "sort-packages": true,
         "platform": {

@@ -26,7 +26,7 @@ if (!is_array($job) || !is_string($job['host'] ?? null) || !is_int($job['port'] 
     throw new \InvalidArgumentException('Malformed job.');
 }
 
-$client = new RespClient($job['host'], $job['port']);
+$client = RespClient::connectProven($job['host'], $job['port'], (string) getenv('VERIFICATION_INTEGRATION_RUN_TOKEN'));
 $client->command('PING');
 $throttle = Fixtures::throttle(
     $client,

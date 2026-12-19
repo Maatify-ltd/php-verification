@@ -36,7 +36,7 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
     {
         parent::setUp();
         $this->redis = RespClient::fromEnvironment();
-        $this->redis->command('FLUSHALL');
+        $this->redis->flushAll();
         $this->prefix = 'it:' . bin2hex(random_bytes(6)) . ':';
     }
 

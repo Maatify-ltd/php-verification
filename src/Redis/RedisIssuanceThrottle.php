@@ -32,8 +32,24 @@ use Throwable;
  */
 final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleInterface
 {
-    /** Replies: `0` allowed, a positive integer the wait in milliseconds. */
+    /** The widest issuance window the adapter accepts, in seconds (see {@see ErasureScope::MAX_BOUND_SECONDS}). */
+    public const int MAX_WINDOW_SECONDS = ErasureScope::MAX_BOUND_SECONDS;
+
+    /** The most issuances one window may allow: each is a member of a sorted set. */
+    public const int MAX_ALLOWED = 1_000_000;
+
+    /**
+     * Replies: `0` allowed, a positive integer the wait in milliseconds. A wrong-typed key is refused before the first
+     * write: a Lua script is isolated, not rolled back, so an error after a write would leave a count (or a key
+     * without a lifetime) behind.
+     */
     private const string CONSUME = <<<'LUA'
+        if redis.call('TYPE', KEYS[1])['ok'] ~= 'none' and redis.call('TYPE', KEYS[1])['ok'] ~= 'zset' then
+            return redis.error_reply('WRONGTYPE the throttle key holds another type')
+        end
+        if redis.call('TYPE', KEYS[2])['ok'] ~= 'none' and redis.call('TYPE', KEYS[2])['ok'] ~= 'set' then
+            return redis.error_reply('WRONGTYPE the throttle index holds another type')
+        end
         local time = redis.call('TIME')
         local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
         local widest = tonumber(ARGV[1])
@@ -69,7 +85,10 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
     /**
      * @param array<mixed> $history The mandatory declaration of key history, see {@see ErasureScope::fromArray()}.
      *
-     * @throws LogicException When the prefix is empty or the history declaration is missing a part or malformed.
+     * @throws LogicException When the prefix is empty, the history declaration is missing a part or malformed, or a
+     *                        policy of the registry has an issuance window above {@see self::MAX_WINDOW_SECONDS} or a
+     *                        limit above {@see self::MAX_ALLOWED} (the core policy accepts them; this adapter cannot
+     *                        represent them exactly).
      */
     public function __construct(
         private ScriptClientInterface $client,
@@ -79,6 +98,14 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
     ) {
         if ($prefix === '') {
             throw new LogicException('The Redis key prefix must not be empty.');
+        }
+
+        foreach ($policies->all() as $policy) {
+            foreach ($policy->issuanceLimits as $window => $allowed) {
+                if ($window < 1 || $window > self::MAX_WINDOW_SECONDS || $allowed < 1 || $allowed > self::MAX_ALLOWED) {
+                    throw new LogicException('An issuance limit of the Redis throttle needs a window of 1 to ' . self::MAX_WINDOW_SECONDS . ' seconds and 1 to ' . self::MAX_ALLOWED . ' allowed.');
+                }
+            }
         }
 
         $this->history = ErasureScope::fromArray($history);

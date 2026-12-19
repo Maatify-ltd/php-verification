@@ -35,7 +35,7 @@ final class RedisClientBridgesTest extends TestCase
     protected function setUp(): void
     {
         $this->redis = Endpoint::resp();
-        $this->redis->command('FLUSHALL');
+        $this->redis->flushAll();
     }
 
     private function prefix(): string
@@ -172,7 +172,9 @@ final class RedisClientBridgesTest extends TestCase
         $closed = Endpoint::phpRedis();
         $closed->close();
 
-        $unsafe = ['prefix' => $prefixed, 'serializer' => $serialized, 'read timeout' => $noRead, 'connect timeout' => $noConnect, 'not connected' => $closed];
+        $manyRetries = Endpoint::phpRedis();
+        $manyRetries->setOption(\Redis::OPT_MAX_RETRIES, PhpRedisScriptClient::MAX_RETRIES + 1);
+        $unsafe = ['retries beyond the tested range' => $manyRetries, 'prefix' => $prefixed, 'serializer' => $serialized, 'read timeout' => $noRead, 'connect timeout' => $noConnect, 'not connected' => $closed];
 
         if ($compressed !== null) {
             $unsafe['compression'] = $compressed; // Only when this build of ext-redis has a compression algorithm.
@@ -190,8 +192,13 @@ final class RedisClientBridgesTest extends TestCase
         $node = ['host' => Endpoint::host(), 'port' => Endpoint::port()];
         $unsafe = [
             'prefix' => new Client($node + ['timeout' => 2.0], ['prefix' => 'x:']),
-            'connect timeout' => new Client($node + ['timeout' => 0.0]),
-            'read timeout' => new Client($node + ['timeout' => 2.0, 'read_write_timeout' => -1]),
+            'connect timeout' => new Client($node + ['timeout' => 0.0, 'read_write_timeout' => 2.0]),
+            'no connect timeout set' => new Client($node + ['read_write_timeout' => 2.0]),
+            'no read timeout set' => new Client($node + ['timeout' => 2.0]),
+            'a non-numeric read timeout' => new Client($node + ['timeout' => 2.0, 'read_write_timeout' => 'soon']),
+            'an infinite read timeout' => new Client($node + ['timeout' => 2.0, 'read_write_timeout' => INF]),
+            'a negative read timeout' => new Client($node + ['timeout' => 2.0, 'read_write_timeout' => -1]),
+            'a zero read timeout' => new Client($node + ['timeout' => 2.0, 'read_write_timeout' => 0]),
             'cluster' => new Client([$node], ['cluster' => 'redis']),
             'replication' => new Client([$node], ['replication' => 'predis']),
         ];
@@ -250,15 +257,16 @@ final class RedisClientBridgesTest extends TestCase
 
     public function testAScriptThatRanButWhoseReplyWasLostIsNeverRunAgainByTheRealClients(): void
     {
-        foreach (['phpredis', 'predis'] as $name) {
+        foreach (['phpredis' => 10, 'phpredis, no retries' => 0, 'phpredis, one retry' => 1, 'phpredis, the tested maximum' => PhpRedisScriptClient::MAX_RETRIES, 'predis' => 0] as $name => $retries) {
             [$process, $port] = $this->startProxy();
 
             try {
                 $this->redis->command('DEL', 'ambiguous');
 
-                if ($name === 'phpredis') {
+                if (str_starts_with($name, 'phpredis')) {
                     $redis = new \Redis();
                     $redis->connect('127.0.0.1', $port, 2.0, null, 0, 2.0);
+                    $redis->setOption(\Redis::OPT_MAX_RETRIES, $retries);
                     $client = new PhpRedisScriptClient($redis);
                 } else {
                     $client = new PredisScriptClient(new Client(['host' => '127.0.0.1', 'port' => $port, 'timeout' => 2.0, 'read_write_timeout' => 2.0]));

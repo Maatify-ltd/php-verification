@@ -320,6 +320,12 @@ try {
 // The optional Redis layer is dormant (design 3.2): this consumer installed production dependencies only, so no
 // Redis client library is present, and every class of the layer must still load, be consumable from outside, and
 // refuse to be built without its client object.
+if (getenv('VERIFICATION_CONSUMER_NO_REDIS_CLIENTS') === '1') {
+    if (extension_loaded('redis') || class_exists(\Redis::class, false)) {
+        refuse('ext-redis is still loaded; the harness must run without it (remove it from the PHP ini of this step)');
+    }
+    echo 'ok   ext-redis is not loaded in this consumer' . PHP_EOL;
+}
 check(!class_exists(\Predis\Client::class), 'no Predis in a production install: the layer is optional');
 foreach ([
     \Maatify\Verification\Redis\ScriptClientInterface::class,

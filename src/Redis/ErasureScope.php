@@ -20,6 +20,13 @@ use Throwable;
 final readonly class ErasureScope
 {
     /**
+     * The largest lifetime, in seconds, an adapter key or a declared retired bound may carry: 31 days. The scripts
+     * compare lifetimes in milliseconds as Lua numbers (doubles), exact far beyond this, and PHP multiplies in
+     * integers, so no value accepted here can overflow or lose precision.
+     */
+    public const int MAX_BOUND_SECONDS = 2_678_400;
+
+    /**
      * Deletes every key of one actor under every group (prefix, purposes), then verifies that nothing is left and
      * that every key found had a lifetime inside the group's bound (no lifetime, or a longer one, means the
      * attestation is inconsistent). ARGV: actor, index segment, entry segment, fixed segment (may be empty),
@@ -110,9 +117,9 @@ final readonly class ErasureScope
                 || array_diff(array_keys($entry), ['prefix', 'purposes', 'maxTtlSeconds']) !== []
                 || !is_string($entry['prefix'] ?? null) || $entry['prefix'] === ''
                 || !is_array($entry['purposes'] ?? null) || !array_is_list($entry['purposes'])
-                || !is_int($entry['maxTtlSeconds'] ?? null) || $entry['maxTtlSeconds'] < 1
+                || !is_int($entry['maxTtlSeconds'] ?? null) || $entry['maxTtlSeconds'] < 1 || $entry['maxTtlSeconds'] > self::MAX_BOUND_SECONDS
             ) {
-                throw new LogicException('Each retired entry needs a non-empty prefix, a list of purposes and a positive maxTtlSeconds.');
+                throw new LogicException('Each retired entry needs a non-empty prefix, a list of purposes and a maxTtlSeconds from 1 to ' . self::MAX_BOUND_SECONDS . '.');
             }
 
             $purposes = [];

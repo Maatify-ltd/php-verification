@@ -79,7 +79,31 @@ JSON
     composer install --no-dev --no-interaction --no-progress --prefer-dist
     composer check-platform-reqs --no-dev
     composer audit --no-dev --no-interaction --abandoned=fail
-    php consumer.php
+    php_without_redis consumer.php
+}
+
+# The consumer must work with NEITHER ext-redis NOR Predis (the layer is optional). Predis is a dev dependency and the
+# install above is --no-dev, so it is absent. ext-redis may be loaded in the PHP running this gate (CI loads it for
+# the real-client tests), so the harness runs PHP from a scan directory that leaves it out, and consumer.php asserts
+# that the extension really is unloaded and that no Redis client class exists, failing closed otherwise.
+php_without_redis() {
+    local scan filtered
+    scan="$(php --ini | sed -n 's/^Scan for additional .ini files in: *//p')"
+    filtered="$(mktemp -d "${TMPDIR:-/tmp}/maatify-php-verification-ini.XXXXXX")"
+    if [ -n "$scan" ] && [ "$scan" != "(none)" ] && [ -d "$scan" ]; then
+        local file
+        for file in "$scan"/*.ini; do
+            [ -e "$file" ] || continue
+            case "$(basename "$file")" in
+                *redis*) continue ;;
+            esac
+            cp "$file" "$filtered/"
+        done
+    fi
+    local status=0
+    PHP_INI_SCAN_DIR="$filtered" VERIFICATION_CONSUMER_NO_REDIS_CLIENTS=1 php "$@" || status=$?
+    rm -rf "$filtered"
+    return "$status"
 }
 
 run_once() {

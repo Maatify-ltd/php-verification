@@ -31,7 +31,7 @@ final class RedisLayerEngineTest extends EngineTestCase
     {
         parent::setUp();
         $this->redis = Endpoint::resp();
-        $this->redis->command('FLUSHALL');
+        $this->redis->flushAll();
         $this->prefix = 'it:' . bin2hex(random_bytes(6)) . ':';
     }
 
@@ -106,6 +106,44 @@ final class RedisLayerEngineTest extends EngineTestCase
         self::assertFalse($unproven->isComplete());
     }
 
+    public function testACorruptRedisEntryIsLoggedAndTheDatabaseAnswersTheSameView(): void
+    {
+        $logger = new class extends \Psr\Log\AbstractLogger {
+            /** @var list<string> */
+            public array $warnings = [];
+
+            /** @param array<mixed> $context */
+            public function log(mixed $level, string|\Stringable $message, array $context = []): void
+            {
+                if ($level === 'warning') {
+                    $this->warnings[] = (string) $message;
+                }
+            }
+        };
+        $cache = Fixtures::cache($this->redis, $this->prefix . 'c:');
+        $service = $this->build(cache: $cache, logger: $logger);
+        $actor = $this->actor('501');
+        $service->startFlow($actor, $this->email());
+        $fresh = $service->inspect($actor, $this->email(), ReadConsistency::Fresh);
+        $service->inspect($actor, $this->email(), ReadConsistency::Cached);
+
+        $keys = $this->redis->command('KEYS', $this->prefix . 'c:e:*');
+        self::assertIsArray($keys);
+        self::assertNotSame([], $keys);
+
+        foreach ($keys as $key) {
+            self::assertIsString($key);
+            $stored = $this->redis->command('GET', $key);
+            self::assertIsString($stored);
+            $this->redis->command('SET', $key, str_replace('"x":false', '"x":"corrupt"', $stored), 'EX', 60);
+        }
+
+        $served = $service->inspect($actor, $this->email(), ReadConsistency::Cached);
+
+        self::assertEquals($fresh, $served, 'The view comes from the database, equal to the fresh one.');
+        self::assertNotSame([], $logger->warnings, 'The corrupt entry was logged as a cache failure, not served and not silently missed.');
+    }
+
     public function testAFlushCostsOnlyTheRedisCountsAndTheLadderStaysInTheDatabase(): void
     {
         $service = $this->build(throttle: Fixtures::throttle($this->redis, $this->prefix . 't:'), cache: Fixtures::cache($this->redis, $this->prefix . 'c:'));
@@ -113,7 +151,7 @@ final class RedisLayerEngineTest extends EngineTestCase
         self::assertInstanceOf(Started::class, $service->startFlow($actor, $this->email()));
         $service->invalidateAllFor($actor, $this->email());
 
-        $this->redis->command('FLUSHALL');
+        $this->redis->flushAll();
 
         $again = $service->startFlow($actor, $this->email());
         self::assertInstanceOf(CooldownActive::class, $again, 'The cooldown ladder lives in the database and survives a Redis flush.');

@@ -38,7 +38,7 @@ final class RedisLayerBehaviorTest extends TestCase
     protected function setUp(): void
     {
         $this->redis = Endpoint::resp();
-        $this->redis->command('FLUSHALL');
+        $this->redis->flushAll();
         $this->prefix = 'it:' . bin2hex(random_bytes(6)) . ':';
         $this->actor = new ActorKey(new ActorType('customer'), '42');
     }
@@ -47,7 +47,7 @@ final class RedisLayerBehaviorTest extends TestCase
     {
         $this->redis->command('CONFIG', 'SET', 'maxmemory', '0');
         $this->redis->command('CONFIG', 'SET', 'maxmemory-policy', 'noeviction');
-        $this->redis->command('FLUSHALL');
+        $this->redis->flushAll();
     }
 
     private function email(): VerificationPurpose
@@ -248,7 +248,40 @@ final class RedisLayerBehaviorTest extends TestCase
         Fixtures::cache($this->redis, $this->prefix)->invalidateActor($this->actor);
 
         self::assertSame('g', $other->command('GET', $key), 'One EVAL cannot cross databases: the operator must establish completion there separately.');
-        $other->command('FLUSHALL');
+        $other->command('DEL', $key);
+    }
+
+    // ----- corrupt data is a failure, a valid entry of another generation is an ordinary miss -------------
+
+    /** @return iterable<string, array{string}> */
+    public static function corruptStoredEntries(): iterable
+    {
+        yield 'not json' => ['{{{'];
+        yield 'no generation' => ['{"l":[],"x":false,"n":null}'];
+        yield 'a numeric generation' => ['{"g":7,"l":[],"x":false,"n":null}'];
+        yield 'a wrong-typed exhausted flag' => ['{"g":"CURRENT","l":[],"x":"yes","n":null}'];
+        yield 'an invalid date' => ['{"g":"CURRENT","l":[[1,"2026-02-31T00:00:00.000000",1]],"x":false,"n":null}'];
+        yield 'flows that are not a list' => ['{"g":"CURRENT","l":{"a":1},"x":false,"n":null}'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('corruptStoredEntries')]
+    public function testACorruptStoredEntryIsAnInfrastructureFailureOnARealServer(string $payload): void
+    {
+        $cache = Fixtures::cache($this->redis, $this->prefix);
+        $token = $cache->beginRead($this->actor);
+        $this->redis->command('SET', $this->prefix . 'e:' . $this->actor->canonical() . ':email_verification', str_replace('CURRENT', $token->generation, $payload), 'EX', 60);
+
+        $this->expectFailure(fn() => $cache->get($this->actor, $this->email()), 'a corrupt entry must never be served or taken for a miss');
+    }
+
+    public function testAValidEntryOfAnotherGenerationIsAnOrdinaryMiss(): void
+    {
+        $cache = Fixtures::cache($this->redis, $this->prefix);
+        $token = $cache->beginRead($this->actor);
+        $this->redis->command('SET', $this->prefix . 'e:' . $this->actor->canonical() . ':email_verification', Inspector::payload('another-generation', new FlowView([], false, null)), 'EX', 60);
+
+        self::assertNull($cache->get($this->actor, $this->email()), 'A well-formed entry of a stale generation is just a miss.');
+        self::assertNotSame('another-generation', $token->generation);
     }
 
     // ----- rollback of the server's history (3.2 د) -----------------------------------------------------
@@ -287,7 +320,7 @@ final class RedisLayerBehaviorTest extends TestCase
         $cache = Fixtures::cache($this->redis, $this->prefix);
         $cache->put($cache->beginRead($this->actor), $this->email(), new FlowView([], false, null), 60);
 
-        $this->redis->command('FLUSHALL');
+        $this->redis->flushAll();
 
         self::assertNull($cache->get($this->actor, $this->email()));
         self::assertNotSame('', $cache->beginRead($this->actor)->generation, 'A fresh generation is issued and the cache refills from the database.');
@@ -335,7 +368,7 @@ final class RedisLayerBehaviorTest extends TestCase
         self::assertNull($this->consume($throttle, $this->email()));
         self::assertNotNull($this->consume($throttle, $this->email()));
 
-        $this->redis->command('FLUSHALL');
+        $this->redis->flushAll();
 
         self::assertNull($this->consume($throttle, $this->email()), 'The counts are volatile (documented): the limit is weaker here, nowhere stricter.');
     }
@@ -384,14 +417,14 @@ final class RedisLayerBehaviorTest extends TestCase
     }
 
     /**
-     * Measured on the target server (Redis 7.4): once a script has issued a write command, Redis lets it finish even
-     * above `maxmemory`, so the consuming script keeps recording while a plain write is refused. The throttle
-     * therefore neither loses a count nor invents a failure on a full server; what Redis does refuse surfaces as a
-     * failure of the call, which fails closed (the unit tests of the reply table).
+     * Measured on Redis 7.4: above `maxmemory` with `noeviction`, a plain write is refused, and whether a script that
+     * has not yet written is refused depends on the server's state when the EVAL starts. The adapter's contract does
+     * not depend on that: every call either fails (an infrastructure failure, nothing recorded) or succeeds with its
+     * count recorded. Both outcomes are asserted against what is actually stored.
      */
-    public function testOnAFullServerWithNoEvictionThePlainWritesAreRefusedAndTheThrottleKeepsCounting(): void
+    public function testOnAFullServerAPlainWriteIsRefusedAndEveryThrottleCallEitherFailsWithNothingRecordedOrIsRecorded(): void
     {
-        $throttle = Fixtures::throttle($this->redis, $this->prefix, new VerificationPolicyRegistry([Policies::email(limits: [3600 => 2]), Policies::reset()]));
+        $throttle = Fixtures::throttle($this->redis, $this->prefix, new VerificationPolicyRegistry([Policies::email(limits: [3600 => 50]), Policies::reset()]));
         $this->redis->command('CONFIG', 'SET', 'maxmemory-policy', 'noeviction');
         $this->fillUntilFull();
         $this->redis->command('CONFIG', 'SET', 'maxmemory', (string) ($this->usedMemory() - 1000));
@@ -400,8 +433,137 @@ final class RedisLayerBehaviorTest extends TestCase
         self::assertNotNull($refused, 'A plain write on a full server must be refused.');
         self::assertStringContainsString('OOM', $refused->getMessage());
 
+        $key = $this->prefix . 't:' . $this->actor->canonical() . ':email_verification';
+        $failed = 0;
+        $recorded = 0;
+
+        for ($call = 0; $call < 6; ++$call) {
+            $before = $this->redis->command('ZCARD', $key);
+            $outcome = Raised::by(fn() => $this->consume($throttle, $this->email()));
+            $after = $this->redis->command('ZCARD', $key);
+
+            if ($outcome === null) {
+                ++$recorded;
+                self::assertSame(is_int($before) ? $before + 1 : -1, $after, 'A call that succeeded recorded its count.');
+            } else {
+                ++$failed;
+                self::assertInstanceOf(VerificationInfrastructureException::class, $outcome, 'A refused script is a closed failure.');
+                self::assertSame($before, $after, 'A call that failed recorded nothing.');
+            }
+        }
+
+        self::assertSame(6, $failed + $recorded);
+    }
+
+    /**
+     * The deterministic cases, with a server that refuses every write (`maxmemory` of one byte, `noeviction`).
+     * Measured on 7.4: a script is refused for memory only at its first write command, and a command flagged as a
+     * write (even `ZREMRANGEBYSCORE` on a missing key) counts as that first write. So a script that opens with a
+     * plain `SET` (the cache store) gets the server's OOM error, and one that opens with a sorted-set trim (the
+     * throttle) is allowed to finish. Both are asserted against what is stored: no success without a record, no
+     * record behind a failure.
+     */
+    public function testWhenTheServerRefusesAScriptsFirstWriteTheCacheStoreFailsClosedAndNothingIsStored(): void
+    {
+        $cache = Fixtures::cache($this->redis, $this->prefix);
+        $token = $cache->beginRead($this->actor);
+        $entry = $this->prefix . 'e:' . $this->actor->canonical() . ':email_verification';
+        $this->redis->command('CONFIG', 'SET', 'maxmemory-policy', 'noeviction');
+        $this->redis->command('CONFIG', 'SET', 'maxmemory', '1');
+
+        $outcome = Raised::by(fn() => $cache->put($token, $this->email(), new FlowView([], false, null), 60));
+
+        $this->redis->command('CONFIG', 'SET', 'maxmemory', '0');
+        self::assertInstanceOf(VerificationInfrastructureException::class, $outcome, 'A store the server refuses for memory is a failure, never a refusal or a success.');
+        $previous = $outcome->getPrevious();
+        self::assertNotNull($previous);
+        self::assertStringContainsString('OOM', $previous->getMessage(), 'It is the server\'s own OOM reply.');
+        self::assertSame(0, $this->redis->command('EXISTS', $entry), 'Nothing was stored.');
+        self::assertSame(0, $this->redis->command('EXISTS', $this->prefix . 'p:' . $this->actor->canonical()), 'No index was created for it.');
+        self::assertTrue($cache->put($token, $this->email(), new FlowView([], false, null), 60), 'With memory back the same store succeeds.');
+    }
+
+    public function testEveryClientRaisesTheServersOomReplyForAScriptWhoseFirstWriteIsRefused(): void
+    {
+        $this->redis->command('CONFIG', 'SET', 'maxmemory-policy', 'noeviction');
+        $this->redis->command('CONFIG', 'SET', 'maxmemory', '1');
+
+        try {
+            foreach (Endpoint::clients() as $name => $client) {
+                $outcome = Raised::by(static fn() => $client->eval('return redis.call("SET", KEYS[1], "x")', ['oom-probe'], []));
+
+                self::assertNotNull($outcome, $name . ' must raise the OOM error, not return a value.');
+                self::assertStringContainsString('OOM', $outcome->getMessage() . ($outcome->getPrevious()?->getMessage() ?? ''), $name);
+            }
+        } finally {
+            $this->redis->command('CONFIG', 'SET', 'maxmemory', '0');
+        }
+
+        self::assertSame(0, $this->redis->command('EXISTS', 'oom-probe'));
+    }
+
+    public function testTheThrottleOnARefusingServerIsRecordedSoASuccessAlwaysHasItsCount(): void
+    {
+        $throttle = Fixtures::throttle($this->redis, $this->prefix, new VerificationPolicyRegistry([Policies::email(limits: [3600 => 2]), Policies::reset()]));
+        $key = $this->prefix . 't:' . $this->actor->canonical() . ':email_verification';
+        $this->redis->command('CONFIG', 'SET', 'maxmemory-policy', 'noeviction');
+        $this->redis->command('CONFIG', 'SET', 'maxmemory', '1');
+
+        $first = $this->consume($throttle, $this->email());
+        $second = $this->consume($throttle, $this->email());
+        $third = $this->consume($throttle, $this->email());
+        $this->redis->command('CONFIG', 'SET', 'maxmemory', '0');
+
+        self::assertNull($first);
+        self::assertNull($second);
+        self::assertNotNull($third, 'The limit still holds: the allowed calls were counted.');
+        self::assertSame(2, $this->redis->command('ZCARD', $key), 'Every success has its count.');
+    }
+
+    /** A script error after a write would leave state behind (Lua is isolated, not rolled back): types are checked first. */
+    public function testAWrongTypedKeyFailsBeforeAnyWriteSoNothingIsLeftBehind(): void
+    {
+        $throttle = Fixtures::throttle($this->redis, $this->prefix);
+        $index = $this->prefix . 'ti:' . $this->actor->canonical();
+        $zset = $this->prefix . 't:' . $this->actor->canonical() . ':email_verification';
+        $this->redis->command('SET', $index, 'not a set');
+
+        $this->expectFailure(fn() => $this->consume($throttle, $this->email()), 'the index key holds a string');
+        self::assertSame(0, $this->redis->command('EXISTS', $zset), 'The count was not recorded, so no key exists without its index.');
+        self::assertSame(-1, $this->redis->command('TTL', $index), 'The foreign key was not touched.');
+
+        $this->redis->command('DEL', $index);
+        $this->redis->command('SET', $zset, 'not a zset');
+        $this->expectFailure(fn() => $this->consume($throttle, $this->email()), 'the count key holds a string');
+        self::assertSame(0, $this->redis->command('EXISTS', $index), 'No index was created for a failed call.');
+
+        $cache = Fixtures::cache($this->redis, $this->prefix);
+        $token = $cache->beginRead($this->actor);
+        $this->redis->command('SET', $this->prefix . 'p:' . $this->actor->canonical(), 'not a set');
+        $this->expectFailure(fn() => $cache->put($token, $this->email(), new FlowView([], false, null), 60), 'the purposes index holds a string');
+        self::assertSame(0, $this->redis->command('EXISTS', $this->prefix . 'e:' . $this->actor->canonical() . ':email_verification'), 'The entry was not stored.');
+    }
+
+    public function testTheWidestAcceptedWindowKeepsExactLifetimesAndTheIndexOutlivesIt(): void
+    {
+        $max = RedisIssuanceThrottle::MAX_WINDOW_SECONDS;
+        $registry = new VerificationPolicyRegistry([Policies::email(limits: [$max => 2]), Policies::reset()]);
+        $throttle = Fixtures::throttle($this->redis, $this->prefix, $registry);
+
         self::assertNull($this->consume($throttle, $this->email()));
-        self::assertNull($this->consume($throttle, $this->email()));
-        self::assertNotNull($this->consume($throttle, $this->email()), 'The counts were recorded, so the limit still holds on a full server.');
+
+        $key = $this->prefix . 't:' . $this->actor->canonical() . ':email_verification';
+        $index = $this->prefix . 'ti:' . $this->actor->canonical();
+        $ttl = $this->redis->command('PTTL', $key);
+        $indexTtl = $this->redis->command('PTTL', $index);
+        self::assertIsInt($ttl);
+        self::assertIsInt($indexTtl);
+        self::assertGreaterThan($max * 1000 - 5000, $ttl);
+        self::assertLessThanOrEqual($max * 1000, $ttl);
+        self::assertGreaterThanOrEqual($ttl - 1000, $indexTtl, 'The index never expires before the key it points to.');
+
+        $this->redis->command('SET', $this->prefix . 'foreign', 'x');
+        Fixtures::throttle($this->redis, $this->prefix, $registry, ['complete' => true, 'retired' => [['prefix' => 'old:', 'purposes' => ['email_verification'], 'maxTtlSeconds' => $max]]])->eraseActor($this->actor->type, $this->actor->id);
+        self::assertSame(0, $this->redis->command('EXISTS', $key), 'Erasure at the widest bound verifies and deletes.');
     }
 }

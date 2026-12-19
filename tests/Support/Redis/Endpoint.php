@@ -21,25 +21,17 @@ final class Endpoint
 
     public static function host(): string
     {
-        $host = getenv('VERIFICATION_INTEGRATION_REDIS_HOST');
-
-        return is_string($host) && $host !== '' ? $host : throw new RuntimeException('The Redis endpoint is not set. Run the Integration suite through `composer test:integration`.');
+        return RespClient::endpoint()[0];
     }
 
     public static function port(): int
     {
-        $port = getenv('VERIFICATION_INTEGRATION_REDIS_PORT');
-
-        return is_string($port) && $port !== '' ? (int) $port : throw new RuntimeException('The Redis endpoint is not set. Run the Integration suite through `composer test:integration`.');
+        return RespClient::endpoint()[1];
     }
 
-    /** The disposable endpoint only: loopback, and the instance the orchestration started. */
+    /** The disposable endpoint only: loopback, and proven by this run's marker before any command but the proof. */
     public static function resp(): RespClient
     {
-        if (!in_array(self::host(), ['127.0.0.1', 'localhost', '::1'], true)) {
-            throw new RuntimeException('Refusing a Redis endpoint that is not the disposable loopback one.');
-        }
-
         return RespClient::fromEnvironment();
     }
 

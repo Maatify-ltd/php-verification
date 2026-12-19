@@ -46,8 +46,16 @@ final readonly class PredisScriptClient implements ScriptClientInterface
         foreach (['timeout', 'read_write_timeout'] as $name) {
             $value = self::parameter($parameters, $name);
 
-            if ($value !== null && (is_scalar($value) ? (float) $value : 0.0) <= 0.0) {
-                throw new LogicException('The connection timeouts must be positive.');
+            // Explicit and finite: an absent value falls back to the PHP default socket timeout, which the
+            // consumer's ini controls, so no bound the adapters could rely on is proven.
+            if (!is_int($value) && !is_float($value) && !(is_string($value) && is_numeric($value))) {
+                throw new LogicException('Set the connection parameters "timeout" and "read_write_timeout" explicitly, as positive seconds.');
+            }
+
+            $seconds = (float) $value;
+
+            if (!is_finite($seconds) || $seconds <= 0.0) {
+                throw new LogicException('The connection timeouts must be positive and finite.');
             }
         }
     }

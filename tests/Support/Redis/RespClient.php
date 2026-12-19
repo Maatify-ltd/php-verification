@@ -25,7 +25,15 @@ final class RespClient
         private readonly float $timeout = 2.0,
     ) {}
 
-    public static function fromEnvironment(): self
+    /** The key the orchestration writes into the disposable Redis it starts, holding the run token. */
+    public const string MARKER_KEY = 'maatify:it:marker';
+
+    /**
+     * The endpoint of this run's disposable Redis, as the orchestration published it.
+     *
+     * @return array{string, int}
+     */
+    public static function endpoint(): array
     {
         $host = getenv('VERIFICATION_INTEGRATION_REDIS_HOST');
         $port = getenv('VERIFICATION_INTEGRATION_REDIS_PORT');
@@ -34,7 +42,45 @@ final class RespClient
             throw new RuntimeException('The Redis endpoint is not set. Run the Integration suite through `composer test:integration`.');
         }
 
-        return new self($host, (int) $port);
+        return [$host, (int) $port];
+    }
+
+    /** The disposable instance only: the client is returned after the endpoint has proven itself (see {@see self::connectProven()}). */
+    public static function fromEnvironment(): self
+    {
+        [$host, $port] = self::endpoint();
+        $token = getenv('VERIFICATION_INTEGRATION_RUN_TOKEN');
+
+        return self::connectProven($host, $port, is_string($token) ? $token : '');
+    }
+
+    /**
+     * Connects and refuses unless the server holds this run's token under the marker key, which only the
+     * orchestration that started it could have written. A loopback address alone proves nothing: it can be a real
+     * consumer Redis. The only command sent to an unproven server is the read of the marker.
+     *
+     * @throws RuntimeException When the host is not loopback, the token is not a run token, or the marker is absent or different.
+     */
+    public static function connectProven(string $host, int $port, string $token): self
+    {
+        if (!in_array($host, ['127.0.0.1', 'localhost', '::1'], true)) {
+            throw new RuntimeException('Refusing a Redis endpoint that is not loopback.');
+        }
+
+        if (preg_match('/\A[0-9a-f]{16}\z/', $token) !== 1) {
+            throw new RuntimeException('Refusing to use Redis without this run\'s token (run the suite through the orchestration).');
+        }
+
+        $client = new self($host, $port);
+        $marker = $client->command('GET', self::MARKER_KEY);
+
+        if (!is_string($marker) || !hash_equals($token, $marker)) {
+            $client->close();
+
+            throw new RuntimeException('Refusing a Redis server that does not carry this run\'s marker: it is not the disposable instance.');
+        }
+
+        return $client;
     }
 
     /**
@@ -63,6 +109,16 @@ final class RespClient
         }
 
         return $this->reply($socket);
+    }
+
+    /**
+     * Empties the whole disposable server and writes the run's marker back, so the next proof still succeeds. The
+     * only flush the tests use; a client only ever exists for a proven server (see {@see self::connectProven()}).
+     */
+    public function flushAll(): void
+    {
+        $this->command('FLUSHALL');
+        $this->command('SET', self::MARKER_KEY, (string) getenv('VERIFICATION_INTEGRATION_RUN_TOKEN'));
     }
 
     public function close(): void

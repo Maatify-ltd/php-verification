@@ -358,7 +358,7 @@ final class ReadCacheTest extends EngineTestCase
     public function testEveryDecisionAndViewIsTheSameWithARealRedisCacheAndWithRedisDown(): void
     {
         $client = RespClient::fromEnvironment();
-        $client->command('FLUSHALL');
+        $client->flushAll();
         $prefix = 'it:' . bin2hex(random_bytes(6)) . ':';
 
         $off = $this->scenario($this->build(), '81');

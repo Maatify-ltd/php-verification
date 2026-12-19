@@ -53,6 +53,53 @@ final class RedisReplyContractTest extends TestCase
         }
     }
 
+    // ----- cache: a payload is accepted only if it is exactly what the adapter writes ---------------------
+
+    /** @return iterable<string, array{string}> */
+    public static function corruptPayloads(): iterable
+    {
+        yield 'not json' => ['{'];
+        yield 'a scalar' => ['7'];
+        yield 'missing generation' => ['{"l":[],"x":false,"n":null}'];
+        yield 'numeric generation' => ['{"g":5,"l":[],"x":false,"n":null}'];
+        yield 'empty generation' => ['{"g":"","l":[],"x":false,"n":null}'];
+        yield 'missing exhausted flag' => ['{"g":"gen","l":[],"n":null}'];
+        yield 'exhausted is not a bool' => ['{"g":"gen","l":[],"x":1,"n":null}'];
+        yield 'exhausted is a string' => ['{"g":"gen","l":[],"x":"false","n":null}'];
+        yield 'missing next start' => ['{"g":"gen","l":[],"x":false}'];
+        yield 'next start is a number' => ['{"g":"gen","l":[],"x":false,"n":5}'];
+        yield 'flows are an object' => ['{"g":"gen","l":{"a":[1,"2026-01-01T00:00:00.000000",1]},"x":false,"n":null}'];
+        yield 'flows are not a list' => ['{"g":"gen","l":"none","x":false,"n":null}'];
+        yield 'a row of two' => ['{"g":"gen","l":[[1,"2026-01-01T00:00:00.000000"]],"x":false,"n":null}'];
+        yield 'a row of four' => ['{"g":"gen","l":[[1,"2026-01-01T00:00:00.000000",1,9]],"x":false,"n":null}'];
+        yield 'a row that is an object' => ['{"g":"gen","l":[{"a":1,"b":"2026-01-01T00:00:00.000000","c":1}],"x":false,"n":null}'];
+        yield 'flow id is a string' => ['{"g":"gen","l":[["1","2026-01-01T00:00:00.000000",1]],"x":false,"n":null}'];
+        yield 'attempts are a float' => ['{"g":"gen","l":[[1,"2026-01-01T00:00:00.000000",1.5]],"x":false,"n":null}'];
+        yield 'negative attempts' => ['{"g":"gen","l":[[1,"2026-01-01T00:00:00.000000",-1]],"x":false,"n":null}'];
+        yield 'an invalid calendar date a parser would normalize' => ['{"g":"gen","l":[[1,"2026-02-31T00:00:00.000000",1]],"x":false,"n":null}'];
+        yield 'month thirteen' => ['{"g":"gen","l":[[1,"2026-13-01T00:00:00.000000",1]],"x":false,"n":null}'];
+        yield 'hour 25' => ['{"g":"gen","l":[[1,"2026-01-01T25:00:00.000000",1]],"x":false,"n":null}'];
+        yield 'a date without microseconds' => ['{"g":"gen","l":[[1,"2026-01-01T00:00:00",1]],"x":false,"n":null}'];
+        yield 'an invalid next start date' => ['{"g":"gen","l":[],"x":false,"n":"2026-02-30T00:00:00.000000"}'];
+        yield 'an extra key' => ['{"g":"gen","l":[],"x":false,"n":null,"z":1}'];
+        yield 'keys in another order' => ['{"l":[],"g":"gen","x":false,"n":null}'];
+    }
+
+    #[DataProvider('corruptPayloads')]
+    public function testAPayloadThatIsNotExactlyWhatTheAdapterWritesIsAFailureNeverAView(string $payload): void
+    {
+        $this->expectOrFail(static fn() => Fixtures::cache(new ScriptedClient([$payload]), 'p:')->get(self::actor(), self::purpose()));
+    }
+
+    public function testAnExactPayloadRoundTrips(): void
+    {
+        $at = new \DateTimeImmutable('2026-03-04T05:06:07.123456', new \DateTimeZone('UTC'));
+        $view = new FlowView([new \Maatify\Verification\Result\LiveFlow(new \Maatify\Verification\Value\FlowId(7), $at, 2)], true, $at);
+        $payload = \Maatify\Verification\Tests\Support\Redis\Inspector::payload('gen', $view);
+
+        self::assertEquals($view, Fixtures::cache(new ScriptedClient([$payload]), 'p:')->get(self::actor(), self::purpose()));
+    }
+
     // ----- cache: get -------------------------------------------------------------------------------------
 
     public function testGetTreatsNilAsAnOrdinaryMissAndAnUndecodablePayloadAsAFailure(): void
@@ -219,5 +266,43 @@ final class RedisReplyContractTest extends TestCase
     public function testTheScriptClientPortIsOneMethod(): void
     {
         self::assertSame(['eval'], array_map(static fn(\ReflectionMethod $m): string => $m->getName(), (new \ReflectionClass(ScriptClientInterface::class))->getMethods()));
+    }
+
+    // ----- the limits the adapter can represent exactly -------------------------------------------------------
+
+    /**
+     * @param array<mixed> $limits
+     */
+    private static function registryOf(array $limits): \Maatify\Verification\Policy\VerificationPolicyRegistry
+    {
+        $windows = [];
+
+        foreach ($limits as $window => $allowed) {
+            $windows[(int) $window] = is_int($allowed) ? $allowed : 0;
+        }
+
+        return new \Maatify\Verification\Policy\VerificationPolicyRegistry([\Maatify\Verification\Tests\Support\Policies::email(limits: $windows)]);
+    }
+
+    public function testTheThrottleAcceptsItsLimitsAndRefusesBeyondThemAtConstruction(): void
+    {
+        $max = \Maatify\Verification\Redis\RedisIssuanceThrottle::MAX_WINDOW_SECONDS;
+        $most = \Maatify\Verification\Redis\RedisIssuanceThrottle::MAX_ALLOWED;
+        $registry = static fn(array $limits) => self::registryOf($limits);
+
+        self::assertNull(Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([$max => $most]))), 'The widest window and the largest limit are accepted.');
+        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([$max + 1 => 1]))), 'One second beyond the widest window.');
+        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([3600 => $most + 1]))), 'One beyond the largest limit.');
+        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([PHP_INT_MAX => 1]))), 'A window whose milliseconds would overflow.');
+    }
+
+    public function testTheHistoryBoundAcceptsItsLimitAndRefusesBeyondIt(): void
+    {
+        $max = \Maatify\Verification\Redis\ErasureScope::MAX_BOUND_SECONDS;
+        $history = static fn(int $ttl): array => ['complete' => true, 'retired' => [['prefix' => 'old:', 'purposes' => ['a'], 'maxTtlSeconds' => $ttl]]];
+
+        self::assertNull(Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history($max))));
+        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history($max + 1))));
+        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history(PHP_INT_MAX))));
     }
 }

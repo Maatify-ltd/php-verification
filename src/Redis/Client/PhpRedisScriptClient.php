@@ -17,10 +17,18 @@ use RuntimeException;
  * derive keys inside, so a prefix would split them), a serializer or compression, and unlimited (non-positive)
  * connect or read timeouts. A script that changes state may already have run when a call ends ambiguously and must
  * never run twice: the integration tests prove that this client, with its default retry option, does not re-run it
- * (design 3.2 ب), so the option is not refused. What the client does not report stays a documented precondition.
+ * (design 3.2 ب), so the option is accepted within the tested range 0..{@see self::MAX_RETRIES} and refused beyond it.
+ * The configuration is read once, at construction: changing the client's options while it is wired is outside what
+ * the bridge can see and is not supported. What the client does not report stays a documented precondition.
  */
 final readonly class PhpRedisScriptClient implements ScriptClientInterface
 {
+    /**
+     * The largest `OPT_MAX_RETRIES` that the real-client fault test runs (an EVAL whose reply is lost is not run
+     * again at 0, 1, the default 10 and this value). A larger value is refused rather than assumed.
+     */
+    public const int MAX_RETRIES = 100;
+
     /**
      * @throws LogicException When the client is not connected or is configured in a way the adapters cannot use.
      */
@@ -38,6 +46,12 @@ final readonly class PhpRedisScriptClient implements ScriptClientInterface
 
         if (self::option($redis, \Redis::OPT_SERIALIZER) !== \Redis::SERIALIZER_NONE || self::option($redis, \Redis::OPT_COMPRESSION) !== \Redis::COMPRESSION_NONE) {
             throw new LogicException('A serializer or compression on the client is not supported.');
+        }
+
+        $retries = self::option($redis, \Redis::OPT_MAX_RETRIES);
+
+        if (is_int($retries) && ($retries < 0 || $retries > self::MAX_RETRIES)) {
+            throw new LogicException('OPT_MAX_RETRIES outside 0..' . self::MAX_RETRIES . ' is not a tested setting.');
         }
 
         $connect = $redis->getTimeout();

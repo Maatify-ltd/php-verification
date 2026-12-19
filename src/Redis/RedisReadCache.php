@@ -52,7 +52,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
             return false
         end
         local ok, decoded = pcall(cjson.decode, raw)
-        if ok and type(decoded) == 'table' and decoded['g'] ~= generation then
+        if ok and type(decoded) == 'table' and type(decoded['g']) == 'string' and decoded['g'] ~= generation then
             return false
         end
         return raw
@@ -71,6 +71,9 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
     private const string PUT = <<<'LUA'
         if redis.call('GET', KEYS[1]) ~= ARGV[1] then
             return 0
+        end
+        if redis.call('TYPE', KEYS[3])['ok'] ~= 'none' and redis.call('TYPE', KEYS[3])['ok'] ~= 'set' then
+            return redis.error_reply('WRONGTYPE the purposes index holds another type')
         end
         redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
         redis.call('SADD', KEYS[3], ARGV[4])
@@ -201,45 +204,59 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         ], JSON_THROW_ON_ERROR);
     }
 
+    /**
+     * The whole stored schema, strictly: exactly the keys `g` (non-empty string), `l` (list of `[flow id, UTC time,
+     * attempts]`), `x` (bool) and `n` (null or UTC time), every time in the exact format `encode` writes (so an
+     * invalid calendar date that a parser would normalize is refused). A valid entry of another generation never
+     * reaches here (the script answers a miss); anything that is not exactly what `encode` writes is corrupt.
+     */
     private static function decode(string $raw): FlowView
     {
         try {
-            $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+            $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
         } catch (JsonException $exception) {
             throw new VerificationInfrastructureException(self::CORRUPT, previous: $exception);
         }
 
-        if (!is_array($data) || !is_array($data['l'] ?? null)) {
+        if (
+            !is_array($data)
+            || array_keys($data) !== ['g', 'l', 'x', 'n']
+            || !is_string($data['g']) || $data['g'] === ''
+            || !is_array($data['l']) || !array_is_list($data['l'])
+            || !is_bool($data['x'])
+            || !($data['n'] === null || is_string($data['n']))
+        ) {
             throw new VerificationInfrastructureException(self::CORRUPT);
         }
 
-        $utc = new DateTimeZone('UTC');
-        $flows = [];
+        try {
+            $flows = [];
 
-        foreach ($data['l'] as $row) {
-            if (!is_array($row) || !is_int($row[0] ?? null) || !is_string($row[1] ?? null) || !is_int($row[2] ?? null)) {
-                throw new VerificationInfrastructureException(self::CORRUPT);
+            foreach ($data['l'] as $row) {
+                if (!is_array($row) || !array_is_list($row) || count($row) !== 3 || !is_int($row[0]) || !is_string($row[1]) || !is_int($row[2])) {
+                    throw new VerificationInfrastructureException(self::CORRUPT);
+                }
+
+                $flows[] = new LiveFlow(new FlowId($row[0]), self::time($row[1]), $row[2]);
             }
 
-            $at = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s.u', $row[1], $utc);
+            return new FlowView($flows, $data['x'], $data['n'] === null ? null : self::time($data['n']));
+        } catch (VerificationInfrastructureException $exception) {
+            throw $exception;
+        } catch (\Throwable $exception) {
+            throw new VerificationInfrastructureException(self::CORRUPT, previous: $exception);
+        }
+    }
 
-            if ($at === false) {
-                throw new VerificationInfrastructureException(self::CORRUPT);
-            }
+    /** A UTC time in exactly the format `encode` writes; a string that only parses after normalization is refused. */
+    private static function time(string $text): DateTimeImmutable
+    {
+        $time = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s.u', $text, new DateTimeZone('UTC'));
 
-            $flows[] = new LiveFlow(new FlowId($row[0]), $at, $row[2]);
+        if ($time === false || $time->format('Y-m-d\TH:i:s.u') !== $text) {
+            throw new VerificationInfrastructureException(self::CORRUPT);
         }
 
-        $next = null;
-
-        if (is_string($data['n'] ?? null)) {
-            $next = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s.u', $data['n'], $utc);
-
-            if ($next === false) {
-                throw new VerificationInfrastructureException(self::CORRUPT);
-            }
-        }
-
-        return new FlowView($flows, ($data['x'] ?? false) === true, $next);
+        return $time;
     }
 }
