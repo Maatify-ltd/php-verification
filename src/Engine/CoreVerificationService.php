@@ -952,7 +952,10 @@ final class CoreVerificationService implements VerificationServiceInterface
             return $this->chargeFailure($scope, $policy, $now, new VerificationAttemptsExhaustedException('No attempts remain.'));
         }
 
-        $stored = $flow->state === FlowState::Active ? $this->codes->findByFlow($flow->id) : null;
+        // The lookup runs for every live flow, so a flow without a code costs the same statement as one with a code
+        // (an `open` flow simply has no row); the stored code is used only for an `active` flow.
+        $found = $this->codes->findByFlow($flow->id);
+        $stored = $flow->state === FlowState::Active ? $found : null;
 
         if ($stored === null) {
             $matches = $this->compareAgainstNothing($actor, $purpose, $policy, $code);

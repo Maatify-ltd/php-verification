@@ -71,6 +71,7 @@
         "test:unit": "phpunit --testsuite Unit",
         "verify:composer-capability": "scripts/verify-composer-capability.sh",
         "verify:consumer": "scripts/with-integration-db.sh scripts/verify-consumer.sh",
+        "verify:examples": "scripts/with-integration-db.sh scripts/smoke-examples.sh",
         "verify:php-constraint": "@php scripts/verify-php-constraint.php",
         "verify:php-floor": "@php scripts/verify-php-floor.php"
     },

@@ -99,6 +99,33 @@ final class EligibilityTimingTest extends EngineTestCase
         }
     }
 
+    /**
+     * The deterministic half of the timing gate: a refused verification sends the same number of statements to the
+     * database for a flow whose code exists and for one whose code never did, whatever the machine's noise. A
+     * difference of one statement is the systematic latency gap the distribution comparison saw before this was fixed.
+     */
+    public function testARefusedVerificationSendsTheSameNumberOfStatementsWithAndWithoutACode(): void
+    {
+        $counting = \Maatify\Verification\Tests\Integration\Support\IntegrationDatabase::connect(\Maatify\Verification\Tests\Integration\Support\CountingPdo::class);
+        self::assertInstanceOf(\Maatify\Verification\Tests\Integration\Support\CountingPdo::class, $counting);
+        $service = $this->build(pdo: $counting);
+        $a = $service->startFlow($this->actor('with'), $this->reset());
+        $b = $service->startFlow($this->actor('without'), $this->reset());
+        self::assertInstanceOf(Started::class, $a);
+        self::assertInstanceOf(Started::class, $b);
+        $wrong = $this->wrong($service->materialize($a->flowId)->reveal());
+
+        $counts = [];
+
+        foreach (['with' => $a->flowId, 'without' => $b->flowId] as $who => $flow) {
+            $before = $counting->statements;
+            $this->thrown(fn() => $service->verify($this->actor($who), $this->reset(), $wrong, $flow));
+            $counts[$who] = $counting->statements - $before;
+        }
+
+        self::assertSame($counts['with'], $counts['without'], 'The two paths must cost the same statements: ' . json_encode($counts));
+    }
+
     /** The statistic must be able to fail: a deliberate asymmetry of one millisecond is caught. */
     public function testTheComparisonDetectsARealTimingDifference(): void
     {

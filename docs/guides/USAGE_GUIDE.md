@@ -1,0 +1,68 @@
+# Usage Guide — maatify/php-verification
+
+This guide is for an application that wants one-time verification flows (email or phone codes, recovery codes, tokens) without writing the state machine itself. The canonical contract is [`VERIFICATION_PACKAGE_REFERENCE.md`](../../VERIFICATION_PACKAGE_REFERENCE.md); the guide shows how to use it. Runnable code is in [`examples/`](../../examples/). The package is **unreleased**: nothing here is a supported release line yet.
+
+## Fit
+
+Use it when you need to issue a short-lived secret to an actor, verify it once, and have the retry limits, cooldowns and guess budget enforced for you, with the database as the only source of truth.
+
+It is not a delivery service (it never sends the code), not an account system (it never learns whether an account exists), not a rate limiter for your HTTP layer, and not a session or password component. After a successful verification you act on the result yourself.
+
+## Requirements
+
+PHP `^8.4` with `ext-pdo` and `ext-pdo_mysql`; **MariaDB 11.4** (the only qualified database); `maatify/exceptions`, `maatify/php-persistence`, `maatify/shared-common` (the clock) and `psr/log`, all installed by Composer. You provide: a PDO connection in exception mode, the schema from `schema/001_verification_tables.sql` applied once by your migration process, a `HashKeyProviderInterface` (versioned master keys of at least 32 random bytes), a `ClockInterface`, and one `VerificationPolicy` per `(actor type, purpose)` you use.
+
+## Capability map
+
+| You want to | Primary call | Walkthrough | Example |
+|---|---|---|---|
+| Issue a code and verify it | `issue`, `verify` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
+| Show the user the state (attempts left, when they can retry) | `inspect` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
+| Run a recovery flow that must not reveal whether an account exists | `startFlow`, `materialize`, `verify` with an eligibility-neutral policy | [2](#2-an-eligibility-neutral-recovery-flow) | [`02-eligibility-neutral-reset.php`](../../examples/02-eligibility-neutral-reset.php) |
+| Consume the code in the same transaction as your own change | `verify` with `TransactionalConsume`, `finalizeConsumption`, `releaseConsumption` | [3](#3-consume-in-your-own-transaction) | [`03-transactional-consume.php`](../../examples/03-transactional-consume.php) |
+| Speed up the read that renders the state | `inspect` with `ReadConsistency::Cached` and a cache | [4](#4-the-optional-read-cache) | [`04-read-cache.php`](../../examples/04-read-cache.php) |
+| Cancel everything for an actor, or erase an actor | `invalidateAllFor`, `eraseActor` | [5](#5-invalidate-erase-and-purge) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) (erase) |
+| Remove expired rows on a schedule | `PurgeExpiredCodes::run` | [5](#5-invalidate-erase-and-purge) | none (a scheduler job of yours) |
+
+## Setup once
+
+```php
+$service = new CoreVerificationService(
+    $pdo,                                   // PDO, ERRMODE_EXCEPTION
+    new VerificationPolicyRegistry([$policy]),
+    $keys,                                  // your HashKeyProviderInterface
+    $clock,                                 // Maatify\SharedCommon\Contracts\ClockInterface
+);
+```
+
+Every operation takes an explicit `ActorKey(ActorType, id)` and a `VerificationPurpose`. A policy fixes the code kind and length, the lifetime, the attempts per flow, the shared guess budget, the cooldown ladder and the release allowance. A policy that would weaken a protection is refused when you build it. The constructor also accepts a throttle, a logger, a read cache, the reservation length and the cache lifetime; see the Reference.
+
+## 1. Issue and verify
+
+**Input** an actor and a purpose, then the code the user typed. **Public call** `issue()` then `verify()`. **Result** `issue` returns `Issued` (carrying the code once, through `reveal()`) or `CooldownActive` / `AlreadyActive` (results, not errors); `verify` returns `VerificationSuccess`, and every failure is an exception: a wrong, used, unknown or reserved code is `InvalidVerificationCodeException`, then `VerificationCodeExpiredException`, `VerificationAttemptsExhaustedException`, `VerificationBudgetExhaustedException` and `VerificationRateLimitedException` carry `retryAfterSeconds` where it applies. **Boundary** you deliver the code and act on the success; the library never logs or returns the code again and a refusal never echoes what was typed.
+
+Catch the library's `VerificationExceptionInterface`; every exception also maps to an HTTP status through `maatify/exceptions`. `inspect()` is a read for display: live flows with their attempts left, whether the budget is exhausted, and when a new flow may start.
+
+## 2. An eligibility-neutral recovery flow
+
+**Input** a subject you derived (for example an HMAC of the email) used as the actor id, and a policy built with `eligibilityNeutral: true` and `maxReleasesPerWindow: 0`. **Public call** `startFlow()` for every request; call `materialize($flowId)` only when an account exists. **Result** the subject with an account and the subject without one go through the same flow, the same views, attempts, cooldown and refusals; the library keeps no trace of which one has a code. **Boundary** you decide whether an account exists and whether to materialize and send; `releaseIssuance` is refused for this policy, so a failed delivery changes nothing visible. Keep your own responses and timing neutral too: that part is yours.
+
+## 3. Consume in your own transaction
+
+**Input** the code and your own database change. **Public call** `verify(..., mode: ConsumeMode::TransactionalConsume)` outside any transaction, then in your transaction `finalizeConsumption($reservation)`. **Result** the first call reserves the flow (`isReserved()`), the second makes consumption part of your commit; call the returned handle's `invalidate()` after the commit. **Boundary** share one transaction between your effect and `finalizeConsumption`. If your transaction rolled back and you have **confirmed** it, call `releaseConsumption($reservation)` to give the code back; the database decides whether that is still possible. The library cannot see your commit, so a reservation you never finalize or release simply runs out.
+
+## 4. The optional read cache
+
+**Input** an implementation of `VerificationReadCacheInterface`; `InMemoryReadCache` ships and works for one process. **Public call** `inspect($actor, $purpose, ReadConsistency::Cached)`. **Result** the same view from the cache when it can, from the database otherwise; the library drops the actor after each of its own writes. **Boundary** the cache is for display only and never decides; a failing cache is ignored and logged. A cache you write (for example on Redis) must pass `ReadCacheConformance::failures()` and race `put` against `invalidateActor` on the real backend; no Redis adapter ships with the package, and the reference ones in the tests are single-node examples. With `Consumer` transaction ownership you drop the cache yourself after your commit.
+
+## 5. Invalidate, erase and purge
+
+`invalidateAllFor($actor, $purpose?)` ends every live flow of the actor, `consuming` ones included, so a changed password or email kills outstanding codes. `eraseActor($actor)` deletes the actor's rows and reports what it could not erase (cache, throttle). `PurgeExpiredCodes::run($retentionSeconds)` ends flows past their time and deletes old rows in bounded batches; you schedule it, and a retention shorter than the longest window your registered policies count over is refused (`RetentionTooShortException`).
+
+## Boundaries and failure model
+
+Every operation in `Library` ownership refuses to run inside an open transaction (`ActiveTransactionException`); `Consumer` ownership requires one. Database errors, lock timeouts, a missing key version and a failing throttle backend are `VerificationInfrastructureException` (or its key subclass): treat them as "try again", never as a verification result. All instants come from your clock, which must be one source for the whole application. Qualification, supported platforms and the Host's responsibilities are listed in the Reference ([Qualification and supported platforms](../../VERIFICATION_PACKAGE_REFERENCE.md#qualification-and-supported-platforms), [Security and trust boundaries](../../VERIFICATION_PACKAGE_REFERENCE.md#security-and-trust-boundaries)).
+
+## Running the examples
+
+Point `VERIFICATION_EXAMPLE_DSN`, `VERIFICATION_EXAMPLE_DB_USER` and `VERIFICATION_EXAMPLE_DB_PASSWORD` at a MariaDB 11.4 database and run `php examples/01-issue-and-verify.php`. Inside this repository, `composer verify:examples` runs all of them against a disposable database. Each example creates the three tables if they are missing and uses random actor ids; use a scratch database.
