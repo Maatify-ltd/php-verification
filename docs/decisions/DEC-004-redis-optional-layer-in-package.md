@@ -22,15 +22,24 @@ D17 as approved in design v21 made Redis an optional capability but left the ada
 
 ### Owner-Approved Source Text (Arabic Original)
 
-> اعتمد D17(8) وتصميم v22 وخطة v1.3 (بعد قبول Lead R3)، بشرط عدم وجود طبقات غير ضرورية أو معقدة: منفذ تنفيذ سكربتات صغير واحد، وadapterان جاهزان، وbridges رقيقة للعملاء فقط؛ مع إعادة استخدام الحقن الاختياري القائم وسجل السياسات والاستثناءات والمحرك؛ بلا إطار Redis عام ولا مدير اتصالات ولا مدير إعادة محاولة ولا تسلسل تجريدات إضافي ولا نظام تخزين جديد ولا تكرار لمنطق التحقق. إقرار التاريخ الإلزامي يبقى بسيطًا مع الحفاظ على كل ضمانات الأمان والمحو المعتمدة.
+> اعتمد. تم موافقة محمد عبدالعليم بشرط عدم إضافة طبقات معقدة.
 
 ### English Translation
 
-The Owner approves D17(8), design v22 and build plan v1.3 (after Lead R3), on the binding condition of no unnecessary or complex layers: one small script-execution port, two ready-to-use adapters and thin client bridges only; reuse the existing nullable injection, policy registry, exceptions and engine; no generic Redis framework, connection manager, retry manager, extra abstraction hierarchy, new storage subsystem or duplicated verification logic. The mandatory history attestation stays simple and every accepted security and erasure guarantee is preserved.
+Approved. Approval given by Mohamed Abdulalim on the condition that no complex layers are added.
+
+### Lead-Recorded Implementation Constraints / Engineering Interpretation
+
+*Not the Owner's verbatim words.* Recorded by the Lead in [issue #1 comment 7866949624](https://github.com/Maatify-ltd/php-verification/issues/1#issuecomment-7866949624) as the concrete reading of the Owner's anti-complexity condition; binding under that condition:
+
+- One small script-execution port, two ready-to-use adapters and thin client bridges only.
+- Reuse the existing nullable injection, policy registry, exceptions and engine.
+- No generic Redis framework, connection manager, retry manager, extra abstraction hierarchy, new storage subsystem or duplicated verification logic.
+- Keep the mandatory history attestation simple and preserve all accepted security and erasure guarantees.
 
 ### Owner Confirmation
 
-The Owner approved this decision on issue #1 on 2026-12-19 (comment 7866949624), after Lead R3 (comment 7866912013) accepted design v22 and build plan v1.3 for the Owner's decision.
+The Owner's approval was recorded on issue #1 on 2026-12-19 (comment 7866949624), after Lead R3 (comment 7866912013) accepted design v22 and build plan v1.3 for the Owner's decision.
 
 ### Effect
 
