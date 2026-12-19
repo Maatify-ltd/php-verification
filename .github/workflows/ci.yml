@@ -144,6 +144,9 @@ jobs:
       - name: Consumer Verification Harness (two clean consumer states, installation boundary)
         run: composer verify:consumer
 
+      - name: Examples smoke run (every example against the disposable database)
+        run: composer verify:examples
+
   gate:
     name: Package CI gate
     if: always()

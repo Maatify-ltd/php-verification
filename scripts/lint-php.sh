@@ -9,6 +9,6 @@ cd "$root"
 status=0
 while IFS= read -r -d '' file; do
     php -l "$file" >/dev/null || status=1
-done < <(find src tests scripts .php-cs-fixer.php -name '*.php' -print0)
+done < <(find src tests scripts examples .php-cs-fixer.php -name '*.php' -print0)
 
 exit "$status"

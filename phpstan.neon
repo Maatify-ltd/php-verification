@@ -15,6 +15,7 @@ parameters:
         - src
         - tests
         - scripts
+        - examples
 
     # -------------------------------------------------------------------------
     # Exclusions

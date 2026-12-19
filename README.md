@@ -1,24 +1,132 @@
+<div align="center">
+
 # maatify/php-verification
 
-مكتبة PHP مستقلة لإصدار رموز التحقق (OTP/Tokens) والتحقق منها بنموذج actors عام `(actor_type, actor_id)`.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://www.maatify.dev/company-profile/maatify_logo_white.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://www.maatify.dev/company-profile/maatify_logo_dark.svg">
+  <img alt="Maatify.dev" src="https://www.maatify.dev/company-profile/maatify_logo_dark.svg">
+</picture>
 
-**الحالة:** بناء مرحلي. P0 (التأسيس) مقبولة كأساس؛ P1 (العقد العام) مقبولة ومدموجة؛ P2 (المخطط والمستودعات الداخلية) مقبولة ومدموجة؛ P3 (المحرك الأساسي بوضع `ImmediateConsume` في `CoreVerificationService`) مقبولة ومدموجة؛ P4 (الإبطال `invalidateAllFor` والمحو `eraseActor` والتنضيف `PurgeExpiredCodes` وملكية المعاملات) مقبولة ومدموجة؛ P5 (`TransactionalConsume` و`finalizeConsumption` و`releaseConsumption`) مقبولة ومدموجة؛ P6 (الكاش الاختياري: `inspect(Cached)` وadapter الذاكرة ومجموعة مطابقة الـ CAS وadapters Redis المرجعية في الاختبارات) قيد المراجعة. **لا إصدار ولا نشر**، والعقد غير مدعوم ولا يُعتمد عليه قبل أول إصدار.
+[![Status](https://img.shields.io/badge/Status-Development-blue)](README.md)
+[![PHP](https://img.shields.io/badge/PHP-%5E8.4-8892BF)](composer.json)
+[![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE)
+[![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)
 
-## Development
+[![Usage Guide](https://img.shields.io/badge/Docs-Usage_Guide-blue)](docs/guides/USAGE_GUIDE.md)
+[![Examples](https://img.shields.io/badge/Docs-Examples-blue)](examples/)
+[![Package Reference](https://img.shields.io/badge/Docs-Package_Reference-blue)](VERIFICATION_PACKAGE_REFERENCE.md)
+[![Changelog](https://img.shields.io/badge/Docs-Changelog-blue)](CHANGELOG.md)
+[![Security](https://img.shields.io/badge/Docs-Security-blue)](SECURITY.md)
+[![Contributing](https://img.shields.io/badge/Docs-Contributing-blue)](CONTRIBUTING.md)
 
-- **Governance:** [`AGENTS.md`](https://github.com/Maatify-ltd/php-verification/blob/main/AGENTS.md)، [Standards Manifest](https://github.com/Maatify-ltd/php-verification/blob/main/docs/php-engineering-standards/STANDARDS_MANIFEST.md)، [Decision Index](https://github.com/Maatify-ltd/php-verification/blob/main/docs/decisions/DECISIONS_INDEX.md).
-- **التصميم وخطة البناء:** [`docs/design.md`](docs/design.md) و[`docs/build-plan.md`](docs/build-plan.md).
-- **الأوامر المحلية** (من نسخة Git كاملة؛ لا تُلتزم `composer.lock`):
+One-time verification flows (OTP and tokens) for any actor, with retry limits, cooldowns and a shared guess budget enforced against MariaDB.
 
-| الأمر | ما يتحقق منه | في CI |
+</div>
+
+---
+
+> **Unreleased.** This package is in development: no version is published, there is no supported release line and no compatibility commitment.
+
+## Package Summary
+
+A standalone Composer library that issues short-lived one-time codes to a generic actor `(actor_type, actor_id)` and verifies them once. The database is the only source of truth: the library takes a row lock per scope, stores only a keyed fingerprint of each code, and makes every decision with the clock you inject. It does not deliver codes, know whether an account exists, or depend on any framework or Host code.
+
+## Key Features
+
+- Issue and verify OTP or token codes, with per-flow attempts, a shared per-scope guess budget and an escalating resend cooldown with a floor.
+- Two ways to consume a code: immediately, or reserved and finalized inside your own database transaction.
+- An eligibility-neutral recovery flow: for the outcomes the qualification tests exercise (results, views, counters, cooldown, refusals), a subject with an account and one without receive the same answers from the library. Responses, delivery and timing at the Host are the Host's to keep neutral.
+- Invalidation, erasure and a bounded purge of expired rows.
+- An optional read cache for display only (a conformance suite and an in-memory implementation ship; no Redis adapter ships).
+- A single time source (your `ClockInterface`), secrets that never reach logs or serialization, and failures that fail closed.
+
+## Requirements
+
+- PHP `^8.4` with `ext-pdo` and `ext-pdo_mysql`. Verified minors: 8.4 (lowest and latest dependencies), 8.5 and 8.6.
+- MariaDB 11.4. It is the only qualified database; MySQL, other MariaDB versions and other engines are not supported.
+- Installed with Composer: `maatify/exceptions`, `maatify/php-persistence`, `maatify/shared-common` and `psr/log`.
+- You provide a PDO connection in exception mode, HMAC master keys (at least 32 random bytes, versioned), a clock, and the schema applied from `schema/001_verification_tables.sql`.
+
+## Installation
+
+Not published yet, so there is no install command to run. Once a release exists it will be installed from Composer like any dependency, and the schema is applied by your own migration process.
+
+## Quick Usage
+
+```php
+$service = new CoreVerificationService($pdo, new VerificationPolicyRegistry([$policy]), $keys, $clock);
+
+$outcome = $service->issue($actor, $purpose);   // Issued (carries the code once) or CooldownActive
+// deliver $outcome->code->reveal() yourself
+
+$service->verify($actor, $purpose, $typedCode); // VerificationSuccess, or a library exception on any failure
+```
+
+The [Usage Guide](docs/guides/USAGE_GUIDE.md) walks through each capability, and every walkthrough has a runnable file in [`examples/`](examples/).
+
+## Public Runtime API
+
+`Maatify\Verification\`: the service contract `VerificationServiceInterface` and its implementation `Engine\CoreVerificationService` (ten operations: `startFlow`, `materialize`, `issue`, `verify`, `finalizeConsumption`, `releaseConsumption`, `inspect`, `releaseIssuance`, `invalidateAllFor`, `eraseActor`); `Engine\PurgeExpiredCodes`; the value types (`ActorKey`, `ActorType`, `VerificationPurpose`, `FlowId`), `Policy\VerificationPolicy` and its registry; the results (`Issued`, `Started`, `CooldownActive`, `AlreadyActive`, `VerificationSuccess`, `ConsumeReservation`, `FlowView`, the reports); the extension points (`IssuanceThrottleInterface`, `ErasableIssuanceThrottleInterface`, `HashKeyProviderInterface`, `VerificationReadCacheInterface`, `CacheInvalidationHandle`); `Cache\InMemoryReadCache` and `Testing\ReadCacheConformance`; and the exception family under `maatify/exceptions`. The complete inventory and the contract are in the [Package Reference](VERIFICATION_PACKAGE_REFERENCE.md).
+
+## Critical Runtime Behavior
+
+Each operation runs in a short transaction that locks the scope row first, so one scope is fully serialized. A refused verification still costs the caller an attempt and a unit of the shared budget. A code is returned once and only its HMAC fingerprint is stored. With `Library` ownership an operation refuses to run inside an open transaction; with `Consumer` ownership it requires one.
+
+## Exception and Error Propagation
+
+Every failure of a verification is an exception from the library's hierarchy (wrong, used, expired, exhausted, rate limited), carrying an HTTP status and, where it applies, `retryAfterSeconds`. Database errors, lock timeouts, a missing key version and a failing throttle backend are `VerificationInfrastructureException`: retry, never read them as a verification result. Cooldown and "already active" are results, not exceptions.
+
+## Security and Trust Boundaries
+
+A raw code or key never reaches a log, a message or a serialization; the fingerprint comparison uses `hash_equals` (constant-time equality of the two fingerprints, not a guarantee about the timing of a whole request); the cache and the throttle backend never decide. The Host owns key management, delivery, account-existence decisions, sharing one transaction with `finalizeConsumption`, dropping the cache after its own commits, scheduling the purge and keeping its own responses neutral. See [Security and trust boundaries](VERIFICATION_PACKAGE_REFERENCE.md#security-and-trust-boundaries) and [Qualification and supported platforms](VERIFICATION_PACKAGE_REFERENCE.md#qualification-and-supported-platforms).
+
+## Examples
+
+[`examples/`](examples/) holds four runnable examples (issue and verify, an eligibility-neutral recovery flow, consuming in your own transaction, the read cache). They use the public API and the production autoloader; `composer verify:examples` runs them against a disposable database.
+
+## Documentation
+
+- [Usage Guide](docs/guides/USAGE_GUIDE.md): workflows and boundaries.
+- [Package Reference](VERIFICATION_PACKAGE_REFERENCE.md): the canonical contract and API inventory.
+- [Changelog](CHANGELOG.md) and [Security policy](SECURITY.md).
+- [Design](docs/design.md) and [build plan](docs/build-plan.md): the rationale and the staged plan.
+
+## Quality Status
+
+PHPStan level max on the resolved dependency graph, PER-CS formatting, Unit and Integration suites on MariaDB 11.4 (twice per run, with a residue check), a Consumer Verification Harness from two clean states, an examples smoke run, and the qualification gates listed in the Package Reference (eligibility neutrality with a timing distribution, a single time source, the dependency boundary). All run in CI on PHP 8.4 (lowest and latest), 8.5 and 8.6.
+
+## Development and Testing
+
+- **Governance:** [`AGENTS.md`](https://github.com/Maatify-ltd/php-verification/blob/main/AGENTS.md), [Standards Manifest](https://github.com/Maatify-ltd/php-verification/blob/main/docs/php-engineering-standards/STANDARDS_MANIFEST.md), [Decision Index](https://github.com/Maatify-ltd/php-verification/blob/main/docs/decisions/DECISIONS_INDEX.md).
+- **Local commands** (from a full Git checkout; `composer.lock` is not committed):
+
+| Command | What it checks | In CI |
 |---|---|---|
-| `php scripts/verify-php-floor.php` | حدّ أمان بيئة PHP قبل Composer | كل job |
-| `composer validate --strict` | سلامة `composer.json` | quality / tests |
-| `composer check:static` | حدود قيد PHP، syntax، المسافات، PHPStan max، تنسيق PER-CS | quality |
-| `composer analyse` | PHPStan max على الشجرة المحلولة | tests |
-| `composer test:unit` | اختبارات Unit (بما فيها تبنّي المعايير وسجلات القرارات) | tests |
-| `composer test:integration` | MariaDB 11.4 حقيقي عبر Docker Compose (تأهيل البيئة: InnoDB وCHECK وcollation ثنائي وSKIP LOCKED)، مرتين مع فحص عدم بقاء مخلفات | tests |
-| `composer verify:consumer` | Consumer Verification Harness من حالتين نظيفتين: تثبيت الحزمة كاعتمادية، autoload الإنتاج، حدّ قاعدة البيانات، وتحميل العقد العام واستهلاكه وتنفيذ نقاط توسعته من خارج الحزمة، وتطبيق المخطط، وسير عمل واقعي عبر `CoreVerificationService` (إصدار، رفض بالـ cooldown، فحص، كود خاطئ، كود صحيح، إعادة استخدام) بنتائج قابلة للرصد | tests |
-| `scripts/lint-workflows.sh .github/workflows` | فحص ملفات الـ workflows | workflow-lint |
+| `php scripts/verify-php-floor.php` | PHP runtime security floor, before Composer | every job |
+| `composer validate --strict` | `composer.json` | quality, tests |
+| `composer check:static` | PHP constraint, syntax, whitespace, PHPStan max, PER-CS format | quality |
+| `composer analyse` | PHPStan max on the resolved tree | tests |
+| `composer test:unit` | Unit tests, including standards adoption, decision records, the clock scan and the dependency boundary | tests |
+| `composer test:integration` | Real MariaDB 11.4 and Redis 7.4 through Docker Compose, twice, with a residue check | tests |
+| `composer verify:consumer` | Consumer Verification Harness from two clean states | tests |
+| `composer verify:examples` | Every example against a disposable database | tests |
+| `scripts/lint-workflows.sh .github/workflows` | Workflow files | workflow-lint |
 
-أمثلة الاستخدام وUsage Guide تُضاف عند التأهيل (P7) ولا تُدّعى قبل وجودها. مرجع العقد والمحرك: [`VERIFICATION_PACKAGE_REFERENCE.md`](VERIFICATION_PACKAGE_REFERENCE.md).
+## License
+
+Proprietary. See [LICENSE](LICENSE).
+
+## 👤 Author
+
+Engineered by **Mohamed Abdulalim** ([@megyptm](https://github.com/megyptm))<br>
+Backend Lead & Technical Architect<br>
+[https://www.maatify.dev](https://www.maatify.dev)
+
+---
+
+<div align="center">
+
+[Built with ❤️ by Maatify.dev — Unified Ecosystem for Modern PHP Libraries](https://www.maatify.dev)
+
+</div>

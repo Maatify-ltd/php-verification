@@ -17,6 +17,7 @@ composer check:static
 composer test:unit
 composer test:integration
 composer verify:consumer
+composer verify:examples
 ```
 
 The README ["Development"](README.md#development) section lists each command and its CI mapping. Integration and the Consumer Verification Harness use a disposable MariaDB 11.4 through Docker Compose (`compose.integration.yaml`, started and removed by `scripts/with-integration-db.sh`). The public-API workflow and example execution are added with the contract and engine they verify.
