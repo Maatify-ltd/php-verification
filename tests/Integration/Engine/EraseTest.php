@@ -219,6 +219,7 @@ final class EraseTest extends EngineTestCase
         $cache = new RecordingCache();
         $service = $this->build(cache: $cache);
         $service->issue($this->actor(), $this->email());
+        $cache->dropped = []; // the setup's own writes dropped the actor too (P6); only what follows is under test
 
         $report = $service->eraseActor($this->actor());
 
