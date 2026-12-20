@@ -37,7 +37,16 @@ final class ArchiveContentCheckTest extends TestCase
             self::put($tree . '/' . $directory . '/keep.txt');
         }
 
+        self::put($tree . '/scripts/run.sh');
+        self::manifest($tree, ['verify' => 'scripts/run.sh']);
+
         return $tree;
+    }
+
+    /** @param array<string, string|list<string>> $scripts */
+    private static function manifest(string $tree, array $scripts): void
+    {
+        file_put_contents($tree . '/composer.json', json_encode(['scripts' => $scripts], JSON_THROW_ON_ERROR));
     }
 
     private static function put(string $path): void
@@ -103,6 +112,53 @@ final class ArchiveContentCheckTest extends TestCase
             self::assertSame(1, $status, 'Shipping ' . $path . ' must fail: ' . $output);
             self::assertStringContainsString('prohibited present: ' . $entry . "\n", $output . "\n");
         }
+    }
+
+    public function testAComposerScriptThatRunsAFileTheArchiveDoesNotShipIsRefused(): void
+    {
+        $tree = $this->tree();
+        self::manifest($tree, ['verify' => '@php scripts/gone.php --flag', 'check' => ['scripts/run.sh', 'scripts/also-gone.sh']]);
+
+        [$status, $output] = self::check($tree);
+
+        self::assertSame(1, $status, $output);
+        self::assertStringContainsString('does not ship: scripts/gone.php', $output);
+        self::assertStringContainsString('does not ship: scripts/also-gone.sh', $output);
+    }
+
+    public function testAComposerScriptThatReadsAnExcludedAssetIsRefused(): void
+    {
+        $tree = $this->tree();
+        self::manifest($tree, ['lint' => 'scripts/run.sh .github/workflows']);
+
+        [$status, $output] = self::check($tree);
+
+        self::assertSame(1, $status, $output);
+        self::assertStringContainsString('composer script reads an excluded asset: .github', $output);
+    }
+
+    public function testAShippedScriptThatReadsAnExcludedAssetIsRefused(): void
+    {
+        foreach (['docs/php-engineering-standards', 'docs/decisions', 'docs/verification', 'docs/design.md', 'docs/build-plan.md', '.github'] as $asset) {
+            $tree = $this->tree();
+            file_put_contents($tree . '/scripts/lib.php', "<?php\nreturn \$root . '/" . $asset . "/x';\n");
+
+            [$status, $output] = self::check($tree);
+
+            self::assertSame(1, $status, $asset . ': ' . $output);
+            self::assertStringContainsString('shipped script reads an excluded asset: ' . $asset . ' in scripts/lib.php', $output);
+        }
+    }
+
+    public function testAnUnreadableManifestIsRefused(): void
+    {
+        $tree = $this->tree();
+        file_put_contents($tree . '/composer.json', 'not json');
+
+        [$status, $output] = self::check($tree);
+
+        self::assertSame(1, $status);
+        self::assertStringContainsString('composer.json is not valid JSON', $output);
     }
 
     public function testAMissingTreeIsAUsageError(): void

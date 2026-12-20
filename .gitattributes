@@ -12,6 +12,11 @@
 /docs/build-plan.md export-ignore
 /docs/verification-package-evidence export-ignore
 /docs/verification export-ignore
+# Tooling that reads the excluded assets: the PHP floor guard reads the pinned Standards, their Manifest and the PHP 8.6
+# evidence, and the workflow linter reads the CI workflows. CI and CONTRIBUTING.md call them directly, from a checkout.
+/scripts/verify-php-floor.php export-ignore
+/scripts/lib export-ignore
+/scripts/lint-workflows.sh export-ignore
 # Tests that verify the excluded development assets (Standards pin, Manifest, Decision Index, design and build-plan
 # documents, the PHP floor evidence) exist only to govern this repository and have nothing to read in an archive.
 /tests/Unit/Docs/StandardsAdoptionTest.php export-ignore

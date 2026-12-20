@@ -89,6 +89,22 @@ final class ComposerManifestTest extends TestCase
         self::assertArrayHasKey('ext-redis', self::section('suggest'));
     }
 
+    public function testTheDocumentationSeparatesTheRedisDevelopmentRequirementsFromTheConsumerOnes(): void
+    {
+        $development = self::section('require-dev');
+        self::assertArrayHasKey('ext-redis', $development);
+        self::assertArrayHasKey('predis/predis', $development);
+
+        $root = dirname(__DIR__, 3);
+        $reference = (string) file_get_contents($root . '/VERIFICATION_PACKAGE_REFERENCE.md');
+        $readme = (string) file_get_contents($root . '/README.md');
+
+        self::assertStringContainsString("`require-dev` lists both `predis/predis` and `ext-redis`", $reference);
+        self::assertStringContainsString('does not make either a requirement of a consumer', $reference);
+        self::assertStringContainsString('in `require-dev` to test the layer, which is a development requirement only', $readme);
+        self::assertStringContainsString('the package does not require either', $readme);
+    }
+
     public function testTheProcessTimeoutIsBoundedAndItsValueIsTheDocumentedOne(): void
     {
         $timeout = self::section('config')['process-timeout'] ?? null;

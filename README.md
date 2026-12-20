@@ -46,7 +46,7 @@ A standalone Composer library that issues short-lived one-time codes to a generi
 - PHP `^8.4` with `ext-pdo` and `ext-pdo_mysql`. Verified minors: 8.4 (lowest and latest dependencies), 8.5 and 8.6.
 - MariaDB 11.4. It is the only qualified database; MySQL, other MariaDB versions and other engines are not supported.
 - Installed with Composer: `maatify/exceptions`, `maatify/php-persistence`, `maatify/shared-common` and `psr/log`.
-- Optional: `ext-redis` or `predis/predis` only if you use the Redis layer; the package does not require either.
+- Optional: `ext-redis` or `predis/predis` only if you use the Redis layer; the package does not require either (this repository lists both in `require-dev` to test the layer, which is a development requirement only).
 - You provide a PDO connection in exception mode, HMAC master keys (at least 32 random bytes, versioned), a clock, and the schema applied from `schema/001_verification_tables.sql`.
 
 ## Installation
