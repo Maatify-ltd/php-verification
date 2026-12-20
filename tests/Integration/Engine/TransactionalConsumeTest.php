@@ -189,7 +189,7 @@ final class TransactionalConsumeTest extends EngineTestCase
      */
     public function testAFailureInsideFinalizeNeverCarriesTheTokenInItsTrace(): void
     {
-        ini_set('zend.exception_ignore_args', '0');
+        $previousIgnoreArgs = ini_set('zend.exception_ignore_args', '0');
         [$reservation] = $this->reserved();
         $holder = $this->holdFlowLock($reservation->flowId->value);
         $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
@@ -203,6 +203,8 @@ final class TransactionalConsumeTest extends EngineTestCase
         } finally {
             $this->pdo->rollBack();
             $holder->rollBack();
+            // A global setting changed by one test must not reach the next: trace-argument capture would change them.
+            ini_set('zend.exception_ignore_args', $previousIgnoreArgs === false ? '1' : $previousIgnoreArgs);
         }
     }
 

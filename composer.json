@@ -61,9 +61,11 @@
             "@verify:php-constraint",
             "@lint:php",
             "@check:whitespace",
+            "@check:autoload",
             "@analyse",
             "@format:check"
         ],
+        "check:autoload": "@composer dump-autoload --optimize --strict-psr",
         "check:whitespace": "scripts/check-whitespace.sh",
         "format": "php-cs-fixer fix",
         "format:check": "php-cs-fixer fix --dry-run --diff",
