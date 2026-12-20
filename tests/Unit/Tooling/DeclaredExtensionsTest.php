@@ -49,7 +49,7 @@ final class DeclaredExtensionsTest extends TestCase
 
     /**
      * @param string $code
-     * @return list<non-empty-string> Names of global functions called in the code.
+     * @return list<string> Names of global functions called in the code.
      */
     private static function calledFunctions(string $code): array
     {
