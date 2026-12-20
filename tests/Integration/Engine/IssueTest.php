@@ -184,6 +184,33 @@ final class IssueTest extends EngineTestCase
         self::assertNull($this->flowRow(1)['active_slot']);
     }
 
+    public function testMaterializeOnAFlowReleasedBeforeAnyCodeWasIssuedDoesNotClaimACodeExists(): void
+    {
+        $broken = $this->build(keys: new StaticKeys([], 1));
+        self::assertSame(VerificationKeyUnavailableException::class, $this->thrown(fn() => $broken->issue($this->actor(), $this->email())));
+        self::assertSame(FlowState::Released, $this->stateOf(1));
+        self::assertSame(0, $this->countRows(Tables::CODES));
+
+        $caught = null;
+
+        try {
+            $this->service->materialize(new FlowId(1));
+        } catch (\Throwable $caught) {
+        }
+
+        self::assertInstanceOf(ReservationExpiredException::class, $caught, 'No code was ever issued, so the flow is simply gone for issuing; the caller starts a new one.');
+        self::assertStringNotContainsString('already issued', $caught->getMessage());
+        self::assertSame(0, $this->countRows(Tables::CODES));
+    }
+
+    public function testMaterializeOnAReleasedIssuedFlowStillReportsTheCodeAlreadyIssued(): void
+    {
+        $issued = $this->issued();
+        self::assertTrue($this->service->releaseIssuance($issued));
+
+        self::assertSame(FlowAlreadyMaterializedException::class, $this->thrown(fn() => $this->service->materialize($issued->flowId)));
+    }
+
     public function testAMissingKeyLeavesAMaterializedOnlyFlowOpenForARetry(): void
     {
         $flow = $this->started();

@@ -62,6 +62,54 @@ final class ReadCacheConformanceTest extends TestCase
         self::assertNotSame($old->generation, $cache->beginRead($actor)->generation);
     }
 
+    public function testReadsThatNeverStoreAnythingDoNotAccumulateGenerations(): void
+    {
+        $cache = new InMemoryReadCache(MutableClock::at('2026-06-01 10:00:00'));
+        $tracked = new \ReflectionProperty($cache, 'generations');
+
+        for ($i = 1; $i <= 5000; ++$i) {
+            $cache->beginRead(new ActorKey(new ActorType('customer'), (string) $i));
+        }
+
+        $held = $tracked->getValue($cache);
+        self::assertIsArray($held);
+        self::assertLessThanOrEqual(1025, count($held), 'Memory is bounded by what is live, not by every actor ever read.');
+    }
+
+    public function testDroppingAnIdleGenerationNeverLetsAnOlderTokenMatch(): void
+    {
+        $clock = MutableClock::at('2026-06-01 10:00:00');
+        $cache = new InMemoryReadCache($clock);
+        $view = new FlowView([], false, null);
+        $purpose = new VerificationPurpose('email_verification');
+        $first = new ActorKey(new ActorType('customer'), 'first');
+        $old = $cache->beginRead($first);
+
+        for ($i = 1; $i <= 3000; ++$i) {
+            $cache->beginRead(new ActorKey(new ActorType('customer'), (string) $i));
+        }
+
+        self::assertFalse($cache->put($old, $purpose, $view, 60), 'A token whose generation was forgotten is refused, never accepted.');
+        self::assertNotSame($old->generation, $cache->beginRead($first)->generation);
+        self::assertTrue($cache->put($cache->beginRead($first), $purpose, $view, 60), 'A fresh read stores normally afterwards.');
+    }
+
+    public function testARefusedPutLeavesNoStateBehind(): void
+    {
+        $cache = new InMemoryReadCache(MutableClock::at('2026-06-01 10:00:00'));
+        $tracked = new \ReflectionProperty($cache, 'generations');
+        $view = new FlowView([], false, null);
+        $purpose = new VerificationPurpose('email_verification');
+        $actor = new ActorKey(new ActorType('customer'), 'a');
+        $old = $cache->beginRead($actor);
+        $cache->invalidateActor($actor);
+
+        self::assertSame([], $tracked->getValue($cache));
+        self::assertFalse($cache->put($old, $purpose, $view, 60));
+        self::assertSame([], $tracked->getValue($cache), 'A refused put must not register a generation for the actor.');
+        self::assertFalse($cache->put($cache->beginRead($actor), $purpose, $view, 0));
+    }
+
     /** @return iterable<string, array{string, Closure(MutableClock): VerificationReadCacheInterface}> */
     public static function brokenAdapters(): iterable
     {

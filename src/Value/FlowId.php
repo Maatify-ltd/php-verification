@@ -15,7 +15,8 @@ use Maatify\Verification\Exception\InvalidIdentifierException;
 final readonly class FlowId
 {
     /**
-     * @param int $value A positive integer.
+     * @param int $value A positive integer. A caller without `strict_types` gets PHP's ordinary scalar coercion
+     *                   (`'007'` and `true` become 7 and 1); a library cannot narrow that for it.
      *
      * @throws InvalidIdentifierException When the value is not positive.
      */

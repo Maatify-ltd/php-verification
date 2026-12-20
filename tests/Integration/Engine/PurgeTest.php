@@ -429,6 +429,27 @@ final class PurgeTest extends EngineTestCase
         self::assertSame(FlowState::Expired, $this->stateOf($locked));
     }
 
+    /**
+     * The third paging site of the purge (idle scopes) has no deferral step: every row it returns is deleted, and
+     * rows another transaction holds are skipped by `SKIP LOCKED` before the batch is counted. A locked first
+     * scope therefore cannot hide a later one, with one row per batch.
+     */
+    public function testALockedIdleScopeInTheFirstBatchDoesNotStarveALaterIdleScopeWithOneRowPerBatch(): void
+    {
+        $locked = $this->bareScopeFor('idle-1');
+        $later = $this->bareScopeFor('idle-2');
+        $this->clock->advance('+3 days');
+        $this->holdOneScopeLock($locked);
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 3');
+
+        $started = microtime(true);
+        $this->purge(1)->run(self::DAY);
+
+        self::assertLessThan(2.0, microtime(true) - $started, 'No wait on a locked scope.');
+        self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::SCOPES . '` WHERE `id` = ' . $later), 'The later idle scope is reached in the same run.');
+        self::assertCount(1, $this->rows('SELECT `id` FROM `' . Tables::SCOPES . '` WHERE `id` = ' . $locked), 'The locked scope is left for the next run.');
+    }
+
     public function testAScopeLockedByAnotherTransactionIsSkippedForTheDueFlowsAndLeftAlone(): void
     {
         $issued = $this->issued();

@@ -9,6 +9,7 @@ use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
 use PDO;
 use RuntimeException;
+use SensitiveParameter;
 
 /**
  * Named SQL over `verification_scopes`: the lock point of every operation on a scope.
@@ -200,7 +201,7 @@ final readonly class ScopeRepository
     }
 
     /** @param array<mixed>|null $row */
-    private function hydrate(?array $row): ?ScopeRow
+    private function hydrate(#[SensitiveParameter] ?array $row): ?ScopeRow
     {
         if ($row === null) {
             return null;

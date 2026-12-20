@@ -18,10 +18,16 @@ use Maatify\Verification\Value\VerificationPurpose;
  * It is the reference implementation of the contract and the test double of the conformance suite; it shares
  * nothing between processes, so it only helps a long-running worker or a test. Single-threaded PHP makes each
  * method atomic. Memory stays bounded by what is live: every `put` sweeps the entries whose lifetime has passed,
- * and an invalidation forgets the actor's generation (a token observed before it can never match a later one).
+ * an invalidation forgets the actor's generation, and once more than {@see self::PRUNE_THRESHOLD} generations
+ * are tracked a read forgets those of actors that hold no live entry. Forgetting a generation is always safe:
+ * generations never repeat, so a token observed before it can never match the next one; the only cost is that a
+ * `put` still holding such a token is refused and the next read stores normally.
  */
 final class InMemoryReadCache implements VerificationReadCacheInterface
 {
+    /** Tracked generations above which a read forgets the idle ones. */
+    private const int PRUNE_THRESHOLD = 1024;
+
     /** @var array<string, string> Actor canonical form to its generation. */
     private array $generations = [];
 
@@ -34,7 +40,14 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
 
     public function beginRead(ActorKey $actor): ReadToken
     {
-        return new ReadToken($actor, $this->generationOf($actor->canonical()));
+        $key = $actor->canonical();
+        $token = new ReadToken($actor, $this->generationOf($key));
+
+        if (count($this->generations) > self::PRUNE_THRESHOLD) {
+            $this->forgetIdleGenerations($key);
+        }
+
+        return $token;
     }
 
     public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView
@@ -59,7 +72,8 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
     {
         $key = $token->actor->canonical();
 
-        if ($ttlSeconds < 1 || $token->generation !== $this->generationOf($key)) {
+        // A missing generation means the token was invalidated or forgotten: refuse, and register nothing.
+        if ($ttlSeconds < 1 || ($this->generations[$key] ?? null) !== $token->generation) {
             return false;
         }
 
@@ -93,6 +107,18 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
 
             if ($this->entries[$key] === []) {
                 unset($this->entries[$key]);
+            }
+        }
+    }
+
+    /** Forgets the generation of every actor without a live entry, except the one being read. */
+    private function forgetIdleGenerations(string $keep): void
+    {
+        $this->sweep($this->clock->now()->getTimestamp());
+
+        foreach (array_keys($this->generations) as $key) {
+            if ($key !== $keep && !isset($this->entries[$key])) {
+                unset($this->generations[$key]);
             }
         }
     }

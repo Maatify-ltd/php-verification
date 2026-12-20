@@ -10,6 +10,8 @@ use Maatify\SharedCommon\Contracts\ClockInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Engine\Cooldown;
 use Maatify\Verification\Exception\PolicyNotRegisteredException;
+use Maatify\Verification\Exception\VerificationExceptionInterface;
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
 use Maatify\Verification\Persistence\Column;
 use Maatify\Verification\Persistence\Connection;
@@ -19,6 +21,7 @@ use Maatify\Verification\Policy\VerificationPolicyRegistry;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
 use PDO;
+use PDOException;
 use RuntimeException;
 
 /**
@@ -51,18 +54,30 @@ final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInte
     /**
      * @throws VerificationRateLimitedException When any window of the policy is full.
      * @throws PolicyNotRegisteredException When no policy is registered for the pair.
-     * @throws RuntimeException When the ledger returns a row of an unexpected shape.
+     * @throws VerificationInfrastructureException When the ledger cannot be read or returns a row of an unexpected shape.
      */
     public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
     {
-        $this->assertAllowedAt($actorType, $actorId, $purpose, $this->clock->now());
+        try {
+            $this->assertAllowedAt($actorType, $actorId, $purpose, $this->clock->now());
+        } catch (VerificationExceptionInterface $refusal) {
+            throw $refusal;
+        } catch (PDOException|RuntimeException $failure) {
+            throw new VerificationInfrastructureException('The issuance throttle cannot read the ledger.', previous: $failure);
+        }
     }
 
     /**
      * The same check at an instant the caller already read, so one operation uses one instant throughout.
      *
+     * This is the entry point the engine calls inside its own transaction. A storage failure propagates as the
+     * original `PDOException` there, because the transaction runner replays a deadlock by recognising that exact
+     * exception and the engine converts any other failure itself; use {@see self::assertAllowed()} outside the
+     * engine.
+     *
      * @throws VerificationRateLimitedException When any window of the policy is full.
      * @throws PolicyNotRegisteredException When no policy is registered for the pair.
+     * @throws PDOException On a storage failure, unchanged.
      * @throws RuntimeException When the ledger returns a row of an unexpected shape.
      */
     public function assertAllowedAt(ActorType $actorType, string $actorId, VerificationPurpose $purpose, DateTimeImmutable $now): void

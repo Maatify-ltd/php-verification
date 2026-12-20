@@ -116,7 +116,7 @@ final class DependencyBoundaryTest extends TestCase
         $manifest = self::manifest();
         $require = $manifest['require'] ?? [];
         self::assertIsArray($require);
-        $expected = ['php', 'ext-pdo', 'ext-pdo_mysql', ...array_keys(self::NAMESPACES)];
+        $expected = ['php', 'ext-ctype', 'ext-pdo', 'ext-pdo_mysql', ...array_keys(self::NAMESPACES)];
         $actual = array_keys($require);
         sort($expected);
         sort($actual);

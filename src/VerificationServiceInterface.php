@@ -111,7 +111,7 @@ interface VerificationServiceInterface
      * @param FlowId $flowId The flow returned by `startFlow`.
      *
      * @throws ReservationSupersededException When a newer flow replaced it.
-     * @throws ReservationExpiredException When it expired or no longer exists.
+     * @throws ReservationExpiredException When it expired, no longer exists, or was released before a code was issued.
      * @throws FlowInvalidatedException When the consumer invalidated it.
      * @throws FlowExhaustedException When it used all of its attempts.
      * @throws FlowAlreadyMaterializedException When a code was already issued for it.
