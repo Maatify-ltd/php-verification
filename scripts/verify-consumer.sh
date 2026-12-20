@@ -73,6 +73,7 @@ consumer_run() {
 }
 JSON
     cp "$root/tests/Consumer/consumer.php" "$work/consumer/consumer.php"
+    cp "$root/tests/Consumer/verify-child.php" "$work/consumer/verify-child.php"
 
     cd "$work/consumer"
     if [ -n "$resolve_lock" ]; then

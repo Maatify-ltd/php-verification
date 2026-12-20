@@ -6,6 +6,7 @@ namespace Maatify\Verification\Tests\Integration;
 
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Integration\Support\SchemaFixture;
+use Maatify\Verification\Tests\Support\TransactionLeak;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -32,7 +33,9 @@ final class SchemaConstraintsTest extends TestCase
 
     protected function tearDown(): void
     {
+        $leaked = TransactionLeak::rollBackAndReport($this->pdo);
         SchemaFixture::drop($this->pdo);
+        self::assertFalse($leaked, 'The test left a transaction open on its connection.');
     }
 
     /**

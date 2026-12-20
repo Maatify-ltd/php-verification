@@ -12,8 +12,8 @@ declare(strict_types=1);
 // exceptions) loads through the production autoloader and can be consumed and
 // implemented from outside the package, and (P3) that a realistic workflow runs through the public
 // API against the real database: issue, refuse by cooldown, verify wrongly, verify correctly, inspect,
-// release, with the observable results checked. Only the core engine's operations are exercised; the
-// stages after P3 (invalidate, erase, purge, reservation consumption) add their own workflow.
+// release, with the observable results checked, then reservation consumption (commit, rollback and release,
+// a forged token), invalidation, the read cache, erasure, purge and a real two-process race on one code.
 
 use Composer\InstalledVersions;
 
@@ -93,6 +93,12 @@ use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Result\CooldownActive;
 use Maatify\Verification\Result\Issued;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
+use Maatify\Verification\Cache\InMemoryReadCache;
+use Maatify\Verification\Engine\PurgeExpiredCodes;
+use Maatify\Verification\Enum\ConsumeMode;
+use Maatify\Verification\Enum\ReadConsistency;
+use Maatify\Verification\Result\ConsumeReservation;
+use Maatify\SharedCommon\Contracts\ClockInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Enum\CodeKind;
 use Maatify\Verification\Enum\FlowState;
@@ -313,6 +319,148 @@ try {
     $fingerprint = $stored === false ? '' : (string) $stored->fetchColumn();
     check(strlen($fingerprint) === 32 && !str_contains($fingerprint, $rawCode), 'only a 32-byte fingerprint is stored, never the raw code');
     check($logger->lines === [], 'no warning was logged on the normal path');
+
+    // ---- Reservation consumption, invalidation, read cache, erasure, purge and a real race (P3-P7) -----
+    $reserveService = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')));
+    $states = static function () use ($pdo): array {
+        $statement = $pdo->query('SELECT `state` FROM `maa_verification_issuance_ledger` ORDER BY `id`');
+
+        return $statement === false ? [] : $statement->fetchAll(PDO::FETCH_COLUMN);
+    };
+    /** @return array{string, ConsumeReservation} */
+    $reserveFor = static function (ActorKey $who) use ($reserveService, $purpose): array {
+        $issued = $reserveService->issue($who, $purpose);
+        $raw = $issued instanceof Issued ? $issued->code->reveal() : '';
+        $reserved = $reserveService->verify($who, $purpose, $raw, mode: ConsumeMode::TransactionalConsume);
+
+        return [$raw, $reserved->reservation ?? throw new LogicException('TransactionalConsume returned no reservation.')];
+    };
+
+    // TransactionalConsume: reserved, finalized inside the consumer's own transaction, committed.
+    $buyer = new ActorKey(new ActorType('customer'), 'tx-commit');
+    [, $reservation] = $reserveFor($buyer);
+    check(strlen($reservation->token()) > 0, 'TransactionalConsume returns a reservation instead of consuming');
+    check(count($reserveService->inspect($buyer, $purpose)->liveFlows) === 1, 'a reserved flow is still live until it is finalized');
+    $pdo->beginTransaction();
+    $handle = $reserveService->finalizeConsumption($reservation);
+    $pdo->commit();
+    $handle->invalidate();
+    check($reserveService->inspect($buyer, $purpose)->liveFlows === [], 'finalizeConsumption plus the consumer commit consumes the flow');
+    check(in_array('consumed', $states(), true), 'the database holds the consumed flow');
+
+    // Finalize rolled back together with the consumer's effect, then the reservation is released and the code still works.
+    $rolled = new ActorKey(new ActorType('customer'), 'tx-rollback');
+    [$rolledCode, $rolledReservation] = $reserveFor($rolled);
+    $pdo->beginTransaction();
+    $reserveService->finalizeConsumption($rolledReservation);
+    $pdo->rollBack();
+    check(count($reserveService->inspect($rolled, $purpose)->liveFlows) === 1, 'a finalize that rolled back did not consume the flow');
+    check($reserveService->releaseConsumption($rolledReservation), 'releaseConsumption gives the reservation back after the confirmed rollback');
+    check(!$reserveService->verify($rolled, $purpose, $rolledCode)->isReserved(), 'the same code verifies after the release');
+
+    // A forged reservation is refused.
+    $forger = new ActorKey(new ActorType('customer'), 'tx-forged');
+    [, $genuine] = $reserveFor($forger);
+    $forged = new ConsumeReservation($genuine->flowId, 'forged-token-' . str_repeat('x', 20), $genuine->consumeUntil);
+    $pdo->beginTransaction();
+    try {
+        $reserveService->finalizeConsumption($forged);
+        check(false, 'a forged reservation token is refused');
+    } catch (VerificationExceptionInterface) {
+        check(true, 'a forged reservation token is refused');
+    } finally {
+        $pdo->rollBack();
+    }
+
+    // Invalidation.
+    $invalid = new ActorKey(new ActorType('customer'), 'invalidate');
+    $reserveService->issue($invalid, $purpose);
+    check($reserveService->invalidateAllFor($invalid, $purpose)->flowsInvalidated === 1, 'invalidateAllFor reports the flow it ended');
+    check($reserveService->inspect($invalid, $purpose)->liveFlows === [], 'an invalidated flow is no longer live');
+
+    // Cached inspect never differs from the database and never outlives a write.
+    $cache = new InMemoryReadCache(new SystemClock(new DateTimeZone('UTC')));
+    $cachedService = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), cache: $cache);
+    $cached = new ActorKey(new ActorType('customer'), 'cached');
+    $cachedService->issue($cached, $purpose);
+    $viewA = $cachedService->inspect($cached, $purpose, ReadConsistency::Cached);
+    $viewB = $cachedService->inspect($cached, $purpose, ReadConsistency::Cached);
+    check(count($viewA->liveFlows) === 1 && $viewA->liveFlows[0]->flowId->equals($viewB->liveFlows[0]->flowId), 'a cached inspect equals the database view');
+    $cachedService->invalidateAllFor($cached, $purpose);
+    check($cachedService->inspect($cached, $purpose, ReadConsistency::Cached)->liveFlows === [], 'a library write drops the cached view');
+
+    // A real race: two processes verify the same correct code at the same moment; exactly one wins.
+    $racer = new ActorKey(new ActorType('customer'), 'race');
+    $raced = $reserveService->issue($racer, $purpose);
+    $raceCode = $raced instanceof Issued ? $raced->code->reveal() : '';
+    $go = sys_get_temp_dir() . '/consumer-race-go-' . bin2hex(random_bytes(6));
+    $here = (string) getcwd();
+    $processes = [];
+    $readyFiles = [];
+    foreach ([1, 2] as $child) {
+        $readyFiles[$child] = sys_get_temp_dir() . '/consumer-race-ready-' . $child . '-' . bin2hex(random_bytes(6));
+        $pipes = [];
+        $process = proc_open(
+            [PHP_BINARY, $here . '/verify-child.php', $readyFiles[$child], $go, 'email_verification', 'race', $raceCode],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            $here,
+        );
+        if (!is_resource($process)) {
+            refuse('race child ' . $child . ' could not be started');
+        }
+        check(true, 'race child ' . $child . ' started');
+        $processes[$child] = [$process, $pipes];
+    }
+    $deadline = microtime(true) + 30.0;
+    while (microtime(true) < $deadline && count(array_filter($readyFiles, 'is_file')) < 2) {
+        usleep(5000);
+    }
+    check(count(array_filter($readyFiles, 'is_file')) === 2, 'both race children are ready');
+    file_put_contents($go, '1');
+    $codes = [];
+    foreach ($processes as [$process, $pipes]) {
+        $errors = stream_get_contents($pipes[2]);
+        stream_get_contents($pipes[1]);
+        $codes[] = proc_close($process);
+        if ($errors !== '' && $errors !== false) {
+            fwrite(STDERR, $errors);
+        }
+    }
+    foreach ([...$readyFiles, $go] as $leftover) {
+        if (is_file($leftover)) {
+            unlink($leftover);
+        }
+    }
+    sort($codes);
+    check($codes === [0, 3], 'of two concurrent verifications of one code exactly one succeeds and the other is refused as invalid');
+
+    // Erasure.
+    $erase = new ActorKey(new ActorType('customer'), 'erase');
+    $reserveService->issue($erase, $purpose);
+    $erased = $reserveService->eraseActor($erase);
+    check($erased->isComplete(), 'eraseActor reports a complete erasure');
+    $left = $pdo->query("SELECT COUNT(*) FROM `maa_verification_scopes` WHERE `actor_id` = 'erase'");
+    check($left !== false && (int) $left->fetchColumn() === 0, 'an erased actor leaves no scope row');
+
+    // Purge, with a clock thirty days ahead so that everything ended above is past its retention.
+    $future = new class implements ClockInterface {
+        public function now(): DateTimeImmutable
+        {
+            return new DateTimeImmutable('+30 days', new DateTimeZone('UTC'));
+        }
+
+        public function getTimezone(): DateTimeZone
+        {
+            return new DateTimeZone('UTC');
+        }
+    };
+    $purge = new PurgeExpiredCodes($pdo, $registry, $future, $logger);
+    $report = $purge->run($purge->minimumRetentionSeconds());
+    check($report->flowsDeleted >= 4 && $report->codesDeleted >= 4, 'purge deletes the ended flows and their stored codes');
+    $remaining = $pdo->query('SELECT COUNT(*) FROM `maa_verification_issuance_ledger`');
+    check($remaining !== false && (int) $remaining->fetchColumn() === 0, 'after the purge no ended flow is left in the ledger');
+    check($logger->lines === [], 'no warning was logged by any of the operations above');
 } finally {
     $dropAll();
 }

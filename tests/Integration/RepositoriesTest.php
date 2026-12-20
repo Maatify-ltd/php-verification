@@ -21,6 +21,7 @@ use Maatify\Verification\Tests\Integration\Support\SchemaFixture;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Tests\Support\TransactionLeak;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\TestCase;
@@ -59,7 +60,9 @@ final class RepositoriesTest extends TestCase
             unlink($this->readyFile);
         }
 
+        $leaked = TransactionLeak::rollBackAndReport($this->pdo);
         SchemaFixture::drop($this->pdo);
+        self::assertFalse($leaked, 'The test left a transaction open on its connection.');
     }
 
     public function testThePhysicalTableNamesMatchTheShippedSchema(): void

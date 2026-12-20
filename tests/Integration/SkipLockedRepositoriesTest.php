@@ -17,6 +17,7 @@ use Maatify\Verification\Tests\Integration\Support\SchemaFixture;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Tests\Support\TransactionLeak;
 use PDO;
 use PHPUnit\Framework\TestCase;
 
@@ -53,7 +54,9 @@ final class SkipLockedRepositoriesTest extends TestCase
             $this->holder->rollBack();
         }
 
+        $leaked = TransactionLeak::rollBackAndReport($this->pdo);
         SchemaFixture::drop($this->pdo);
+        self::assertFalse($leaked, 'The test left a transaction open on its connection.');
     }
 
     private function scope(): int

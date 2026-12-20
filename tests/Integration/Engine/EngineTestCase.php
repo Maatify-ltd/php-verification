@@ -24,6 +24,7 @@ use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\FlowId;
 use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Tests\Support\TransactionLeak;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use Throwable;
@@ -58,7 +59,9 @@ abstract class EngineTestCase extends TestCase
         }
 
         $this->holders = [];
+        $leaked = TransactionLeak::rollBackAndReport($this->pdo);
         SchemaFixture::drop($this->pdo);
+        self::assertFalse($leaked, 'The test left a transaction open on the connection the service uses.');
     }
 
     /**
