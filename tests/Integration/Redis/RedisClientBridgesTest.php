@@ -69,6 +69,22 @@ final class RedisClientBridgesTest extends TestCase
         }
     }
 
+    /**
+     * A script that changes state must run exactly once per call on the success path. The shipped scripts are idempotent
+     * for equal arguments, so only a probe that counts can tell one run from two: an INCR returns 1 after one run and
+     * 2 if the bridge ran the script twice.
+     */
+    public function testEveryClientRunsAStateChangingScriptExactlyOncePerCall(): void
+    {
+        foreach (Endpoint::clients() as $name => $client) {
+            $key = 'once:' . $name . ':' . bin2hex(random_bytes(4));
+
+            self::assertSame(1, $client->eval('return redis.call("INCR", KEYS[1])', [$key], []), $name . ': the first call ran the script once');
+            self::assertSame(2, $client->eval('return redis.call("INCR", KEYS[1])', [$key], []), $name . ': the second call ran it once more, not twice');
+            self::assertSame('2', $this->redis->command('GET', $key), $name . ': the stored count is the number of calls');
+        }
+    }
+
     public function testEveryClientNormalizesRepliesTheSameWay(): void
     {
         foreach (Endpoint::clients() as $name => $client) {
