@@ -371,14 +371,15 @@ final class RedisLayerBehaviorTest extends TestCase
     {
         $client = new FlakyClient(new RespScriptClient($this->redis));
         $cache = Fixtures::cache($client, $this->prefix);
-        $cache->put($cache->beginRead($this->actor), $this->email(), new FlowView([], false, null), 1);
+        $cache->put($cache->beginRead($this->actor), $this->email(), new FlowView([], false, null), 3);
 
         $client->down = true;
         $this->expectFailure(fn() => $cache->invalidateActor($this->actor), 'the invalidation during the outage');
         $client->down = false;
 
         self::assertInstanceOf(FlowView::class, $cache->get($this->actor, $this->email()), 'After Redis returns, the old entry is served for the rest of its lifetime (documented; Fresh and every decision are unaffected).');
-        sleep(2);
+        // Lifetime 3 seconds: a wide margin to still be served above, and 4 seconds is a full second past the end.
+        sleep(4);
         self::assertNull($cache->get($this->actor, $this->email()), 'And it ends by its own lifetime.');
     }
 
@@ -407,7 +408,12 @@ final class RedisLayerBehaviorTest extends TestCase
         return (int) $match[1];
     }
 
-    private function fillUntilFull(): void
+    /**
+     * Writes filler until the server refuses one, and says whether it did. Only the server's own OOM refusal ends the
+     * loop: any other failure is a real fault and propagates. Under `allkeys-lru` the server evicts instead of
+     * refusing, so the loop then runs to its end and returns false.
+     */
+    private function fillUntilFull(): bool
     {
         $this->redis->command('CONFIG', 'SET', 'maxmemory', (string) ($this->usedMemory() + 400_000));
         $payload = str_repeat('x', 5000);
@@ -415,10 +421,41 @@ final class RedisLayerBehaviorTest extends TestCase
         for ($i = 0; $i < 300; ++$i) {
             try {
                 $this->redis->command('SET', 'filler:' . $i, $payload);
-            } catch (Throwable) {
-                return;
+            } catch (Throwable $refusal) {
+                if (!str_contains($refusal->getMessage() . ($refusal->getPrevious()?->getMessage() ?? ''), 'OOM')) {
+                    throw $refusal;
+                }
+
+                return true;
             }
         }
+
+        return false;
+    }
+
+    /**
+     * A `noeviction` server that is over its limit by a wide, stable margin. `used_memory` moves by buffers and
+     * allocator state while a test runs (more under load), so a limit set a few hundred bytes under it is not a full
+     * server for long; a limit of half of what is used stays below it whatever the jitter.
+     */
+    private function makeServerFull(): void
+    {
+        $this->redis->command('CONFIG', 'SET', 'maxmemory-policy', 'noeviction');
+        self::assertTrue($this->fillUntilFull(), 'The filler must reach the memory limit.');
+        $this->redis->command('CONFIG', 'SET', 'maxmemory', (string) intdiv($this->usedMemory(), 2));
+    }
+
+    public function testTheFullStateSurvivesMemoryBeingFreedWhileTheTestRuns(): void
+    {
+        $this->makeServerFull();
+
+        // What a busy host does to used_memory between the setup and the write: free tens of kilobytes.
+        for ($i = 0; $i < 20; ++$i) {
+            $this->redis->command('DEL', 'filler:' . $i);
+        }
+
+        $refused = Raised::by(fn() => $this->redis->command('SET', 'one-more', 'x'));
+        self::assertNotNull($refused, 'A write on a full server stays refused after memory is freed.');
     }
 
     public function testUnderEvictionTheCacheTakesTheMissAndNeverServesAnOrphan(): void
@@ -445,9 +482,7 @@ final class RedisLayerBehaviorTest extends TestCase
     public function testOnAFullServerAPlainWriteIsRefusedAndEveryThrottleCallEitherFailsWithNothingRecordedOrIsRecorded(): void
     {
         $throttle = Fixtures::throttle($this->redis, $this->prefix, new VerificationPolicyRegistry([Policies::email(limits: [3600 => 50]), Policies::reset()]));
-        $this->redis->command('CONFIG', 'SET', 'maxmemory-policy', 'noeviction');
-        $this->fillUntilFull();
-        $this->redis->command('CONFIG', 'SET', 'maxmemory', (string) ($this->usedMemory() - 1000));
+        $this->makeServerFull();
 
         $refused = Raised::by(fn() => $this->redis->command('SET', 'one-more', 'x'));
         self::assertNotNull($refused, 'A plain write on a full server must be refused.');

@@ -22,6 +22,7 @@ use Maatify\Verification\Result\ConsumeReservation;
 use Maatify\Verification\Result\IssuedCode;
 use Maatify\Verification\Result\Started;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
+use Maatify\Verification\Tests\Support\IniSetting;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\RecordingCache;
 use Maatify\Verification\Value\FlowId;
@@ -189,21 +190,29 @@ final class TransactionalConsumeTest extends EngineTestCase
      */
     public function testAFailureInsideFinalizeNeverCarriesTheTokenInItsTrace(): void
     {
-        ini_set('zend.exception_ignore_args', '0');
-        [$reservation] = $this->reserved();
-        $holder = $this->holdFlowLock($reservation->flowId->value);
-        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
-        $this->pdo->beginTransaction();
+        // The setting is changed for the whole preparation too: a failure while reserving or locking must not leak it.
+        IniSetting::during('zend.exception_ignore_args', '0', function (): void {
+            [$reservation] = $this->reserved();
+            $holder = $this->holdFlowLock($reservation->flowId->value);
 
-        try {
-            $this->service->finalizeConsumption($reservation);
-            self::fail('The finalize was expected to time out on the held row.');
-        } catch (VerificationInfrastructureException $exception) {
-            self::assertFalse($this->traceCarries($exception, $reservation->token()), 'The token is in a trace frame.');
-        } finally {
-            $this->pdo->rollBack();
-            $holder->rollBack();
-        }
+            try {
+                $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+                $this->pdo->beginTransaction();
+
+                try {
+                    $this->service->finalizeConsumption($reservation);
+                    self::fail('The finalize was expected to time out on the held row.');
+                } catch (VerificationInfrastructureException $exception) {
+                    self::assertFalse($this->traceCarries($exception, $reservation->token()), 'The token is in a trace frame.');
+                } finally {
+                    if ($this->pdo->inTransaction()) {
+                        $this->pdo->rollBack();
+                    }
+                }
+            } finally {
+                $holder->rollBack();
+            }
+        });
     }
 
     private function traceCarries(\Throwable $exception, string $needle): bool

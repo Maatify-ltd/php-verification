@@ -21,6 +21,7 @@ use Maatify\Verification\Tests\Integration\Support\SchemaFixture;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Tests\Support\TransactionLeak;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\TestCase;
@@ -41,6 +42,8 @@ final class RepositoriesTest extends TestCase
     /** @var array<int, mixed> */
     private array $pipes = [];
 
+    private string $readyFile = '';
+
     protected function setUp(): void
     {
         $this->pdo = IntegrationDatabase::connect();
@@ -53,7 +56,13 @@ final class RepositoriesTest extends TestCase
 
     protected function tearDown(): void
     {
+        if ($this->readyFile !== '' && is_file($this->readyFile)) {
+            unlink($this->readyFile);
+        }
+
+        $leaked = TransactionLeak::rollBackAndReport($this->pdo);
         SchemaFixture::drop($this->pdo);
+        self::assertFalse($leaked, 'The test left a transaction open on its connection.');
     }
 
     public function testThePhysicalTableNamesMatchTheShippedSchema(): void
@@ -144,7 +153,7 @@ final class RepositoriesTest extends TestCase
         $held = $this->scopes->lock($actor, $purpose, $this->now);
 
         $child = $this->startChild();
-        usleep(800_000);
+        $this->waitUntilTheChildRequestsTheLock();
         self::assertTrue($this->childIsRunning($child), 'The child must be blocked on the held scope.');
         $this->pdo->commit();
 
@@ -158,7 +167,7 @@ final class RepositoriesTest extends TestCase
         $this->scopes->lock($this->actor('42'), new VerificationPurpose('email_verification'), $this->now);
 
         $child = $this->startChild();
-        usleep(800_000);
+        $this->waitUntilTheChildRequestsTheLock();
         self::assertTrue($this->childIsRunning($child), 'The child must be blocked on the uncommitted scope.');
         $this->pdo->rollBack();
 
@@ -385,7 +394,8 @@ final class RepositoriesTest extends TestCase
     private function startChild(): mixed
     {
         $pipes = [];
-        $environment = array_merge(getenv(), []);
+        $this->readyFile = sys_get_temp_dir() . '/lock-scope-ready-' . bin2hex(random_bytes(6));
+        $environment = array_merge(getenv(), ['VERIFICATION_CHILD_READY_FILE' => $this->readyFile]);
         $process = proc_open(
             [PHP_BINARY, dirname(__DIR__) . '/Integration/Support/lock-scope.php'],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
@@ -397,6 +407,22 @@ final class RepositoriesTest extends TestCase
         $this->pipes[(int) $process] = $pipes;
 
         return $process;
+    }
+
+    /**
+     * Waits until the child reports it is about to ask for the lock, then gives the lock request time to reach the
+     * server. A fixed sleep from the spawn measured process start-up under load, not the wait on the held lock.
+     */
+    private function waitUntilTheChildRequestsTheLock(): void
+    {
+        $deadline = microtime(true) + 15.0;
+
+        while (!is_file($this->readyFile) && microtime(true) < $deadline) {
+            usleep(10_000);
+        }
+
+        self::assertFileExists($this->readyFile, 'The child never reached the point where it asks for the lock.');
+        usleep(500_000);
     }
 
     /** @param resource $process */

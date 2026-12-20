@@ -260,13 +260,17 @@ final class EligibilityTimingTest extends EngineTestCase
         self::assertSame($counts['with'], $counts['without'], 'The two paths must cost the same statements: ' . json_encode($counts));
     }
 
-    /** The statistic must be able to fail: a deliberate asymmetry of one millisecond is caught. */
+    /** The statistic must be able to fail: it is the gate's own `violations()` that is asked, on known distributions. */
     public function testTheComparisonDetectsARealTimingDifference(): void
     {
         $fast = array_fill(0, 100, 900.0);
         $slow = array_fill(0, 100, 2900.0);
 
-        self::assertGreaterThan(max(0.35 * 2900.0, 400.0), abs(self::percentile($fast, 50) - self::percentile($slow, 50)));
+        $found = self::violations('witness', $fast, $slow);
+
+        self::assertCount(2, $found, 'Both the median and the 90th percentile must be flagged for a two-millisecond asymmetry.');
+        self::assertSame([], self::violations('witness', $fast, $fast), 'Identical distributions are comparable.');
+        self::assertSame([], self::violations('witness', array_fill(0, 100, 900.0), array_fill(0, 100, 1100.0)), 'A difference inside the tolerance is not a violation.');
     }
 
     /** @param list<float> $values */

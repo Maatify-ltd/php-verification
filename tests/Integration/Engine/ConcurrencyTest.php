@@ -8,6 +8,7 @@ use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Exception\ReservationSupersededException;
 use Maatify\Verification\Exception\VerificationBudgetExhaustedException;
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Persistence\Tables;
 use Maatify\Verification\Tests\Support\MutableClock;
 
@@ -143,6 +144,26 @@ final class ConcurrencyTest extends RaceTestCase
      * that comes after the replacement meets the new flow, is charged exactly once and never consumes the old
      * one; exactly one flow is live at the end.
      */
+    /**
+     * Lock-presence evidence for the race below (F7-R1-04): that test checks the outcome invariants, which a missing
+     * lock could also satisfy by luck of timing. Here another connection holds the scope row; `verify` and `issue`
+     * must each wait for it (and, with a one-second wait limit, fail as infrastructure failures) instead of
+     * deciding around the held scope.
+     */
+    public function testVerifyAndIssueBothWaitForTheScopeLock(): void
+    {
+        $code = $this->issued('7');
+        $holder = $this->holdScopeLocks();
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+
+        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $this->service->verify($this->actor('7'), $this->email(), $code->reveal())), 'verify must queue on the scope lock');
+        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $this->service->issue($this->actor('7'), $this->email())), 'issue must queue on the scope lock');
+
+        $holder->rollBack();
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 50');
+        self::assertFalse($this->service->verify($this->actor('7'), $this->email(), $code->reveal())->isReserved(), 'Once the scope is free the same code still verifies.');
+    }
+
     public function testIssueAndVerifyRacingNeverAcceptASupersededFlowAndChargeExactlyOnce(): void
     {
         $consumedFirst = 0;

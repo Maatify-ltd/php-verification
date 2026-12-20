@@ -60,20 +60,25 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
         }
     }
 
-    /** The window is Redis's own clock, so these tests wait in real time with windows of a couple of seconds. */
+    /**
+     * The window is Redis's own clock, so these tests wait in real time. The reference instant is taken AFTER the first
+     * call returned: the stored entry is then older than the reference, so "the window has passed" can only err towards
+     * passed, whatever the load. Entries are spaced a full second apart inside a three-second window, so the assertion
+     * that a later entry is still inside has a margin of nearly a second, not a few tenths.
+     */
     public function testItAllowsTheLimitThenRefusesWithTheWaitAndAllowsAgainWhenTheWindowReallyPasses(): void
     {
-        $throttle = $this->throttle(perWindow: 2, window: 2);
-        $start = microtime(true);
+        $throttle = $this->throttle(perWindow: 2, window: 3);
 
         self::assertNull($this->consume($throttle));
-        usleep(300_000);
+        $start = microtime(true);
+        sleep(1);
         self::assertNull($this->consume($throttle));
 
         $wait = $this->consume($throttle);
-        self::assertContains($wait, [1, 2], 'The oldest entry leaves about 1.7 seconds from now: reported rounded up.');
+        self::assertContains($wait, [1, 2, 3], 'The oldest entry leaves about two seconds from now: reported rounded up.');
 
-        usleep((int) max(0, (2.1 - (microtime(true) - $start)) * 1_000_000));
+        usleep((int) max(0, (3.1 - (microtime(true) - $start)) * 1_000_000));
         self::assertNull($this->consume($throttle), 'The oldest entry has really left the window.');
         self::assertNotNull($this->consume($throttle), 'The second one and the new one are inside: the limit holds again.');
     }
@@ -81,8 +86,8 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
     public function testARefusedCallConsumesNothingAndALimitIsPerActorAndPurpose(): void
     {
         $throttle = $this->throttle(perWindow: 1, window: 2);
-        $start = microtime(true);
         self::assertNull($this->consume($throttle));
+        $start = microtime(true);
         self::assertNotNull($this->consume($throttle));
         usleep(400_000);
         self::assertNotNull($this->consume($throttle));

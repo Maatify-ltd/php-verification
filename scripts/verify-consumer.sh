@@ -28,10 +28,10 @@ fi
 consumer_run() {
     local work="$1"
 
-    # Artifact copy: package content only (no vendor, lock, caches).
+    # Artifact copy: what `git archive` would ship for the current working tree (tracked and new files, uncommitted
+    # edits included; export-ignore and .gitignore honoured), so the consumer installs the real artifact content.
     mkdir "$work/artifact" "$work/consumer"
-    (cd "$root" && tar --exclude=./vendor --exclude=./composer.lock --exclude=./.phpunit.cache --exclude=./.php-cs-fixer.cache -cf - .) \
-        | (cd "$work/artifact" && tar -xf -)
+    "$root/scripts/build-artifact-tree.sh" "$root" "$work/artifact"
 
     cat > "$work/consumer/composer.json" <<JSON
 {
@@ -65,6 +65,7 @@ consumer_run() {
 }
 JSON
     cp "$root/tests/Consumer/consumer.php" "$work/consumer/consumer.php"
+    cp "$root/tests/Consumer/verify-child.php" "$work/consumer/verify-child.php"
 
     cd "$work/consumer"
     if [ -n "$resolve_lock" ]; then
@@ -87,7 +88,7 @@ JSON
 # the real-client tests), so the harness runs PHP from a scan directory that leaves it out, and consumer.php asserts
 # that the extension really is unloaded and that no Redis client class exists, failing closed otherwise.
 php_without_redis() {
-    local scan filtered file status=0
+    local scan filtered file status=0 grep_status
     # PHP 8.5 and later print the paths of `php --ini` in double quotes; older versions print them bare.
     scan="$(php --ini | sed -n 's/^Scan for additional .ini files in: *//p' | tr -d '"')"
     filtered="$(mktemp -d "${TMPDIR:-/tmp}/maatify-php-verification-ini.XXXXXX")"
@@ -96,7 +97,14 @@ php_without_redis() {
             [ -e "$file" ] || continue
             # Content, not file name: only the line that loads redis is dropped, so a file that loads other
             # extensions too (PDO, ...) keeps them.
-            grep -viE '^[[:space:]]*(zend_)?extension[[:space:]]*=[[:space:]]*"?([^"[:space:];]*/)?redis(\.so|\.dll)?"?[[:space:]]*(;.*)?$' "$file" > "$filtered/$(basename "$file")" || true
+            # grep -v exits 1 when it kept no line (a file that only loaded redis): that is fine; 2 or more is a failure.
+            grep_status=0
+            grep -viE '^[[:space:]]*(zend_)?extension[[:space:]]*=[[:space:]]*"?([^"[:space:];]*/)?redis(\.so|\.dll)?"?[[:space:]]*(;.*)?$' "$file" > "$filtered/$(basename "$file")" || grep_status=$?
+            if [ "$grep_status" -gt 1 ]; then
+                echo "Could not filter $file (grep exit status $grep_status)." >&2
+                rm -rf "$filtered"
+                return 1
+            fi
         done
     fi
     if [ "${VERIFICATION_CONSUMER_DEBUG_INI:-}" = 1 ] || ! PHP_INI_SCAN_DIR="$filtered" php -r 'exit(extension_loaded("pdo") ? 0 : 1);'; then

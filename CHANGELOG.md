@@ -29,3 +29,11 @@ Staged build. The public contract is declared, the schema DDL is verified on Mar
 - `TableBackedIssuanceThrottle::assertAllowed()` reports a storage failure as `VerificationInfrastructureException` (the throttle contract) instead of a raw `PDOException`; the engine's in-transaction entry point still passes `PDOException` through so a deadlock stays replayable.
 - `materialize()` on a flow released before any code was issued now throws `ReservationExpiredException` instead of `FlowAlreadyMaterializedException` ("a code was already issued"), which was false.
 - `InMemoryReadCache` forgets the generations of idle actors once more than 1024 are tracked, so reads that never store anything no longer grow memory without bound.
+
+### Verification
+
+- Gates fail in the case they exist for, each proved by a negative test (`GateScriptsTest`): the PHP lint fails on a missing required path or a failing `find` and also covers the governance helper; the whitespace check rejects CRLF line endings as well as trailing whitespace; the Consumer Verification Harness installs the `git archive` content and no longer swallows a failing `grep`; `composer check:autoload` (strict PSR-4) joined `check:static`.
+- The Consumer Verification Harness now also runs reservation consumption (commit, rollback and release, a forged token), invalidation, the cached inspect, erasure, purge and a real two-process race on one code.
+- Test stability: the Redis full-server test no longer depends on a 1000-byte margin, throttle and cache timing tests have wide margins and measure from the right instant, lock-wait tests wait for the child to reach its lock request, and a leaked open transaction fails the test that left it.
+- Mutation survivors M11 (the phpredis bridge running a script twice) and M12 (a lost `SKIP LOCKED`, per statement) are now killed by direct tests.
+- Documented: the CI tool installation policy and the procedure for approving a new PHP 8.6 patch (`CONTRIBUTING.md`).

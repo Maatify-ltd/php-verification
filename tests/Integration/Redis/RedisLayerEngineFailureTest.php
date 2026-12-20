@@ -96,7 +96,7 @@ final class RedisLayerEngineFailureTest extends EngineTestCase
     public function testAnEntryServedAfterAFailedInvalidationEndsByItsLifetimeWhileFreshAndDecisionsAreUnaffected(): void
     {
         $client = new FlakyClient(new RespScriptClient($this->redis));
-        $service = $this->build(cache: Fixtures::cache($client, $this->prefix), readCacheTtl: 1);
+        $service = $this->build(cache: Fixtures::cache($client, $this->prefix), readCacheTtl: 3);
         $actor = $this->actor('602');
         $service->issue($actor, $this->email());
         self::assertCount(1, $service->inspect($actor, $this->email(), ReadConsistency::Cached)->liveFlows, 'the entry is cached with the live flow');
@@ -109,7 +109,8 @@ final class RedisLayerEngineFailureTest extends EngineTestCase
         self::assertSame([], $service->inspect($actor, $this->email(), ReadConsistency::Fresh)->liveFlows, 'Fresh is unaffected');
         self::assertInstanceOf(CooldownActive::class, $service->startFlow($actor, $this->email()), 'and every decision is the database\'s: the ladder still refuses a new flow, exactly as without a cache');
 
-        sleep(2);
+        // The entry lives 3 seconds: the displays above have a wide margin to stay inside it, and 4 seconds is a full second past it.
+        sleep(4);
         self::assertEquals($service->inspect($actor, $this->email(), ReadConsistency::Fresh), $service->inspect($actor, $this->email(), ReadConsistency::Cached), 'the stale entry ended by its lifetime: Cached equals Fresh again');
     }
 
