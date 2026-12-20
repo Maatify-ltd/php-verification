@@ -409,8 +409,13 @@ try {
         if (!is_resource($process)) {
             refuse('race child ' . $child . ' could not be started');
         }
+        $stdout = $pipes[1] ?? null;
+        $stderr = $pipes[2] ?? null;
+        if (!is_resource($stdout) || !is_resource($stderr)) {
+            refuse('race child ' . $child . ' has no output pipes');
+        }
         check(true, 'race child ' . $child . ' started');
-        $processes[$child] = [$process, $pipes];
+        $processes[$child] = [$process, $stdout, $stderr];
     }
     $deadline = microtime(true) + 30.0;
     while (microtime(true) < $deadline && count(array_filter($readyFiles, 'is_file')) < 2) {
@@ -419,9 +424,9 @@ try {
     check(count(array_filter($readyFiles, 'is_file')) === 2, 'both race children are ready');
     file_put_contents($go, '1');
     $codes = [];
-    foreach ($processes as [$process, $pipes]) {
-        $errors = stream_get_contents($pipes[2]);
-        stream_get_contents($pipes[1]);
+    foreach ($processes as [$process, $stdout, $stderr]) {
+        $errors = stream_get_contents($stderr);
+        stream_get_contents($stdout);
         $codes[] = proc_close($process);
         if ($errors !== '' && $errors !== false) {
             fwrite(STDERR, $errors);
