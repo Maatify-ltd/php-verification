@@ -1,10 +1,11 @@
 {
     "name": "maatify/php-verification",
-    "description": "Reusable PHP library for one-time verification flows (codes, scopes, issuance ledger) with a MariaDB-backed schema. Staged build: contract, schema, the core engine in both consume modes (ImmediateConsume, TransactionalConsume), invalidation, erasure and purge, and the optional read cache.",
+    "description": "One-time verification flows (OTP and tokens) on a generic actor model, enforced against MariaDB, with an optional Redis read cache and issuance throttle.",
     "keywords": [
         "verification",
-        "otp",
         "one-time-code",
+        "otp",
+        "mariadb",
         "pdo",
         "php",
         "maatify"
@@ -21,7 +22,8 @@
     ],
     "support": {
         "issues": "https://github.com/Maatify-ltd/php-verification/issues",
-        "source": "https://github.com/Maatify-ltd/php-verification"
+        "source": "https://github.com/Maatify-ltd/php-verification",
+        "security": "https://github.com/Maatify-ltd/php-verification/security/policy"
     },
     "autoload": {
         "psr-4": {
@@ -38,24 +40,26 @@
         "ext-ctype": "*",
         "ext-pdo": "*",
         "ext-pdo_mysql": "*",
-        "maatify/exceptions": "^1.1",
-        "maatify/php-persistence": "^1.2",
+        "maatify/exceptions": "^1.0",
+        "maatify/php-persistence": "^1.1",
         "maatify/shared-common": "^1.0",
         "psr/log": "^3.0"
     },
-    "suggest": {
-        "ext-redis": "Optional: run the Redis read cache and the Redis issuance throttle on the phpredis client (bridge PhpRedisScriptClient). The package works without it.",
-        "predis/predis": "Optional: run the Redis read cache and the Redis issuance throttle on the Predis client (bridge PredisScriptClient). The package works without it."
-    },
     "require-dev": {
         "composer/semver": "^3.4",
+        "ext-redis": "*",
         "friendsofphp/php-cs-fixer": "^3.88",
         "phpstan/phpstan": "^2.0",
         "phpunit/phpunit": "^11.5",
         "predis/predis": "^3.8"
     },
+    "suggest": {
+        "ext-redis": "Optional: run the Redis read cache and the Redis issuance throttle on the phpredis client (bridge PhpRedisScriptClient). The package works without it.",
+        "predis/predis": "Optional: run the Redis read cache and the Redis issuance throttle on the Predis client (bridge PredisScriptClient). The package works without it."
+    },
     "scripts": {
         "analyse": "phpstan analyse --level=max --memory-limit=512M",
+        "check:autoload": "@composer dump-autoload --optimize --strict-psr",
         "check:static": [
             "@composer validate --strict",
             "@verify:php-constraint",
@@ -65,7 +69,6 @@
             "@analyse",
             "@format:check"
         ],
-        "check:autoload": "@composer dump-autoload --optimize --strict-psr",
         "check:whitespace": "scripts/check-whitespace.sh",
         "format": "php-cs-fixer fix",
         "format:check": "php-cs-fixer fix --dry-run --diff",
@@ -77,6 +80,7 @@
         ],
         "test:integration": "scripts/with-integration-db.sh scripts/integration-suite.sh",
         "test:unit": "phpunit --testsuite Unit",
+        "verify:archive": "scripts/verify-archive.sh",
         "verify:composer-capability": "scripts/verify-composer-capability.sh",
         "verify:consumer": "scripts/with-integration-db.sh scripts/verify-consumer.sh",
         "verify:examples": "scripts/with-integration-db.sh scripts/smoke-examples.sh",
@@ -84,7 +88,7 @@
         "verify:php-floor": "@php scripts/verify-php-floor.php"
     },
     "config": {
-        "process-timeout": 1500,
+        "process-timeout": 900,
         "optimize-autoloader": true,
         "sort-packages": true,
         "platform": {

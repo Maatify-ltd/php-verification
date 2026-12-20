@@ -11,7 +11,7 @@
 
 **خارج النطاق (ثابت بالتصميم):** الإرسال بأنواعه، وربط الحساب بالأحقية، وكلمة المرور وتغييرها، وجلسات المستخدم، وأحداث دورة حياة الحساب، ومنطق الـ HTTP، وأي اعتماد على `php-rate-limiter` (D3)، وبحث بالكود وحده (`validateByCode`)، وجدول رابع، ومدير معاملات خاص (D18). المكتبة **تقدّم الحل البرمجي** لما تدّعيه ولا تترك نمطًا معروفًا للـ Host (D13).
 
-**الاعتماديات (من `composer.lock` للـ Host، وتُعاد قراءتها على الإصدارات المؤهَّلة عند P0/P7):** `maatify/php-persistence ^1.2` و`maatify/shared-common ^1.0` (`ClockInterface`) و`maatify/exceptions ^1.1` و`psr/log ^3`؛ PHP `^8.4`؛ `ext-pdo` وقاعدة البيانات الأساسية **MariaDB 11.4** (أي محرك آخر لا يُعلَن مدعومًا قبل اختباره، P7). Redis (اختياري، 7.4 عقدة واحدة) و`ext-redis` و`predis/predis` **ليست في `require`** ولا تدخل إلا في `suggest` (و`predis/predis` في `require-dev`) عند P7C، دون مس بحدود الاعتماديات المقبولة.
+**الاعتماديات (من `composer.lock` للـ Host، وتُعاد قراءتها على الإصدارات المؤهَّلة عند P0/P7):** `maatify/php-persistence ^1.1` و`maatify/shared-common ^1.0` (`ClockInterface`) و`maatify/exceptions ^1.0` و`psr/log ^3` (الأرضيات مثبَتة على `--prefer-lowest` كامل في REM-B4)؛ PHP `^8.4`؛ `ext-pdo` و`ext-pdo_mysql` (محرك PDO الوحيد لقاعدة MariaDB المؤهَّلة، وتشترطه `maatify/php-persistence` نفسها؛ الكود لا يسمّيه مباشرة بل يشغّل SQL خاصًا بـ MariaDB عبر PDO مُحقَن) وقاعدة البيانات الأساسية **MariaDB 11.4** (أي محرك آخر لا يُعلَن مدعومًا قبل اختباره، P7). Redis (اختياري، 7.4 عقدة واحدة) و`ext-redis` و`predis/predis` **ليست في `require`** ولا تدخل إلا في `suggest` (و`predis/predis` في `require-dev`) عند P7C، دون مس بحدود الاعتماديات المقبولة.
 
 ## 2. المراحل وبواباتها
 

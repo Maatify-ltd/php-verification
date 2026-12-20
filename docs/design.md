@@ -108,9 +108,9 @@
 
 | الحزمة | المثبَّت | PHP | الدور |
 |---|---|---|---|
-| `maatify/php-persistence` | `v1.2.0` (2026-12-11) | `^8.4` | المعاملات (`PdoTransactionRunner` وأدوات الـ attempt). قيد المكتبة `^1.2` لأن `PdoOneShotTransactionAttempt` منها |
+| `maatify/php-persistence` | `v1.2.0` (2026-12-11) | `^8.4` | المعاملات (`PdoTransactionRunner`). قيد المكتبة `^1.1` (REM-B4): أدنى إصدار قابل للحل على منصة الأرضية PHP 8.4.0 وقد اجتاز PHPStan وUnit وIntegration مرتين؛ `1.0.0` يشترط PHP ‏≥ 8.4.27 فلا يُختبر على الأرضية. `PdoOneShotTransactionAttempt` غير مستخدمة في الكود |
 | `maatify/shared-common` | `v1.0.2` | `^8.2` | `ClockInterface` (مصدر زمن واحد للقرارات والتواريخ) |
-| `maatify/exceptions` | `v1.1.0` | `^8.2` | تسلسل الأخطاء الدلالية |
+| `maatify/exceptions` | `v1.1.0` | `^8.2` | تسلسل الأخطاء الدلالية. قيد المكتبة `^1.0` (REM-B4): أدنى إصدار `1.0.0` اجتاز PHPStan وUnit وIntegration |
 | `psr/log` | `3.0.2` | `>=8.0` | التسجيل |
 | `maatify/php-rate-limiter` | `1.0.0-rc.3` | `^8.4` | **لا تُستخدم** (D3) |
 

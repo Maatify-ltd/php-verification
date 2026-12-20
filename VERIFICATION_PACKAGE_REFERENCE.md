@@ -4,7 +4,7 @@
 
 ## Scope
 
-A reusable PHP library for one-time verification flows built on a generic actor model `(actor_type, actor_id)`. It is a standalone Composer package and has no Host dependency. The approved design baseline is [`docs/design.md`](docs/design.md); it is a design record and not an API reference. This document is the authority for the declared contract.
+A reusable PHP library for one-time verification flows built on a generic actor model `(actor_type, actor_id)`. It is a standalone Composer package and has no Host dependency. The approved design baseline is [`docs/design.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/design.md); it is a design record and not an API reference. This document is the authority for the declared contract.
 
 ## Contract status
 
@@ -50,7 +50,7 @@ A verification flow is the unit managed for one scope `(actor type, actor id, pu
 | `invalidateAllFor(ActorKey, ?VerificationPurpose, TransactionOwnership)` | `InvalidationReport` (flows invalidated, cache cleanup status) | `Library` (default) or `Consumer` | P4 |
 | `eraseActor(ActorKey)` | `ErasureReport` | `Library` only | P4 |
 
-The full semantics (failure model, charging rules, neutrality, ownership) are in the DocBlocks of the interface; the design in [`docs/design.md`](docs/design.md) §3 is the rationale.
+The full semantics (failure model, charging rules, neutrality, ownership) are in the DocBlocks of the interface; the design in [`docs/design.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/design.md) §3 is the rationale.
 
 ### Value types
 

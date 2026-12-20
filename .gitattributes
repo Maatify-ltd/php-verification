@@ -1,5 +1,20 @@
+# Repository-development assets that a distributed archive (git archive, composer archive, a dist served from this
+# repository) must not ship: agent instructions and skills, the pinned Standards copy and its Manifest, the Decision
+# Index, the CI workflows, the design and build-plan documents and the historical experiment evidence. Consumer-facing
+# documentation, the examples, the schema, the tests and the scripts stay.
 /AGENTS.md export-ignore
 /.agents export-ignore
 /.claude export-ignore
+/.github export-ignore
 /docs/php-engineering-standards export-ignore
 /docs/decisions export-ignore
+/docs/design.md export-ignore
+/docs/build-plan.md export-ignore
+/docs/verification-package-evidence export-ignore
+/docs/verification export-ignore
+# Tests that verify the excluded development assets (Standards pin, Manifest, Decision Index, design and build-plan
+# documents, the PHP floor evidence) exist only to govern this repository and have nothing to read in an archive.
+/tests/Unit/Docs/StandardsAdoptionTest.php export-ignore
+/tests/Unit/Docs/ReferenceStageAccountingTest.php export-ignore
+/tests/Unit/Docs/DefaultActorTypeAuthorityTest.php export-ignore
+/tests/Unit/Tooling/PhpSecurityFloorGuardTest.php export-ignore

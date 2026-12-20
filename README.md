@@ -91,7 +91,7 @@ A raw code or key never reaches a log, a message or a serialization; the fingerp
 - [Usage Guide](docs/guides/USAGE_GUIDE.md): workflows and boundaries.
 - [Package Reference](VERIFICATION_PACKAGE_REFERENCE.md): the canonical contract and API inventory.
 - [Changelog](CHANGELOG.md) and [Security policy](SECURITY.md).
-- [Design](docs/design.md) and [build plan](docs/build-plan.md): the rationale and the staged plan.
+- [Design](https://github.com/Maatify-ltd/php-verification/blob/main/docs/design.md) and [build plan](https://github.com/Maatify-ltd/php-verification/blob/main/docs/build-plan.md): the rationale and the staged plan.
 
 ## Quality Status
 
@@ -112,6 +112,7 @@ PHPStan level max on the resolved dependency graph, PER-CS formatting, Unit and 
 | `composer test:integration` | Real MariaDB 11.4 and Redis 7.4 through Docker Compose, twice, with a residue check | tests |
 | `composer verify:consumer` | Consumer Verification Harness from two clean states, installing what `git archive` ships: the public workflow, reservation consumption, invalidation, read cache, erasure, purge and a two-process race | tests |
 | `composer verify:examples` | Every example against a disposable database | tests |
+| `composer verify:archive` | The tree `git archive` ships: consumer files present, no development asset, and the Unit suite passes inside the installed archive | quality |
 | `scripts/lint-workflows.sh .github/workflows` | Workflow files | workflow-lint |
 
 ## License
