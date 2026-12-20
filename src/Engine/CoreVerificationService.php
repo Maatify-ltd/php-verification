@@ -863,7 +863,7 @@ final class CoreVerificationService implements VerificationServiceInterface
         $now = $this->clock->now();
 
         if ($flow->state !== FlowState::Open) {
-            return $this->refusalForNonOpen($flow->state);
+            return $this->refusalForNonOpen($flow);
         }
 
         if ($flow->expiresAt <= $now) {
@@ -895,9 +895,13 @@ final class CoreVerificationService implements VerificationServiceInterface
         return new IssuedCode($flowId, $raw, $policy->codeKind, $flow->expiresAt, $fingerprint);
     }
 
-    private function refusalForNonOpen(FlowState $state): Throwable
+    private function refusalForNonOpen(FlowRow $flow): Throwable
     {
-        return match ($state) {
+        if ($flow->state === FlowState::Released && $flow->codeId === null) {
+            return new ReservationExpiredException('The flow was released before a code was issued.');
+        }
+
+        return match ($flow->state) {
             FlowState::Superseded => new ReservationSupersededException('A newer flow replaced this one.'),
             FlowState::Invalidated => new FlowInvalidatedException('The flow was invalidated.'),
             FlowState::Expired => new ReservationExpiredException('The flow expired.'),
@@ -1052,7 +1056,7 @@ final class CoreVerificationService implements VerificationServiceInterface
         return $refusal;
     }
 
-    private function releaseUnderLock(IssuedCode $issued): bool|Throwable
+    private function releaseUnderLock(#[SensitiveParameter] IssuedCode $issued): bool|Throwable
     {
         $probe = $this->flows->find($issued->flowId->value);
 

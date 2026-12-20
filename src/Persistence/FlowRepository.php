@@ -584,7 +584,7 @@ final readonly class FlowRepository
     }
 
     /** @param array<mixed> $row */
-    private function hydrate(array $row): FlowRow
+    private function hydrate(#[SensitiveParameter] array $row): FlowRow
     {
         return new FlowRow(
             Column::int($row, 'id'),

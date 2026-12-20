@@ -35,6 +35,7 @@
     },
     "require": {
         "php": "^8.4",
+        "ext-ctype": "*",
         "ext-pdo": "*",
         "ext-pdo_mysql": "*",
         "maatify/exceptions": "^1.1",

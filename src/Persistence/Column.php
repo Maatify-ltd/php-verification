@@ -6,6 +6,7 @@ namespace Maatify\Verification\Persistence;
 
 use DateTimeImmutable;
 use RuntimeException;
+use SensitiveParameter;
 
 /**
  * Typed reads from a fetched row. A value of the wrong shape means the stored data or the schema is not what
@@ -22,7 +23,7 @@ final class Column
      *
      * @return array<mixed>|null
      */
-    public static function row(mixed $fetched): ?array
+    public static function row(#[SensitiveParameter] mixed $fetched): ?array
     {
         if ($fetched === false) {
             return null;
@@ -32,7 +33,7 @@ final class Column
     }
 
     /** @param array<mixed> $row */
-    public static function int(array $row, string $name): int
+    public static function int(#[SensitiveParameter] array $row, string $name): int
     {
         $value = self::value($row, $name);
 
@@ -48,13 +49,13 @@ final class Column
     }
 
     /** @param array<mixed> $row */
-    public static function nullableInt(array $row, string $name): ?int
+    public static function nullableInt(#[SensitiveParameter] array $row, string $name): ?int
     {
         return self::value($row, $name) === null ? null : self::int($row, $name);
     }
 
     /** @param array<mixed> $row */
-    public static function string(array $row, string $name): string
+    public static function string(#[SensitiveParameter] array $row, string $name): string
     {
         $value = self::value($row, $name);
 
@@ -62,25 +63,25 @@ final class Column
     }
 
     /** @param array<mixed> $row */
-    public static function nullableString(array $row, string $name): ?string
+    public static function nullableString(#[SensitiveParameter] array $row, string $name): ?string
     {
         return self::value($row, $name) === null ? null : self::string($row, $name);
     }
 
     /** @param array<mixed> $row */
-    public static function time(array $row, string $name): DateTimeImmutable
+    public static function time(#[SensitiveParameter] array $row, string $name): DateTimeImmutable
     {
         return Timestamp::fromStorage(self::string($row, $name));
     }
 
     /** @param array<mixed> $row */
-    public static function nullableTime(array $row, string $name): ?DateTimeImmutable
+    public static function nullableTime(#[SensitiveParameter] array $row, string $name): ?DateTimeImmutable
     {
         return self::value($row, $name) === null ? null : self::time($row, $name);
     }
 
     /** @param array<mixed> $row */
-    private static function value(array $row, string $name): mixed
+    private static function value(#[SensitiveParameter] array $row, string $name): mixed
     {
         return array_key_exists($name, $row) ? $row[$name] : throw self::fault($name);
     }
