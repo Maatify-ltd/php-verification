@@ -22,7 +22,7 @@
 --     gathered without foreign keys; a foreign key adds parent-row locks that evidence
 --     does not cover, and the consume-confirmation path must not wait on the scope row.
 --     No row relates to a host table: `actor_id` is "Host-provided ID. No FK."
---   * Deletion: rows are never deleted by the lifecycle. Purging (a later stage) removes
+--   * Deletion: rows are never deleted by the lifecycle. The periodic purge (`PurgeExpiredCodes`) removes
 --     terminal rows by primary key after the derived retention.
 --   * `active_slot`: 1 while a flow is live, NULL otherwise (this contract version allows
 --     one live flow per scope). Live states are open, active and consuming.

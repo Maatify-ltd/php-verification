@@ -48,14 +48,14 @@ use SensitiveParameter;
  * {@see Enum\FlowState}). The code is only a means of proving the flow. At most one flow is live per scope in
  * this contract version.
  *
- * Contract status: this interface fixes the shape and the documented semantics of the ten operations. No
- * implementation ships yet, so nothing here is a behavior a consumer can rely on until the stage that implements
- * it; the status per operation is in `VERIFICATION_PACKAGE_REFERENCE.md`.
+ * Contract status: this interface fixes the shape and the documented semantics of the ten operations.
+ * {@see Engine\CoreVerificationService} implements them; the status and the guarantees per operation are in
+ * `VERIFICATION_PACKAGE_REFERENCE.md`.
  *
  * Transactions: `issue`, `materialize` and `verify` always run in a transaction the library owns and refuse an
  * already open one. `startFlow`, `releaseIssuance` and `invalidateAllFor` accept either ownership. The library
  * never begins, commits or replays inside a consumer-owned transaction. `finalizeConsumption` runs only inside
- * the consumer's transaction, and `releaseConsumption`, `eraseActor` and the periodic purge (a later stage) only in the library's.
+ * the consumer's transaction, and `releaseConsumption`, `eraseActor` and the periodic purge only in the library's.
  *
  * Failure model: expected refusals of starting a flow are results ({@see StartOutcome}, {@see IssueOutcome});
  * every failure of verification or misuse is an exception from the {@see Exception\VerificationExceptionInterface}
