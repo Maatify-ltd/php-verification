@@ -72,7 +72,8 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
     {
         $key = $token->actor->canonical();
 
-        if ($ttlSeconds < 1 || $token->generation !== $this->generationOf($key)) {
+        // A missing generation means the token was invalidated or forgotten: refuse, and register nothing.
+        if ($ttlSeconds < 1 || ($this->generations[$key] ?? null) !== $token->generation) {
             return false;
         }
 
