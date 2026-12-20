@@ -106,11 +106,11 @@ PHPStan level max on the resolved dependency graph, PER-CS formatting, Unit and 
 |---|---|---|
 | `php scripts/verify-php-floor.php` | PHP runtime security floor, before Composer | every job |
 | `composer validate --strict` | `composer.json` | quality, tests |
-| `composer check:static` | PHP constraint, syntax, whitespace, PHPStan max, PER-CS format | quality |
+| `composer check:static` | PHP constraint, syntax (src, tests, scripts, examples, tool config, governance helper), whitespace and line endings, strict PSR-4 autoloading, PHPStan max, PER-CS format | quality |
 | `composer analyse` | PHPStan max on the resolved tree | tests |
 | `composer test:unit` | Unit tests, including standards adoption, decision records, the clock scan and the dependency boundary | tests |
 | `composer test:integration` | Real MariaDB 11.4 and Redis 7.4 through Docker Compose, twice, with a residue check | tests |
-| `composer verify:consumer` | Consumer Verification Harness from two clean states | tests |
+| `composer verify:consumer` | Consumer Verification Harness from two clean states, installing what `git archive` ships: the public workflow, reservation consumption, invalidation, read cache, erasure, purge and a two-process race | tests |
 | `composer verify:examples` | Every example against a disposable database | tests |
 | `scripts/lint-workflows.sh .github/workflows` | Workflow files | workflow-lint |
 
