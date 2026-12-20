@@ -92,4 +92,4 @@ $L->commit();
 $C->rollBack();
 rec('L6', 'library op during uncommitted consumption sees no consumed row (snapshot) => no reset; rollback leaves budget intact', $n === 0 && fc($a) === 3, "seenConsumed=$n count=" . fc($a));
 printf("TOTAL %d FAIL %d\n", count($r), count(array_filter($r, fn($x) => $x[2] === 'FAIL')));
-file_put_contents(__DIR__ . '/results/exp3.json',json_encode($r,JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+file_put_contents(__DIR__ . '/results/exp3.json', json_encode($r, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));

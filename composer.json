@@ -71,7 +71,7 @@
         ],
         "check:whitespace": "scripts/check-whitespace.sh",
         "format": "php-cs-fixer fix",
-        "format:check": "php-cs-fixer fix --dry-run --diff",
+        "format:check": "php-cs-fixer fix --dry-run --diff --using-cache=no",
         "lint:php": "scripts/lint-php.sh",
         "lint:workflows": "scripts/lint-workflows.sh .github/workflows",
         "test": [
