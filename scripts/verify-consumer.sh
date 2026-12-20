@@ -31,15 +31,7 @@ consumer_run() {
     # Artifact copy: what `git archive` would ship for the current working tree (tracked and new files, uncommitted
     # edits included; export-ignore and .gitignore honoured), so the consumer installs the real artifact content.
     mkdir "$work/artifact" "$work/consumer"
-    if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        index="$work/index"
-        tree="$(cd "$root" && GIT_INDEX_FILE="$index" git add -A && GIT_INDEX_FILE="$index" git write-tree)"
-        (cd "$root" && git archive "$tree") | (cd "$work/artifact" && tar -xf -)
-    else
-        # A plain snapshot copy has no Git metadata: the content is already the artifact.
-        (cd "$root" && tar --exclude=./vendor --exclude=./composer.lock --exclude=./.phpunit.cache --exclude=./.php-cs-fixer.cache -cf - .) \
-            | (cd "$work/artifact" && tar -xf -)
-    fi
+    "$root/scripts/build-artifact-tree.sh" "$root" "$work/artifact"
 
     cat > "$work/consumer/composer.json" <<JSON
 {

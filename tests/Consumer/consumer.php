@@ -100,6 +100,9 @@ use Maatify\Verification\Result\CooldownActive;
 use Maatify\Verification\Result\Issued;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Cache\InMemoryReadCache;
+use Maatify\Verification\Contract\ReadToken;
+use Maatify\Verification\Contract\VerificationReadCacheInterface;
+use Maatify\Verification\Result\FlowView;
 use Maatify\Verification\Engine\PurgeExpiredCodes;
 use Maatify\Verification\Enum\ConsumeMode;
 use Maatify\Verification\Enum\ReadConsistency;
@@ -110,6 +113,7 @@ use Maatify\Verification\Enum\CodeKind;
 use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Exception\InvalidPolicyException;
 use Maatify\Verification\Exception\PolicyNotRegisteredException;
+use Maatify\Verification\Exception\ConsumptionNotReservedException;
 use Maatify\Verification\Exception\VerificationExceptionInterface;
 use Maatify\Verification\Exception\VerificationKeyUnavailableException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
@@ -327,7 +331,7 @@ try {
     check($logger->lines === [], 'no warning was logged on the normal path');
 
     // ---- Reservation consumption, invalidation, read cache, erasure, purge and a real race (P3-P7) -----
-    $reserveService = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')));
+    $reserveService = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), logger: $logger);
     $states = static function () use ($pdo): array {
         $statement = $pdo->query('SELECT `state` FROM `maa_verification_issuance_ledger` ORDER BY `id`');
 
@@ -347,12 +351,22 @@ try {
     [, $reservation] = $reserveFor($buyer);
     check(strlen($reservation->token()) > 0, 'TransactionalConsume returns a reservation instead of consuming');
     check(count($reserveService->inspect($buyer, $purpose)->liveFlows) === 1, 'a reserved flow is still live until it is finalized');
+    $stateOf = static function (ConsumeReservation $of) use ($pdo): ?string {
+        $statement = $pdo->prepare('SELECT `state` FROM `maa_verification_issuance_ledger` WHERE `id` = ?');
+        $statement->execute([$of->flowId->value]);
+        $value = $statement->fetchColumn();
+
+        return is_string($value) ? $value : null;
+    };
+    $consumedBefore = count(array_keys($states(), 'consumed', true));
+    check($stateOf($reservation) !== 'consumed', 'this flow is not consumed before it is finalized');
     $pdo->beginTransaction();
     $handle = $reserveService->finalizeConsumption($reservation);
     $pdo->commit();
     $handle->invalidate();
     check($reserveService->inspect($buyer, $purpose)->liveFlows === [], 'finalizeConsumption plus the consumer commit consumes the flow');
-    check(in_array('consumed', $states(), true), 'the database holds the consumed flow');
+    check($stateOf($reservation) === 'consumed', 'the database holds this very flow as consumed');
+    check(count(array_keys($states(), 'consumed', true)) === $consumedBefore + 1, 'exactly one more consumed flow exists after the commit');
 
     // Finalize rolled back together with the consumer's effect, then the reservation is released and the code still works.
     $rolled = new ActorKey(new ActorType('customer'), 'tx-rollback');
@@ -372,8 +386,10 @@ try {
     try {
         $reserveService->finalizeConsumption($forged);
         check(false, 'a forged reservation token is refused');
-    } catch (VerificationExceptionInterface) {
-        check(true, 'a forged reservation token is refused');
+    } catch (ConsumptionNotReservedException) {
+        check(true, 'a forged reservation token is refused as not reserved');
+    } catch (VerificationExceptionInterface $other) {
+        check(false, 'a forged reservation token is refused as not reserved, not as ' . $other::class);
     } finally {
         $pdo->rollBack();
     }
@@ -384,16 +400,59 @@ try {
     check($reserveService->invalidateAllFor($invalid, $purpose)->flowsInvalidated === 1, 'invalidateAllFor reports the flow it ended');
     check($reserveService->inspect($invalid, $purpose)->liveFlows === [], 'an invalidated flow is no longer live');
 
-    // Cached inspect never differs from the database and never outlives a write.
-    $cache = new InMemoryReadCache(new SystemClock(new DateTimeZone('UTC')));
-    $cachedService = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), cache: $cache);
+    // A Cached read is served from the cache, equals a Fresh read of the database, and never outlives a write.
+    $cache = new class (new InMemoryReadCache(new SystemClock(new DateTimeZone('UTC')))) implements VerificationReadCacheInterface {
+        public int $hits = 0;
+        public int $stored = 0;
+
+        public function __construct(private readonly VerificationReadCacheInterface $inner) {}
+
+        public function beginRead(ActorKey $actor): ReadToken
+        {
+            return $this->inner->beginRead($actor);
+        }
+
+        public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView
+        {
+            $view = $this->inner->get($actor, $purpose);
+            $this->hits += $view === null ? 0 : 1;
+
+            return $view;
+        }
+
+        public function put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool
+        {
+            $accepted = $this->inner->put($token, $purpose, $view, $ttlSeconds);
+            $this->stored += $accepted ? 1 : 0;
+
+            return $accepted;
+        }
+
+        public function invalidateActor(ActorKey $actor): void
+        {
+            $this->inner->invalidateActor($actor);
+        }
+    };
+    $cachedService = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), cache: $cache, logger: $logger);
     $cached = new ActorKey(new ActorType('customer'), 'cached');
     $cachedService->issue($cached, $purpose);
+    $fresh = $cachedService->inspect($cached, $purpose, ReadConsistency::Fresh);
+    check($cache->hits === 0 && $cache->stored === 0, 'a Fresh read neither reads nor fills the cache');
     $viewA = $cachedService->inspect($cached, $purpose, ReadConsistency::Cached);
+    check($cache->hits === 0 && $cache->stored === 1, 'the first Cached read misses and stores one view');
     $viewB = $cachedService->inspect($cached, $purpose, ReadConsistency::Cached);
-    check(count($viewA->liveFlows) === 1 && $viewA->liveFlows[0]->flowId->equals($viewB->liveFlows[0]->flowId), 'a cached inspect equals the database view');
+    check($cache->hits === 1 && $cache->stored === 1, 'the second Cached read is served from the cache');
+    check(
+        count($fresh->liveFlows) === 1 && count($viewA->liveFlows) === 1 && count($viewB->liveFlows) === 1
+            && $viewA->liveFlows[0]->flowId->equals($fresh->liveFlows[0]->flowId)
+            && $viewB->liveFlows[0]->flowId->equals($fresh->liveFlows[0]->flowId)
+            && $viewA->liveFlows[0]->flowAttemptsRemaining === $fresh->liveFlows[0]->flowAttemptsRemaining
+            && $viewB->liveFlows[0]->flowAttemptsRemaining === $fresh->liveFlows[0]->flowAttemptsRemaining,
+        'a cached view equals the Fresh view of the database',
+    );
     $cachedService->invalidateAllFor($cached, $purpose);
     check($cachedService->inspect($cached, $purpose, ReadConsistency::Cached)->liveFlows === [], 'a library write drops the cached view');
+    check($cache->hits === 1, 'the read after the write was a miss, not the dropped entry');
 
     // A real race: two processes verify the same correct code at the same moment; exactly one wins.
     $racer = new ActorKey(new ActorType('customer'), 'race');

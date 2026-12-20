@@ -167,12 +167,12 @@ final class GateScriptsTest extends TestCase
         self::assertSame(1, self::execute($tree, 'check-whitespace.sh')[0]);
     }
 
-    public function testTheConsumerHarnessSwallowsNoFailureAndInstallsTheArchiveContent(): void
+    public function testTheConsumerHarnessSwallowsNoFailureAndBuildsItsArtifactThroughTheTestedBuilder(): void
     {
         $script = (string) file_get_contents(dirname(__DIR__, 3) . '/scripts/verify-consumer.sh');
 
         self::assertStringNotContainsString('|| true', $script, 'A harness step that cannot fail proves nothing.');
-        self::assertStringContainsString('git archive', $script, 'The consumer must install what the release archive ships.');
+        self::assertStringContainsString('build-artifact-tree.sh', $script, 'The artifact comes from the builder that ArtifactTreeTest proves against git archive.');
     }
 
     public function testStrictPsrAutoloadingIsPartOfTheStaticGate(): void
