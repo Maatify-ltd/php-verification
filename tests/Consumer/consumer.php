@@ -17,6 +17,12 @@ declare(strict_types=1);
 
 use Composer\InstalledVersions;
 
+/** The pipe opened by proc_open at an index, or null; the pipe array's type differs between analyser versions. */
+function pipeAt(mixed $pipes, int $index): mixed
+{
+    return is_array($pipes) ? ($pipes[$index] ?? null) : null;
+}
+
 function refuse(string $reason): never
 {
     fwrite(STDERR, 'Refusing to run the consumer harness: ' . $reason . '.' . PHP_EOL);
@@ -409,8 +415,8 @@ try {
         if (!is_resource($process)) {
             refuse('race child ' . $child . ' could not be started');
         }
-        $stdout = $pipes[1] ?? null;
-        $stderr = $pipes[2] ?? null;
+        $stdout = pipeAt($pipes, 1);
+        $stderr = pipeAt($pipes, 2);
         if (!is_resource($stdout) || !is_resource($stderr)) {
             refuse('race child ' . $child . ' has no output pipes');
         }
