@@ -25,12 +25,12 @@ One name per concept, used by the design, the code and the DDL. A column listed 
 |---|---|
 | `id` | The flow identifier (`FlowId`). A smaller id in a scope means an older flow. |
 | `scope_id` | Owning scope. |
-| `state` | A `FlowState` backing value, listed below. |
+| `state` | A `FlowStateEnum` backing value, listed below. |
 | `active_slot` | `1` while the flow is live, `NULL` otherwise. |
 | `created_at`, `expires_at`, `ended_at` | Start, expiry (start plus the policy TTL) and the time a terminal state was reached. |
 | `flow_attempts`, `max_attempts` | Attempts used on this flow and the policy limit it was created with. |
 | `code_id` | Link to the stored code once one is issued; `NULL` before issuance and for flows that never get a code. |
-| `consume_token`, `consume_until`, `budget_mark` | Used only by `ConsumeMode::TransactionalConsume`: the reservation proof, the end of the bounded reservation and the monotonic mark `failure_total` had when the flow was reserved. `NULL` for flows never reserved; a `consumed` flow keeps its `budget_mark` until the pending budget reset is applied, and is not purged before that. |
+| `consume_token`, `consume_until`, `budget_mark` | Used only by `ConsumeModeEnum::TransactionalConsume`: the reservation proof, the end of the bounded reservation and the monotonic mark `failure_total` had when the flow was reserved. `NULL` for flows never reserved; a `consumed` flow keeps its `budget_mark` until the pending budget reset is applied, and is not purged before that. |
 
 ### `verification_codes` — the stored fingerprint, bound to one flow
 
@@ -39,7 +39,7 @@ One name per concept, used by the design, the code and the DDL. A column listed 
 | `id` | Code row identifier. |
 | `flow_id` | The flow the code belongs to; at most one code per flow. |
 | `fingerprint` | HMAC fingerprint of the code. The raw code is never stored. |
-| `kind` | A `CodeKind` backing value: `otp` or `token`. |
+| `kind` | A `CodeKindEnum` backing value: `otp` or `token`. |
 | `key_version` | The key version the fingerprint was derived with. |
 | `created_at`, `expires_at` | Issue time and expiry, which equals the flow's expiry. |
 

@@ -58,10 +58,10 @@ Not published yet, so there is no install command to run. Once a release exists 
 ```php
 $service = VerificationFactory::fromPdo($pdo, new VerificationPolicyRegistry([$policy]), $keys, $clock);
 
-$outcome = $service->issue($actor, $purpose);   // Issued (carries the code once) or CooldownActive
+$outcome = $service->issue($actor, $purpose);   // IssuedDTO (carries the code once) or CooldownActiveDTO
 // deliver $outcome->code->reveal() yourself
 
-$service->verify($actor, $purpose, $typedCode); // VerificationSuccess, or a library exception on any failure
+$service->verify($actor, $purpose, $typedCode); // VerificationSuccessDTO, or a library exception on any failure
 ```
 
 The [Usage Guide](docs/guides/USAGE_GUIDE.md) walks through each capability, and every walkthrough has a runnable file in [`examples/`](examples/).

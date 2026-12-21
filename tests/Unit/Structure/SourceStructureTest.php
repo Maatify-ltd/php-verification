@@ -146,6 +146,26 @@ final class SourceStructureTest extends TestCase
         }
     }
 
+    public function testCurrentDocumentationUsesTheCurrentTypeNamesAndPaths(): void
+    {
+        $root = dirname(__DIR__, 3);
+        $docs = ['README.md', 'VERIFICATION_PACKAGE_REFERENCE.md', 'llms.txt', 'CONTRIBUTING.md', 'SECURITY.md', 'schema/README.md', 'docs/design.md', 'docs/build-plan.md', 'docs/guides/USAGE_GUIDE.md'];
+        $names = '~(?<![\w\\\\])(FlowView|LiveFlow|ErasureReport|InvalidationReport|PurgeReport|StartOutcome|IssueOutcome|CacheInvalidationHandle|FlowState|ConsumeMode|CodeKind|ErasureStatus|IssueMode|ReadConsistency|TransactionOwnership|CooldownActive|VerificationSuccess|AlreadyActive)(?![\w])~';
+        $paths = '~src/(Engine|Persistence|Redis|Result|Value|Policy|Cache|Throttle|Crypto|Testing)\b|(?<![\w/\\\\])(Redis|Testing|Engine|Persistence)\\\\(?!Eligibility|ClockSource)[A-Z]~';
+
+        foreach ($docs as $doc) {
+            $content = (string) file_get_contents($root . '/' . $doc);
+            $m = [];
+            preg_match($names, $content, $m);
+            $hit = $m[0] ?? '';
+            self::assertSame('', $hit, "$doc still uses the old name $hit.");
+            $m = [];
+            preg_match($paths, str_replace('\\\\', '\\', $content), $m);
+            $hit = $m[0] ?? '';
+            self::assertSame('', $hit, "$doc still uses the old path $hit.");
+        }
+    }
+
     /** @return list<string> */
     private static function phpIn(string $dir): array
     {
