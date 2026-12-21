@@ -40,7 +40,7 @@ One name per concept, used by the design, the code and the DDL. A column listed 
 | `flow_id` | The flow the code belongs to; at most one code per flow. |
 | `fingerprint` | HMAC fingerprint of the code. The raw code is never stored. |
 | `kind` | A `CodeKindEnum` backing value: `otp` or `token`. |
-| `key_version` | The key version the fingerprint was derived with; 16-bit, so a current key version outside 1 to 65535 is refused as a configuration fault before a code is issued. |
+| `key_version` | The key version the fingerprint was derived with; 16-bit, so a current key version outside 1 to 65535 is refused as a configuration fault before the code row is written (the flow may already have been started). |
 | `created_at`, `expires_at` | Issue time and expiry, which equals the flow's expiry. |
 
 There is no attempts column on a code: attempts live on the flow and the shared guess budget lives on the scope.

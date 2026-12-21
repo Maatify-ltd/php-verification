@@ -157,6 +157,32 @@ final class StorageBoundsTest extends EngineTestCase
     }
 
     /**
+     * Two actors with ordinary scopes and flows, each with an issued code, whose code rows then carry the ids
+     * `$first` and `$second` (the flows' links follow them). Erasing the second actor reads its code id back
+     * before deleting by it: beyond `PHP_INT_MAX` that id is refused and both codes stay linked, where a cast
+     * would have deleted the first actor's code instead; with ordinary ids only the second code goes.
+     */
+    #[DataProvider('idPairs')]
+    public function testErasureNeverDeletesAnotherActorsCode(string $first, string $second, bool $beyond): void
+    {
+        $this->issued('m');
+        $this->issued('n');
+        $this->moveCode('m', $first);
+        $this->moveCode('n', $second);
+        self::assertSame(['m' => $first, 'n' => $second], $this->codeLinks(), 'Each flow is linked to its own code.');
+
+        if ($beyond) {
+            self::assertSame(VerificationInternalException::class, $this->thrown(fn() => $this->service->eraseActor($this->actor('n'))), 'No erasure is reported.');
+            self::assertSame(['m' => $first, 'n' => $second], $this->codeLinks(), 'Both codes and their links are kept.');
+
+            return;
+        }
+
+        self::assertTrue($this->service->eraseActor($this->actor('n'))->isComplete());
+        self::assertSame(['m' => $first], $this->codeLinks(), 'Only the named actor\'s code was erased.');
+    }
+
+    /**
      * `maxAttempts` is stored per flow in a 16-bit column. 65535 is accepted, stored and used; 65536 is refused
      * when the policy is built, so nothing is started and no storage error is reached.
      */
@@ -245,6 +271,34 @@ final class StorageBoundsTest extends EngineTestCase
         ]);
 
         return $id;
+    }
+
+    /** Gives the code row of the actor's flow the id `$codeId` and points the flow's link at it. */
+    private function moveCode(string $actorId, string $codeId): void
+    {
+        $flowId = $this->scalar('SELECT l.`id` FROM `' . Tables::LEDGER . '` l JOIN `' . Tables::SCOPES . "` s ON s.`id` = l.`scope_id` WHERE s.`actor_id` = '" . $actorId . "'");
+        $this->pdo->exec('UPDATE `' . Tables::CODES . '` SET `id` = ' . $codeId . ' WHERE `flow_id` = ' . $flowId);
+        $this->pdo->exec('UPDATE `' . Tables::LEDGER . '` SET `code_id` = ' . $codeId . ' WHERE `id` = ' . $flowId);
+    }
+
+    /**
+     * Actor id => the id of the code row its flow links to, for links that point at an existing code of that flow.
+     *
+     * @return array<string, string>
+     */
+    private function codeLinks(): array
+    {
+        $links = [];
+
+        foreach ($this->rows('SELECT s.`actor_id`, c.`id` AS `code` FROM `' . Tables::LEDGER . '` l JOIN `' . Tables::SCOPES . '` s ON s.`id` = l.`scope_id` JOIN `' . Tables::CODES . '` c ON c.`id` = l.`code_id` AND c.`flow_id` = l.`id` ORDER BY s.`actor_id`') as $row) {
+            $actor = $row['actor_id'];
+            $code = $row['code'];
+            self::assertIsString($actor);
+            self::assertTrue(is_int($code) || is_string($code));
+            $links[$actor] = (string) $code;
+        }
+
+        return $links;
     }
 
     private function rawId(string $actorId): string

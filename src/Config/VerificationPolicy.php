@@ -62,7 +62,7 @@ final readonly class VerificationPolicy
      * @param CodeKindEnum $codeKind The kind of secret issued.
      * @param int $codeLength Digits for an OTP (4 to 10) or random bytes for a token (16 to 64).
      * @param int $ttlSeconds Flow lifetime, 1 to {@see self::MAX_TTL_SECONDS}; measured from the flow start.
-     * @param int $maxAttempts Attempts allowed on one flow, at least 1.
+     * @param int $maxAttempts Attempts allowed on one flow, 1 to 65535 (the range of the flow's stored attempt columns).
      * @param int $verificationFailureBudget Failures allowed per scope across flows in one window; at least
      *                                       `$maxAttempts`.
      * @param int $failureBudgetWindowSeconds Fixed budget window, 1 to {@see self::MAX_FAILURE_WINDOW_SECONDS}.

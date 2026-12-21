@@ -43,7 +43,7 @@ final readonly class CodeFingerprinter
 
     /**
      * The provider's current version, checked to be 1 to 65535: a version outside that range could not be stored
-     * with the code, so it is a configuration fault, refused before anything is derived or written.
+     * with the code, so it is a configuration fault, refused before a key is derived or the code row is written.
      *
      * @throws VerificationKeyUnavailableException From the provider unchanged, or {@see VerificationKeyUnavailableException::invalid()} (not retryable) for a version outside the range.
      */

@@ -42,6 +42,14 @@ final class StorageFormatTest extends TestCase
         self::assertSame(200, Column::exactInt('200'));
         self::assertSame(200, Column::exactInt(200));
         self::assertSame(PHP_INT_MAX, Column::exactInt('9223372036854775807'), 'The greatest int is kept.');
+        self::assertSame(PHP_INT_MAX, Column::exactInt(PHP_INT_MAX));
+        self::assertSame(0, Column::exactInt(0));
+
+        foreach ([-1, PHP_INT_MIN] as $value) {
+            self::assertNull(Column::exactInt($value), 'A negative int is refused like a negative string: ' . $value);
+        }
+
+        self::assertTrue(self::faults(static fn() => Column::int(['n' => -1], 'n')), 'Column::int refuses it as a storage fault.');
 
         foreach (['9223372036854775808', '18446744073709551615', '99999999999999999999', '007', '-1', '1.0', ' 1', '', '1e3'] as $value) {
             self::assertNull(Column::exactInt($value), 'Never another id: ' . $value);
