@@ -314,7 +314,7 @@ interface VerificationServiceInterface
      * The report covers the database, the optional read cache and the throttle separately; complete erasure is
      * claimed only when `isComplete()` is true. A rerun retries `Failed` components and can fail again, so its
      * report is checked; `NotErasable` is not changed by a rerun. A failure part-way propagates instead of a
-     * report: what was erased stays erased, and the actor's cached views are dropped first. Erasing removes the actor's protection history, so a later use
+     * report: what was erased stays erased, and a drop of the actor's cached views is attempted first. Erasing removes the actor's protection history, so a later use
      * of the same id starts fresh; the consumer decides when to erase, and must stop `startFlow` and `verify`
      * for the id first, because a call during or after erasure creates new state.
      *

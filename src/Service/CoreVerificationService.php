@@ -396,7 +396,8 @@ final class CoreVerificationService implements VerificationServiceInterface
      * invalidated; with `Consumer` ownership all of them join the consumer's transaction. The read cache is
      * dropped after the commit, only with `Library` ownership: the library cannot know when a consumer's
      * transaction commits, so with `Consumer` ownership the consumer drops cached views itself. A failure part-way
-     * drops it too unless it is a confirmed rollback, since a lost commit answer leaves the count at zero. No policy is
+     * attempts the drop too when an earlier scope committed or a commit's outcome is unknown (a lost commit answer
+     * leaves the count at zero); only a confirmed rollback with no earlier invalidation skips it. No policy is
      * needed: invalidation must work even for a purpose that is no longer registered.
      *
      * @see \Maatify\Verification\Service\VerificationServiceInterface::invalidateAllFor()
@@ -431,12 +432,13 @@ final class CoreVerificationService implements VerificationServiceInterface
                 $invalidated += is_int($count) ? $count : throw new VerificationInternalException('Unexpected invalidation count.');
             }
         } catch (Throwable $failure) {
-            // Scopes already committed stay invalidated, so their cached views are dropped even though a later
-            // scope failed. A count of zero does not prove that nothing committed: a commit whose answer was lost
-            // leaves it unchanged though the scope may be invalidated. Only a confirmed rollback (the retryable
-            // infrastructure error, raised when nothing is left half-done) skips the drop; any other failure drops,
-            // which is harmless for an unchanged view. Nothing is rerun, and the original failure is the one the
-            // caller sees.
+            // Scopes already committed stay invalidated, so the drop is attempted even though a later scope failed,
+            // whatever that failure is. A count of zero does not prove that nothing committed: a commit whose answer
+            // was lost leaves it unchanged though the scope may be invalidated, so an unknown outcome attempts the
+            // drop too (harmless for an unchanged view). Only a confirmed rollback (the retryable infrastructure
+            // error, raised when nothing is left half-done) with no earlier invalidation skips it. The attempt does
+            // not guarantee the drop: a failing cache is logged. Nothing is rerun, and the original failure is the
+            // one the caller sees.
             $rolledBack = $failure instanceof VerificationInfrastructureException && $failure->isRetryable();
 
             if (($invalidated > 0 || !$rolledBack) && $ownership === TransactionOwnershipEnum::Library && $this->cache !== null) {
@@ -465,7 +467,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      * throttle keeps its data in the library's tables and `NullThrottle` keeps none, so both are `NotApplicable`;
      * a replacement throttle is asked through `ErasableIssuanceThrottleInterface` and is `NotErasable` without it.
      * The cache is dropped after the database is clear, and also when a batch fails part-way: the scopes already
-     * erased stay erased, so their views are dropped before the original failure propagates.
+     * erased stay erased, so a drop of their views is attempted before the original failure propagates.
      *
      * @see \Maatify\Verification\Service\VerificationServiceInterface::eraseActor()
      *
@@ -506,8 +508,8 @@ final class CoreVerificationService implements VerificationServiceInterface
             }
         } catch (Throwable $failure) {
             // Every batch commits on its own, so what was erased before the failure (an earlier scope, or a batch
-            // whose answer was lost) stays erased: its cached views are dropped too. The drop logs and swallows its
-            // own failure, so the original failure is the one the caller sees.
+            // whose answer was lost) stays erased: a drop of its cached views is attempted too. The drop logs and
+            // swallows its own failure, so the original failure is the one the caller sees.
             $this->dropCacheForErasure($actor);
 
             throw $failure;
