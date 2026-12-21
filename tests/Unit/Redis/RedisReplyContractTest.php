@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Redis;
 
-use LogicException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Contract\ReadToken;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
@@ -202,9 +202,11 @@ final class RedisReplyContractTest extends TestCase
 
     // ----- transport failures and ambiguity --------------------------------------------------------------
 
-    public function testATransportFailureBecomesAnInfrastructureFailureAndIsNeverRetried(): void
+    public function testAClientsInfrastructureFailureReachesTheCallerAsItIsAndIsNeverRetried(): void
     {
-        $down = new ScriptedClient([new RuntimeException('connection lost: secret-host:6379'), new RuntimeException('again')]);
+        $cause = new RuntimeException('connection lost: secret-host:6379');
+        $failure = VerificationInfrastructureException::permanent('The Redis command failed.', $cause);
+        $down = new ScriptedClient([$failure, $failure]);
         $cache = Fixtures::cache($down, 'p:');
         $throttle = Fixtures::throttle($down, 'p:');
 
@@ -212,12 +214,28 @@ final class RedisReplyContractTest extends TestCase
             $cache->beginRead(self::actor());
             self::fail('A transport failure is a failure.');
         } catch (VerificationInfrastructureException $exception) {
+            self::assertSame($failure, $exception, 'The adapter adds nothing and hides nothing.');
+            self::assertFalse($exception->isRetryable(), 'Nothing proves the condition is transient.');
             self::assertStringNotContainsString('secret-host', $exception->getMessage(), 'The message is generic; the cause stays in `previous`.');
-            self::assertInstanceOf(RuntimeException::class, $exception->getPrevious());
+            self::assertSame($cause, $exception->getPrevious());
         }
 
         $this->expectOrFail(static fn() => $throttle->assertAllowed(new ActorType('customer'), '42', self::purpose()));
         self::assertCount(2, $down->calls, 'One call per operation: nothing is replayed after a failure.');
+    }
+
+    /**
+     * D2: the adapters convert nothing blindly. A throwable that is not the bridge's own infrastructure failure (a
+     * client that breaks its contract, a defect) is not an outage and is not reported as one.
+     */
+    public function testAThrowableThatIsNotAnInfrastructureFailureReachesTheCallerUnchanged(): void
+    {
+        foreach ([new RuntimeException('a foreign client failure'), new \TypeError('a defect in the client')] as $thrown) {
+            $client = new ScriptedClient([$thrown, $thrown]);
+
+            self::assertSame($thrown, Raised::by(static fn() => Fixtures::cache($client, 'p:')->beginRead(self::actor())), $thrown::class . ' through the cache');
+            self::assertSame($thrown, Raised::by(static fn() => Fixtures::throttle($client, 'p:')->assertAllowed(new ActorType('customer'), '42', self::purpose())), $thrown::class . ' through the throttle');
+        }
     }
 
     // ----- construction ----------------------------------------------------------------------------------
@@ -241,14 +259,14 @@ final class RedisReplyContractTest extends TestCase
         ];
 
         foreach ($bad as $name => $history) {
-            self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::cache($client, 'p:', $history)), $name . ' must be refused by the cache.');
-            self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::throttle($client, 'p:', null, $history)), $name . ' must be refused by the throttle.');
+            self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => Fixtures::cache($client, 'p:', $history)), $name . ' must be refused by the cache.');
+            self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => Fixtures::throttle($client, 'p:', null, $history)), $name . ' must be refused by the throttle.');
         }
 
         $ok = ['complete' => true, 'retired' => [['prefix' => 'old:', 'purposes' => ['email_verification'], 'maxTtlSeconds' => 86400]]];
         Fixtures::cache($client, 'p:', $ok);
         Fixtures::throttle($client, 'p:', null, $ok);
-        $this->expectException(LogicException::class);
+        $this->expectException(InvalidValueException::class);
         Fixtures::cache($client, '');
     }
 
@@ -297,9 +315,9 @@ final class RedisReplyContractTest extends TestCase
         $registry = static fn(array $limits) => self::registryOf($limits);
 
         self::assertNull(Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([$max => $most]))), 'The widest window and the largest limit are accepted.');
-        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([$max + 1 => 1]))), 'One second beyond the widest window.');
-        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([3600 => $most + 1]))), 'One beyond the largest limit.');
-        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([PHP_INT_MAX => 1]))), 'A window whose milliseconds would overflow.');
+        self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([$max + 1 => 1]))), 'One second beyond the widest window.');
+        self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([3600 => $most + 1]))), 'One beyond the largest limit.');
+        self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([PHP_INT_MAX => 1]))), 'A window whose milliseconds would overflow.');
     }
 
     public function testTheHistoryBoundAcceptsItsLimitAndRefusesBeyondIt(): void
@@ -308,17 +326,17 @@ final class RedisReplyContractTest extends TestCase
         $history = static fn(int $ttl): array => ['complete' => true, 'retired' => [['prefix' => 'old:', 'purposes' => ['a'], 'maxTtlSeconds' => $ttl]]];
 
         self::assertNull(Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history($max))));
-        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history($max + 1))));
-        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history(PHP_INT_MAX))));
+        self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history($max + 1))));
+        self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history(PHP_INT_MAX))));
     }
 
-    public function testAnOmittedHistoryIsTheLanguagesArgumentCountErrorAndAMalformedOneIsALogicException(): void
+    public function testAnOmittedHistoryIsTheLanguagesArgumentCountErrorAndAMalformedOneIsAnInvalidValue(): void
     {
         $client = new ScriptedClient([]);
         $registry = Fixtures::registry();
 
         self::assertInstanceOf(\ArgumentCountError::class, Raised::by(static fn() => (new \ReflectionClass(\Maatify\Verification\Redis\RedisReadCache::class))->newInstance($client, $registry, 'p:')), 'the cache');
         self::assertInstanceOf(\ArgumentCountError::class, Raised::by(static fn() => (new \ReflectionClass(\Maatify\Verification\Redis\RedisIssuanceThrottle::class))->newInstance($client, $registry, 'p:')), 'the throttle');
-        self::assertInstanceOf(LogicException::class, Raised::by(static fn() => Fixtures::cache($client, 'p:', ['complete' => 'yes', 'retired' => []])));
+        self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => Fixtures::cache($client, 'p:', ['complete' => 'yes', 'retired' => []])));
     }
 }

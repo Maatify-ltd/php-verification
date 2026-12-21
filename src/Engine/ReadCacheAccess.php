@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Engine;
 
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use DateTimeImmutable;
 use Maatify\Verification\Contract\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
@@ -16,8 +17,10 @@ use Throwable;
 
 /**
  * The engine's only door to the optional read cache, used by `inspect(..., ReadConsistency::Cached)` and by nothing
- * that decides (design D17). Every failure of the cache is swallowed and logged: the caller then reads the
- * database, so a missing, slow or broken cache never changes an outcome.
+ * that decides (design D17). A cache that cannot answer signals it with a `VerificationInfrastructureException`; that
+ * failure is swallowed and logged and the caller then reads the database, so a missing, slow or broken cache never
+ * changes an outcome. Any other throwable (a programming error in the cache, an unclassified failure) is not hidden: it
+ * reaches the caller.
  *
  * A hit is re-read against the clock of the moment: a flow that has expired is dropped and a start time that has
  * passed is cleared, so time-driven changes never wait for the cache lifetime. What the clock cannot recompute
@@ -33,12 +36,12 @@ final readonly class ReadCacheAccess
         private int $ttlSeconds,
     ) {}
 
-    /** The cached view for `$now`, or `null` on a miss or any failure. */
+    /** The cached view for `$now`, or `null` on a miss or when the cache cannot answer. */
     public function lookup(ActorKey $actor, VerificationPurpose $purpose, DateTimeImmutable $now): ?FlowView
     {
         try {
             $view = $this->cache->get($actor, $purpose);
-        } catch (Throwable $exception) {
+        } catch (VerificationInfrastructureException $exception) {
             $this->failed('get', $exception);
 
             return null;
@@ -57,12 +60,12 @@ final readonly class ReadCacheAccess
         return new FlowView($flows, $view->exhausted, $next !== null && $next > $now ? $next : null);
     }
 
-    /** The generation observed before the database read, or `null` when the cache failed (nothing is stored then). */
+    /** The generation observed before the database read, or `null` when the cache cannot answer (nothing is stored then). */
     public function begin(ActorKey $actor): ?ReadToken
     {
         try {
             return $this->cache->beginRead($actor);
-        } catch (Throwable $exception) {
+        } catch (VerificationInfrastructureException $exception) {
             $this->failed('beginRead', $exception);
 
             return null;
@@ -78,16 +81,20 @@ final readonly class ReadCacheAccess
 
         try {
             $this->cache->put($token, $purpose, $view, $this->ttlSeconds);
-        } catch (Throwable $exception) {
+        } catch (VerificationInfrastructureException $exception) {
             $this->failed('put', $exception);
         }
     }
 
-    private function failed(string $operation, Throwable $exception): void
+    private function failed(string $operation, VerificationInfrastructureException $exception): void
     {
-        $this->logger->warning('The read cache failed; the database is read instead.', [
-            'operation' => $operation,
-            'exception' => $exception::class,
-        ]);
+        try {
+            $this->logger->warning('The read cache failed; the database is read instead.', [
+                'operation' => $operation,
+                'exception' => $exception::class,
+            ]);
+        } catch (Throwable) {
+            // A logger that throws must not fail the read: the database answers instead.
+        }
     }
 }

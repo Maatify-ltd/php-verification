@@ -13,10 +13,16 @@ use Maatify\Verification\Value\VerificationPurpose;
 /**
  * The rules of one `(actor type, purpose)` pair. Immutable and validated on construction.
  *
- * The constructor refuses every combination that would cancel a protection, so no weakened policy can exist:
- * a cooldown ladder that is empty, falling, above the hard cap or longer than its counting window; a guess budget
- * smaller than one flow's attempts; a release allowance on an eligibility-neutral policy; or a live-flow limit
- * other than one. Time values are seconds.
+ * The constructor refuses every combination that would cancel or break a protection structurally: a cooldown
+ * ladder that is empty, falling, above the hard cap or longer than its counting window; a guess budget smaller than
+ * one flow's attempts; a release allowance on an eligibility-neutral policy; an empty or non-positive issuance
+ * limit; or a live-flow limit other than one. Time values are seconds.
+ *
+ * How strong a policy is remains the consumer's choice: there is deliberately no ceiling on the guess budget, on
+ * the release allowance or on an issuance limit, and none on a counting window (design 3.2), so a consumer may
+ * pick values that make a protection practically inert. The library's part is to enforce whatever valid policy it
+ * is given correctly, including a window longer than the date range its arithmetic and storage can represent,
+ * which counts every recorded entry instead of wrapping into the future.
  */
 final readonly class VerificationPolicy
 {
@@ -68,7 +74,7 @@ final readonly class VerificationPolicy
      *                                        all positive and non-empty. To disable the built-in throttle a consumer
      *                                        supplies a replacement throttle instead.
      *
-     * @throws InvalidPolicyException When a value would weaken or break a protection.
+     * @throws InvalidPolicyException When a value breaks a protection structurally (see the class description).
      * @throws UnsupportedPolicyException When `$maxLiveFlows` is not 1.
      */
     public function __construct(

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Result;
 
-use LogicException;
+use Maatify\Verification\Exception\InvalidValueException;
 
 /**
  * Result of one run of the periodic purge: what it changed and what it deleted.
@@ -26,7 +26,7 @@ final readonly class PurgeReport
         public int $scopesDeleted,
     ) {
         if (min($flowsExpired, $reservationsUnconfirmed, $flowsDeleted, $codesDeleted, $scopesDeleted) < 0) {
-            throw new LogicException('A purge count cannot be negative.');
+            throw new InvalidValueException('A purge count cannot be negative.');
         }
     }
 }

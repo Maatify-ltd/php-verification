@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Engine;
 
+use Maatify\Verification\Exception\InvalidValueException;
 use DateTimeImmutable;
-use LogicException;
 use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
 use Maatify\SharedCommon\Contracts\ClockInterface;
 use Maatify\Verification\Enum\FlowState;
@@ -16,6 +16,8 @@ use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Persistence\Connection;
 use Maatify\Verification\Persistence\FlowRepository;
 use Maatify\Verification\Persistence\ScopeRepository;
+use Maatify\Verification\Persistence\Timestamp;
+use Maatify\Verification\Persistence\TransientFailure;
 use Maatify\Verification\Policy\VerificationPolicyRegistry;
 use Maatify\Verification\Result\PurgeReport;
 use PDO;
@@ -56,7 +58,7 @@ final class PurgeExpiredCodes
      * @param int $maxBatches Batches per phase in one run, at least 1; a run that reaches it leaves the rest for the next.
      * @param int $maxDeadlockRetries Deadlock replays of a transaction, 0 to 3.
      *
-     * @throws LogicException When `$pdo` is not in `PDO::ERRMODE_EXCEPTION`, or a size is out of range.
+     * @throws InvalidValueException When `$pdo` is not in `PDO::ERRMODE_EXCEPTION`, or a size is out of range.
      */
     public function __construct(
         private readonly PDO $pdo,
@@ -70,7 +72,7 @@ final class PurgeExpiredCodes
         Connection::requireExceptionMode($pdo);
 
         if ($batchSize < 1 || $batchSize > 1000 || $maxBatches < 1) {
-            throw new LogicException('The batch size is 1 to 1000 and at least one batch is allowed.');
+            throw new InvalidValueException('The batch size is 1 to 1000 and at least one batch is allowed.');
         }
 
         $this->scopes = new ScopeRepository($pdo);
@@ -98,7 +100,8 @@ final class PurgeExpiredCodes
      *
      * @throws RetentionTooShortException When the retention is below the minimum; nothing is changed.
      * @throws ActiveTransactionException Inside an open transaction.
-     * @throws VerificationInfrastructureException When storage fails; what was done before stays done.
+     * @throws VerificationInfrastructureException When a step was rolled back (a deadlock, or a lock wait timeout in the purge's own transaction); retryable, and what was done before stays done.
+     * @throws \PDOException Any other storage failure, unchanged; what was done before stays done.
      */
     public function run(int $retentionSeconds): PurgeReport
     {
@@ -114,15 +117,21 @@ final class PurgeExpiredCodes
 
         try {
             $now = $this->clock->now();
-            $cutoff = $now->modify('-' . $retentionSeconds . ' seconds');
+            $cutoff = Timestamp::before($now, $retentionSeconds);
 
             [$expired, $unconfirmed] = $this->endDueFlows($now);
             [$flows, $codes] = $this->deleteEndedFlows($cutoff);
             $scopes = $this->deleteIdleScopes($cutoff);
-        } catch (VerificationExceptionInterface $exception) {
-            throw $exception;
         } catch (Throwable $exception) {
-            $this->logger->warning('Verification purge failure.', ['exception' => $exception::class]);
+            if ($exception instanceof VerificationExceptionInterface || !TransientFailure::matches($exception, $this->pdo)) {
+                throw $exception;
+            }
+
+            try {
+                $this->logger->warning('Verification purge failure.', ['exception' => $exception::class]);
+            } catch (Throwable) {
+                // A logger that throws must not replace the classified failure being raised below.
+            }
 
             throw new VerificationInfrastructureException('Verification infrastructure failure during purge.', previous: $exception);
         }

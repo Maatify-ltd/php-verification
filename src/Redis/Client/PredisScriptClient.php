@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Redis\Client;
 
-use LogicException;
+use Maatify\Verification\Exception\CapabilityUnavailableException;
+use Maatify\Verification\Exception\VerificationInfrastructureException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Redis\ScriptClientInterface;
 use Predis\ClientInterface;
 use Predis\Connection\AggregateConnectionInterface;
 use Predis\Connection\NodeConnectionInterface;
+use Predis\PredisException;
 use Predis\Response\ErrorInterface;
-use RuntimeException;
 
 /**
  * The bridge from a Predis client to {@see ScriptClientInterface}: transport normalization only. Nothing of the
@@ -23,22 +25,36 @@ use RuntimeException;
  */
 final readonly class PredisScriptClient implements ScriptClientInterface
 {
+    private ClientInterface $client;
+
     /**
-     * @throws LogicException When the client is configured in a way the adapters cannot use.
+     * @param object $client A `Predis\ClientInterface`.
+     *
+     * @throws CapabilityUnavailableException When `predis/predis` is not installed (it is an optional prerequisite).
+     * @throws InvalidValueException When the object is not a Predis client, or is configured in a way the adapters cannot use.
      */
-    public function __construct(private ClientInterface $client)
+    public function __construct(object $client)
     {
+        if (!interface_exists(ClientInterface::class)) {
+            throw new CapabilityUnavailableException('The Predis bridge needs predis/predis, which is not installed.');
+        }
+
+        if (!$client instanceof ClientInterface) {
+            throw new InvalidValueException('The Predis bridge needs a Predis\\ClientInterface.');
+        }
+
+        $this->client = $client;
         $options = $client->getOptions();
         $prefix = $options->prefix ?? null;
 
         if ($prefix !== null) {
-            throw new LogicException('A client-side key prefix is not supported: pass the prefix to the adapter instead.');
+            throw new InvalidValueException('A client-side key prefix is not supported: pass the prefix to the adapter instead.');
         }
 
         $connection = $client->getConnection();
 
         if ($connection instanceof AggregateConnectionInterface || !$connection instanceof NodeConnectionInterface) {
-            throw new LogicException('Only a single-node connection is supported.');
+            throw new InvalidValueException('Only a single-node connection is supported.');
         }
 
         $parameters = $connection->getParameters();
@@ -49,13 +65,13 @@ final readonly class PredisScriptClient implements ScriptClientInterface
             // Explicit and finite: an absent value falls back to the PHP default socket timeout, which the
             // consumer's ini controls, so no bound the adapters could rely on is proven.
             if (!is_int($value) && !is_float($value) && !(is_string($value) && is_numeric($value))) {
-                throw new LogicException('Set the connection parameters "timeout" and "read_write_timeout" explicitly, as positive seconds.');
+                throw new InvalidValueException('Set the connection parameters "timeout" and "read_write_timeout" explicitly, as positive seconds.');
             }
 
             $seconds = (float) $value;
 
             if (!is_finite($seconds) || $seconds <= 0.0) {
-                throw new LogicException('The connection timeouts must be positive and finite.');
+                throw new InvalidValueException('The connection timeouts must be positive and finite.');
             }
         }
     }
@@ -68,12 +84,16 @@ final readonly class PredisScriptClient implements ScriptClientInterface
 
     public function eval(string $script, array $keys, array $arguments): int|string|array|null
     {
-        $reply = $this->client->executeCommand(
-            $this->client->createCommand('EVAL', [$script, count($keys), ...$keys, ...$arguments]),
-        );
+        try {
+            $reply = $this->client->executeCommand(
+                $this->client->createCommand('EVAL', [$script, count($keys), ...$keys, ...$arguments]),
+            );
+        } catch (PredisException $exception) {
+            throw VerificationInfrastructureException::permanent('The Redis command failed.', $exception);
+        }
 
         if ($reply instanceof ErrorInterface) {
-            throw new RuntimeException('The Redis server rejected the script.');
+            throw VerificationInfrastructureException::permanent('The Redis server rejected the script.');
         }
 
         return self::normalize($reply);
@@ -94,6 +114,6 @@ final readonly class PredisScriptClient implements ScriptClientInterface
             return array_map(self::normalize(...), $reply);
         }
 
-        throw new RuntimeException('The Redis client returned a reply of an unsupported type.');
+        throw VerificationInfrastructureException::permanent('The Redis client returned a reply of an unsupported type.');
     }
 }

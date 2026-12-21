@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Redis\Client;
 
-use LogicException;
+use Maatify\Verification\Exception\CapabilityUnavailableException;
+use Maatify\Verification\Exception\VerificationInfrastructureException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Redis\ScriptClientInterface;
-use RuntimeException;
 
 /**
  * The bridge from the `ext-redis` client (phpredis) to {@see ScriptClientInterface}: transport normalization only.
@@ -29,36 +30,51 @@ final readonly class PhpRedisScriptClient implements ScriptClientInterface
      */
     public const int MAX_RETRIES = 100;
 
+    private \Redis $redis;
+
     /**
-     * @throws LogicException When the client is not connected or is configured in a way the adapters cannot use.
+     * @param object $redis A connected `\Redis` (phpredis).
+     *
+     * @throws CapabilityUnavailableException When `ext-redis` is not loaded (it is an optional prerequisite).
+     * @throws InvalidValueException When the object is not a phpredis client, is not connected, or is configured in a way the adapters cannot use.
      */
-    public function __construct(private \Redis $redis)
+    public function __construct(object $redis)
     {
+        if (!extension_loaded('redis')) {
+            throw new CapabilityUnavailableException('The phpredis bridge needs ext-redis, which is not loaded.');
+        }
+
+        if (!$redis instanceof \Redis) {
+            throw new InvalidValueException('The phpredis bridge needs a \\Redis client.');
+        }
+
+        $this->redis = $redis;
+
         if (!$redis->isConnected()) {
-            throw new LogicException('The Redis client must be connected before it is given to the adapters.');
+            throw new InvalidValueException('The Redis client must be connected before it is given to the adapters.');
         }
 
         $prefix = self::option($redis, \Redis::OPT_PREFIX);
 
         if (is_string($prefix) && $prefix !== '') {
-            throw new LogicException('A client-side key prefix is not supported: pass the prefix to the adapter instead.');
+            throw new InvalidValueException('A client-side key prefix is not supported: pass the prefix to the adapter instead.');
         }
 
         if (self::option($redis, \Redis::OPT_SERIALIZER) !== \Redis::SERIALIZER_NONE || self::option($redis, \Redis::OPT_COMPRESSION) !== \Redis::COMPRESSION_NONE) {
-            throw new LogicException('A serializer or compression on the client is not supported.');
+            throw new InvalidValueException('A serializer or compression on the client is not supported.');
         }
 
         $retries = self::option($redis, \Redis::OPT_MAX_RETRIES);
 
         if (is_int($retries) && ($retries < 0 || $retries > self::MAX_RETRIES)) {
-            throw new LogicException('OPT_MAX_RETRIES outside 0..' . self::MAX_RETRIES . ' is not a tested setting.');
+            throw new InvalidValueException('OPT_MAX_RETRIES outside 0..' . self::MAX_RETRIES . ' is not a tested setting.');
         }
 
         $connect = $redis->getTimeout();
         $read = $redis->getReadTimeout();
 
         if ($connect <= 0.0 || $read <= 0.0) {
-            throw new LogicException('Set positive connect and read timeouts on the client.');
+            throw new InvalidValueException('Set positive connect and read timeouts on the client.');
         }
     }
 
@@ -71,12 +87,17 @@ final readonly class PhpRedisScriptClient implements ScriptClientInterface
     public function eval(string $script, array $keys, array $arguments): int|string|array|null
     {
         $this->redis->clearLastError();
-        $reply = $this->redis->eval($script, [...$keys, ...array_map(strval(...), $arguments)], count($keys));
+
+        try {
+            $reply = $this->redis->eval($script, [...$keys, ...array_map(strval(...), $arguments)], count($keys));
+        } catch (\RedisException $exception) {
+            throw VerificationInfrastructureException::permanent('The Redis command failed.', $exception);
+        }
 
         if ($reply === false && $this->redis->getLastError() !== null) {
             $this->redis->clearLastError();
 
-            throw new RuntimeException('The Redis server rejected the script.');
+            throw VerificationInfrastructureException::permanent('The Redis server rejected the script.');
         }
 
         return self::normalize($reply);
@@ -97,6 +118,6 @@ final readonly class PhpRedisScriptClient implements ScriptClientInterface
             return array_map(self::normalize(...), $reply);
         }
 
-        throw new RuntimeException('The Redis client returned a reply of an unsupported type.');
+        throw VerificationInfrastructureException::permanent('The Redis client returned a reply of an unsupported type.');
     }
 }

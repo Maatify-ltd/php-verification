@@ -19,8 +19,10 @@ use Maatify\Verification\Value\VerificationPurpose;
  *   committed (for the built-in table-backed throttle, when its ledger entry commits; for an external one, when
  *   `assertAllowed` returns);
  * - consumption is atomic: two concurrent calls cannot both pass if either exhausts the limit;
- * - a backend that cannot answer fails closed by throwing a {@see VerificationInfrastructureException} (or another
- *   exception of this library), unless the consumer's own implementation explicitly chooses otherwise.
+ * - a backend that cannot answer fails closed by throwing: a {@see VerificationInfrastructureException} (or another
+ *   exception of this library) for a condition the implementation classifies, and otherwise whatever it cannot
+ *   classify, unchanged. The engine neither converts nor swallows it: the issuance is refused and nothing is
+ *   written. A consumer's own implementation may explicitly choose otherwise.
  *
  * A replacement throttle is called once, before the issuing transaction and outside any callback that can be
  * replayed, so a replayed transaction does not consume a second attempt. Replacing the throttle does not disable

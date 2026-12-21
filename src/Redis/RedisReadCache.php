@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Redis;
 
+use Maatify\Verification\Exception\InvalidIdentifierException;
+use Maatify\Verification\Exception\InvalidValueException;
 use DateTimeImmutable;
 use DateTimeZone;
 use JsonException;
-use LogicException;
 use Maatify\Verification\Contract\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
@@ -85,7 +86,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
     /**
      * @param array<mixed> $history The mandatory declaration of key history, see {@see ErasureScope::fromArray()}.
      *
-     * @throws LogicException When the prefix is empty or the history declaration is missing a part or malformed.
+     * @throws InvalidValueException When the prefix is empty or the history declaration is missing a part or malformed.
      */
     public function __construct(
         private ScriptClientInterface $client,
@@ -94,7 +95,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         array $history,
     ) {
         if ($prefix === '') {
-            throw new LogicException('The Redis key prefix must not be empty.');
+            throw new InvalidValueException('The Redis key prefix must not be empty.');
         }
 
         $this->history = ErasureScope::fromArray($history);
@@ -105,7 +106,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         $generation = $this->run(self::BEGIN, [$this->generationKey($actor)], [bin2hex(random_bytes(12))]);
 
         if (!is_string($generation) || $generation === '') {
-            throw new VerificationInfrastructureException('The Redis cache returned no generation.');
+            throw VerificationInfrastructureException::permanent('The Redis cache returned no generation.');
         }
 
         return new ReadToken($actor, $generation);
@@ -120,7 +121,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         }
 
         if (!is_array($reply) || count($reply) !== 2 || !is_string($reply[0]) || !is_string($reply[1])) {
-            throw new VerificationInfrastructureException('The Redis cache returned an unexpected entry.');
+            throw VerificationInfrastructureException::permanent('The Redis cache returned an unexpected entry.');
         }
 
         return self::decode($reply[1], $reply[0]);
@@ -141,7 +142,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         return match ($reply) {
             1 => true,
             0 => false,
-            default => throw new VerificationInfrastructureException('The Redis cache returned an unexpected answer to a store.'),
+            default => throw VerificationInfrastructureException::permanent('The Redis cache returned an unexpected answer to a store.'),
         };
     }
 
@@ -167,11 +168,9 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
      */
     private function run(string $script, array $keys, array $arguments): int|string|array|null
     {
-        try {
-            return $this->client->eval($script, $keys, $arguments);
-        } catch (\Throwable $exception) {
-            throw new VerificationInfrastructureException('The Redis cache cannot answer.', previous: $exception);
-        }
+        // A client that cannot run the command raises a VerificationInfrastructureException (the ScriptClientInterface
+        // contract); nothing else is converted.
+        return $this->client->eval($script, $keys, $arguments);
     }
 
     private function generationKey(ActorKey $actor): string
@@ -215,7 +214,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         try {
             $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
         } catch (JsonException $exception) {
-            throw new VerificationInfrastructureException(self::CORRUPT, previous: $exception);
+            throw VerificationInfrastructureException::permanent(self::CORRUPT, previous: $exception);
         }
 
         if (
@@ -226,7 +225,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
             || !is_bool($data['x'])
             || !($data['n'] === null || is_string($data['n']))
         ) {
-            throw new VerificationInfrastructureException(self::CORRUPT);
+            throw VerificationInfrastructureException::permanent(self::CORRUPT);
         }
 
         // The whole payload was validated above, so only now does a different generation mean an ordinary miss: a
@@ -238,7 +237,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
 
             foreach ($data['l'] as $row) {
                 if (!is_array($row) || !array_is_list($row) || count($row) !== 3 || !is_int($row[0]) || !is_string($row[1]) || !is_int($row[2])) {
-                    throw new VerificationInfrastructureException(self::CORRUPT);
+                    throw VerificationInfrastructureException::permanent(self::CORRUPT);
                 }
 
                 $flows[] = new LiveFlow(new FlowId($row[0]), self::time($row[1]), $row[2]);
@@ -247,10 +246,8 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
             $view = new FlowView($flows, $data['x'], $data['n'] === null ? null : self::time($data['n']));
 
             return $stale ? null : $view;
-        } catch (VerificationInfrastructureException $exception) {
-            throw $exception;
-        } catch (\Throwable $exception) {
-            throw new VerificationInfrastructureException(self::CORRUPT, previous: $exception);
+        } catch (InvalidValueException|InvalidIdentifierException $exception) {
+            throw VerificationInfrastructureException::permanent(self::CORRUPT, previous: $exception);
         }
     }
 
@@ -260,7 +257,7 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         $time = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s.u', $text, new DateTimeZone('UTC'));
 
         if ($time === false || $time->format('Y-m-d\TH:i:s.u') !== $text) {
-            throw new VerificationInfrastructureException(self::CORRUPT);
+            throw VerificationInfrastructureException::permanent(self::CORRUPT);
         }
 
         return $time;

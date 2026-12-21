@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Persistence;
 
+use Maatify\Verification\Exception\VerificationInternalException;
 use DateTimeImmutable;
-use LogicException;
 use Maatify\Verification\Enum\FlowState;
 use PDO;
 use SensitiveParameter;
-use RuntimeException;
 
 /**
  * Named SQL over the issuance ledger (one row per flow).
@@ -82,7 +81,7 @@ final readonly class FlowRepository
 
         $flows = [];
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $flows[] = is_array($row) ? $this->hydrate($row) : throw new RuntimeException('The ledger returned a row of an unexpected shape.');
+            $flows[] = is_array($row) ? $this->hydrate($row) : throw new VerificationInternalException('The ledger returned a row of an unexpected shape.');
         }
 
         return $flows;
@@ -113,16 +112,16 @@ final readonly class FlowRepository
      *
      * @param list<FlowState> $from `open` and/or `active`; a reserved (`consuming`) flow is not ended here.
      *
-     * @throws LogicException When `$to` is not terminal or `$from` is empty or holds a non-ending state.
+     * @throws VerificationInternalException When `$to` is not terminal or `$from` is empty or holds a non-ending state.
      */
     public function end(int $flowId, array $from, FlowState $to, DateTimeImmutable $endedAt): bool
     {
         if ($to->isLive() || $to === FlowState::ConsumeUnconfirmed) {
-            throw new LogicException('A live flow can only be ended into a terminal state reachable without a reservation.');
+            throw new VerificationInternalException('A live flow can only be ended into a terminal state reachable without a reservation.');
         }
 
         if ($from === []) {
-            throw new LogicException('At least one source state is required.');
+            throw new VerificationInternalException('At least one source state is required.');
         }
 
         $conditions = [];
@@ -130,7 +129,7 @@ final readonly class FlowRepository
 
         foreach ($from as $index => $state) {
             if ($state !== FlowState::Open && $state !== FlowState::Active) {
-                throw new LogicException('Only open or active flows are ended without a reservation.');
+                throw new VerificationInternalException('Only open or active flows are ended without a reservation.');
             }
 
             $conditions[] = ':from_' . $index;
@@ -163,7 +162,7 @@ final readonly class FlowRepository
 
         $flows = [];
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $flows[] = is_array($row) ? $this->hydrate($row) : throw new RuntimeException('The ledger returned a row of an unexpected shape.');
+            $flows[] = is_array($row) ? $this->hydrate($row) : throw new VerificationInternalException('The ledger returned a row of an unexpected shape.');
         }
 
         return $flows;
@@ -298,7 +297,7 @@ final readonly class FlowRepository
             return null;
         }
 
-        return is_int($mark) || ctype_digit((string) $mark) ? (int) $mark : throw new RuntimeException('The ledger returned an unexpected mark.');
+        return is_int($mark) || ctype_digit((string) $mark) ? (int) $mark : throw new VerificationInternalException('The ledger returned an unexpected mark.');
     }
 
     /**
@@ -364,7 +363,7 @@ final readonly class FlowRepository
         $flowIds = [];
 
         foreach ($select->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $flowIds[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The ledger returned an unexpected id.');
+            $flowIds[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new VerificationInternalException('The ledger returned an unexpected id.');
         }
 
         return [$this->deleteWithCodes($flowIds)[0], $flowIds === [] ? $afterId : max($flowIds), count($flowIds)];
@@ -394,7 +393,7 @@ final readonly class FlowRepository
         $withCode = [];
 
         foreach ($existing->fetchAll(PDO::FETCH_COLUMN) as $flowId) {
-            $withCode[] = is_int($flowId) || (is_string($flowId) && ctype_digit($flowId)) ? (int) $flowId : throw new RuntimeException('The codes table returned an unexpected flow id.');
+            $withCode[] = is_int($flowId) || (is_string($flowId) && ctype_digit($flowId)) ? (int) $flowId : throw new VerificationInternalException('The codes table returned an unexpected flow id.');
         }
 
         $locked = $this->pdo->prepare('SELECT `id`, `flow_id` FROM `' . Tables::CODES . '` WHERE `flow_id` IN (' . $marks . ') FOR UPDATE SKIP LOCKED');
@@ -403,11 +402,11 @@ final readonly class FlowRepository
         $lockedFlows = [];
 
         foreach ($locked->fetchAll(PDO::FETCH_NUM) as $row) {
-            $pair = is_array($row) ? $row : throw new RuntimeException('The codes table returned a row of an unexpected shape.');
+            $pair = is_array($row) ? $row : throw new VerificationInternalException('The codes table returned a row of an unexpected shape.');
             $codeId = $pair[0] ?? null;
             $flowId = $pair[1] ?? null;
-            $codeIds[] = is_int($codeId) || (is_string($codeId) && ctype_digit($codeId)) ? (int) $codeId : throw new RuntimeException('The codes table returned an unexpected id.');
-            $lockedFlows[] = is_int($flowId) || (is_string($flowId) && ctype_digit($flowId)) ? (int) $flowId : throw new RuntimeException('The codes table returned an unexpected flow id.');
+            $codeIds[] = is_int($codeId) || (is_string($codeId) && ctype_digit($codeId)) ? (int) $codeId : throw new VerificationInternalException('The codes table returned an unexpected id.');
+            $lockedFlows[] = is_int($flowId) || (is_string($flowId) && ctype_digit($flowId)) ? (int) $flowId : throw new VerificationInternalException('The codes table returned an unexpected flow id.');
         }
 
         $deferred = array_diff($withCode, $lockedFlows);
@@ -458,7 +457,7 @@ final readonly class FlowRepository
         $ids = [];
 
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The ledger returned an unexpected id.');
+            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new VerificationInternalException('The ledger returned an unexpected id.');
         }
 
         return $ids;
@@ -511,7 +510,7 @@ final readonly class FlowRepository
         $ids = [];
 
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The ledger returned an unexpected id.');
+            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new VerificationInternalException('The ledger returned an unexpected id.');
         }
 
         return $ids;
@@ -524,28 +523,28 @@ final readonly class FlowRepository
         $statement->execute(['scope_id' => $scopeId]);
         $count = $statement->fetchColumn();
 
-        return is_int($count) || (is_string($count) && ctype_digit($count)) ? (int) $count : throw new RuntimeException('The ledger returned an unexpected count.');
+        return is_int($count) || (is_string($count) && ctype_digit($count)) ? (int) $count : throw new VerificationInternalException('The ledger returned an unexpected count.');
     }
 
     /**
-     * The scope's ledger entries created after `$since`, oldest first, in any state: the input of the cooldown
+     * The scope's ledger entries created after `$since` (all of them when it is `null`), oldest first, in any state: the input of the cooldown
      * ladder and the floor.
      *
      * @return list<LedgerEntry>
      */
-    public function entriesSince(int $scopeId, DateTimeImmutable $since): array
+    public function entriesSince(int $scopeId, ?DateTimeImmutable $since): array
     {
         $statement = $this->pdo->prepare(
             'SELECT `id`, `created_at`, `state` FROM `' . Tables::LEDGER . '` '
-            . 'WHERE `scope_id` = :scope_id AND `created_at` > :since ORDER BY `id` ASC',
+            . 'WHERE `scope_id` = :scope_id ' . ($since === null ? '' : 'AND `created_at` > :since ') . 'ORDER BY `id` ASC',
         );
-        $statement->execute(['scope_id' => $scopeId, 'since' => Timestamp::toStorage($since)]);
+        $statement->execute($since === null ? ['scope_id' => $scopeId] : ['scope_id' => $scopeId, 'since' => Timestamp::toStorage($since)]);
 
         $entries = [];
 
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
             if (!is_array($row)) {
-                throw new RuntimeException('The ledger returned a row of an unexpected shape.');
+                throw new VerificationInternalException('The ledger returned a row of an unexpected shape.');
             }
 
             $entries[] = new LedgerEntry(

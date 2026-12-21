@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Result;
 
+use Maatify\Verification\Exception\UnsupportedOperationException;
+use Maatify\Verification\Exception\InvalidValueException;
 use DateTimeImmutable;
-use LogicException;
 use Maatify\Verification\Enum\CodeKind;
 use Maatify\Verification\Value\FlowId;
 use SensitiveParameter;
@@ -38,7 +39,7 @@ final class IssuedCode
         private readonly string $fingerprint,
     ) {
         if ($code === '' || $fingerprint === '') {
-            throw new LogicException('An issued code needs a non-empty secret and fingerprint.');
+            throw new InvalidValueException('An issued code needs a non-empty secret and fingerprint.');
         }
     }
 
@@ -76,20 +77,20 @@ final class IssuedCode
     /**
      * @return array<string, mixed>
      *
-     * @throws LogicException Always: a raw secret must not be serialized.
+     * @throws UnsupportedOperationException Always: a raw secret must not be serialized.
      */
     public function __serialize(): array
     {
-        throw new LogicException('An issued code must not be serialized.');
+        throw new UnsupportedOperationException('An issued code must not be serialized.');
     }
 
     /**
      * @param array<string, mixed> $data
      *
-     * @throws LogicException Always.
+     * @throws UnsupportedOperationException Always.
      */
     public function __unserialize(array $data): void
     {
-        throw new LogicException('An issued code must not be unserialized.');
+        throw new UnsupportedOperationException('An issued code must not be unserialized.');
     }
 }

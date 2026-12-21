@@ -252,7 +252,25 @@ final class StartFlowTest extends EngineTestCase
         self::assertSame(0, $this->countRows(Tables::SCOPES));
     }
 
-    public function testAReplacementThrottleThatBreaksFailsClosedAsAnInfrastructureError(): void
+    /** A replacement throttle that cannot answer says so with a library exception; it reaches the caller as it is. */
+    public function testAReplacementThrottleThatCannotAnswerFailsClosed(): void
+    {
+        $throttle = new class implements IssuanceThrottleInterface {
+            public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
+            {
+                throw new VerificationInfrastructureException('backend down');
+            }
+        };
+
+        self::assertSame(
+            VerificationInfrastructureException::class,
+            $this->thrown(fn() => $this->build(throttle: $throttle)->startFlow($this->actor(), $this->email())),
+        );
+        self::assertSame(0, $this->countRows(Tables::LEDGER));
+    }
+
+    /** D2: a failure the library cannot classify is not an outage; it still fails closed (nothing is written) but is not renamed. */
+    public function testAReplacementThrottleThatBreaksWithAnotherThrowableFailsClosedAndIsNotRenamed(): void
     {
         $throttle = new class implements IssuanceThrottleInterface {
             public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
@@ -262,9 +280,35 @@ final class StartFlowTest extends EngineTestCase
         };
 
         self::assertSame(
-            VerificationInfrastructureException::class,
+            RuntimeException::class,
             $this->thrown(fn() => $this->build(throttle: $throttle)->startFlow($this->actor(), $this->email())),
         );
+        self::assertSame(0, $this->countRows(Tables::LEDGER));
+    }
+
+    /** The replacement's own classification is kept: the engine neither adds nor removes retryability, and holds its identity. */
+    public function testAReplacementThrottleExceptionKeepsItsOwnClassificationAndIdentity(): void
+    {
+        foreach ([true, false] as $retryable) {
+            $thrown = $retryable ? new VerificationInfrastructureException('busy') : VerificationInfrastructureException::permanent('misconfigured');
+            $throttle = new class ($thrown) implements IssuanceThrottleInterface {
+                public function __construct(private readonly \Throwable $failure) {}
+
+                public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
+                {
+                    throw $this->failure;
+                }
+            };
+
+            try {
+                $this->build(throttle: $throttle)->startFlow($this->actor(), $this->email());
+                self::fail('The replacement throttle fails closed.');
+            } catch (VerificationInfrastructureException $caught) {
+                self::assertSame($thrown, $caught, 'The same exception reaches the caller, not a wrapper.');
+                self::assertSame($retryable, $caught->isRetryable());
+            }
+        }
+
         self::assertSame(0, $this->countRows(Tables::LEDGER));
     }
 

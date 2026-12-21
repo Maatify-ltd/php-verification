@@ -138,8 +138,12 @@ final class CodeFingerprinterTest extends TestCase
     {
         $fingerprinter = new CodeFingerprinter(new StaticKeys([1 => str_repeat('k', 31)], 1));
 
-        $this->expectException(VerificationKeyUnavailableException::class);
-        $fingerprinter->fingerprint($this->actor(), $this->purpose(), 1, CodeKind::Otp, 1, '1');
+        try {
+            $fingerprinter->fingerprint($this->actor(), $this->purpose(), 1, CodeKind::Otp, 1, '1');
+            self::fail('A short key must be refused.');
+        } catch (VerificationKeyUnavailableException $exception) {
+            self::assertFalse($exception->isRetryable(), 'A key that is invalid as configured is not fixed by a rerun.');
+        }
     }
 
     public function testAnUnavailableKeyVersionIsRefusedWithoutLeakingAnythingFromTheProvider(): void
@@ -157,7 +161,11 @@ final class CodeFingerprinterTest extends TestCase
 
     public function testAnInvalidCurrentVersionIsRefused(): void
     {
-        $this->expectException(VerificationKeyUnavailableException::class);
-        (new CodeFingerprinter(new StaticKeys([1 => str_repeat('k', 32)], 0)))->currentKeyVersion();
+        try {
+            (new CodeFingerprinter(new StaticKeys([1 => str_repeat('k', 32)], 0)))->currentKeyVersion();
+            self::fail('An invalid current version must be refused.');
+        } catch (VerificationKeyUnavailableException $exception) {
+            self::assertFalse($exception->isRetryable());
+        }
     }
 }

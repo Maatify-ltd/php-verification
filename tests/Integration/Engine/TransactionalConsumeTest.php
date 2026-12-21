@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use LogicException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Engine\CoreVerificationService;
 use Maatify\Verification\Enum\ConsumeMode;
 use Maatify\Verification\Enum\ErasureStatus;
@@ -123,7 +123,7 @@ final class TransactionalConsumeTest extends EngineTestCase
     public function testTheReservationLengthIsRefusedWhenOutOfRange(): void
     {
         foreach ([0, -1, CoreVerificationService::MAX_RESERVATION_SECONDS + 1] as $seconds) {
-            self::assertSame(LogicException::class, $this->thrown(fn() => $this->build(reservationSeconds: $seconds)), (string) $seconds);
+            self::assertSame(InvalidValueException::class, $this->thrown(fn() => $this->build(reservationSeconds: $seconds)), (string) $seconds);
         }
     }
 
@@ -202,7 +202,11 @@ final class TransactionalConsumeTest extends EngineTestCase
                 try {
                     $this->service->finalizeConsumption($reservation);
                     self::fail('The finalize was expected to time out on the held row.');
-                } catch (VerificationInfrastructureException $exception) {
+                } catch (\PDOException $exception) {
+                    // Inside the consumer's transaction a lock wait timeout rolls back only its statement, so the
+                    // original storage exception reaches the consumer; its trace must not carry the token either.
+                    self::assertNotNull($exception->errorInfo);
+                    self::assertSame(1205, $exception->errorInfo[1]);
                     self::assertFalse($this->traceCarries($exception, $reservation->token()), 'The token is in a trace frame.');
                 } finally {
                     if ($this->pdo->inTransaction()) {

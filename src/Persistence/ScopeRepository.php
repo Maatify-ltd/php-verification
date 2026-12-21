@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Persistence;
 
+use Maatify\Verification\Exception\VerificationInternalException;
 use DateTimeImmutable;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
 use PDO;
-use RuntimeException;
 use SensitiveParameter;
 
 /**
@@ -61,7 +61,7 @@ final readonly class ScopeRepository
         $ids = [];
 
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The scopes table returned an unexpected id.');
+            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new VerificationInternalException('The scopes table returned an unexpected id.');
         }
 
         return $ids;
@@ -99,7 +99,7 @@ final readonly class ScopeRepository
         $ids = [];
 
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new RuntimeException('The scopes table returned an unexpected id.');
+            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new VerificationInternalException('The scopes table returned an unexpected id.');
         }
 
         return $ids;

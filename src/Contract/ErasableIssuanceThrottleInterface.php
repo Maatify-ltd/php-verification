@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Contract;
 
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Value\ActorType;
 
 /**
@@ -19,6 +20,10 @@ interface ErasableIssuanceThrottleInterface extends IssuanceThrottleInterface
      *
      * @param ActorType $actorType The actor type.
      * @param string $actorId The actor id in its documented format.
+     *
+     * @throws VerificationInfrastructureException When the store cannot erase; the engine then reports the throttle
+     *                                              as `Failed` and the erasure can be rerun. Any other throwable is not
+     *                                              hidden: it reaches the caller.
      */
     public function eraseActor(ActorType $actorType, string $actorId): void;
 }

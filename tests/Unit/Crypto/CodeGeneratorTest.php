@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Crypto;
 
-use LogicException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Crypto\CodeGenerator;
 use Maatify\Verification\Enum\CodeKind;
 use PHPUnit\Framework\TestCase;
@@ -63,7 +63,7 @@ final class CodeGeneratorTest extends TestCase
 
             try {
                 CodeGenerator::generate($kind, $length);
-            } catch (LogicException) {
+            } catch (InvalidValueException) {
                 $refused = true;
             }
 

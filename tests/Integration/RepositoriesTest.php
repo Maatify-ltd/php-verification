@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration;
 
+use Maatify\Verification\Exception\VerificationInternalException;
+use Maatify\Verification\Exception\InvalidValueException;
 use DateTimeImmutable;
 use DateTimeZone;
-use LogicException;
 use Maatify\Verification\Enum\CodeKind;
 use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Persistence\CodeRepository;
@@ -25,7 +26,6 @@ use Maatify\Verification\Tests\Support\TransactionLeak;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\TestCase;
-use RuntimeException;
 
 /**
  * The named-SQL repositories against the real schema: each statement does what it names, conditional transitions
@@ -186,7 +186,7 @@ final class RepositoriesTest extends TestCase
             $refused = false;
             try {
                 new $class($silent);
-            } catch (LogicException) {
+            } catch (InvalidValueException) {
                 $refused = true;
             }
 
@@ -298,7 +298,7 @@ final class RepositoriesTest extends TestCase
             try {
                 $this->flows->end($flow, $from, $to, $this->now);
                 self::fail('The transition was accepted.');
-            } catch (LogicException) {
+            } catch (VerificationInternalException) {
                 self::assertSame(FlowState::Open, $this->flows->find($flow)?->state);
             }
         }
@@ -383,7 +383,7 @@ final class RepositoriesTest extends TestCase
 
         try {
             Connection::insertedId($pdo);
-        } catch (RuntimeException) {
+        } catch (VerificationInternalException) {
             return false;
         }
 

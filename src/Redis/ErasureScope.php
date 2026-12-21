@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Redis;
 
-use LogicException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Policy\VerificationPolicyRegistry;
 use Maatify\Verification\Value\ActorKey;
-use Throwable;
 
 /**
  * The operator's attestation of where an adapter may have written (design 3.2 هـ), and the one erasure script both
@@ -94,18 +93,18 @@ final readonly class ErasureScope
     /**
      * @param array<mixed> $history `array{complete: bool, retired: list<array{prefix: string, purposes: list<string>, maxTtlSeconds: int}>}`
      *
-     * @throws LogicException When the declaration is missing a part or malformed.
+     * @throws InvalidValueException When the declaration is missing a part or malformed.
      */
     public static function fromArray(array $history): self
     {
         if (array_keys($history) !== ['complete', 'retired'] && array_keys($history) !== ['retired', 'complete']) {
-            throw new LogicException('The history declaration must have exactly the keys "complete" and "retired".');
+            throw new InvalidValueException('The history declaration must have exactly the keys "complete" and "retired".');
         }
 
         $retired = $history['retired'];
 
         if (!is_bool($history['complete']) || !is_array($retired) || !array_is_list($retired)) {
-            throw new LogicException('The history declaration needs a boolean "complete" and a list "retired".');
+            throw new InvalidValueException('The history declaration needs a boolean "complete" and a list "retired".');
         }
 
         /** @var list<array{prefix: string, purposes: list<string>, maxTtlSeconds: int}> $entries */
@@ -119,14 +118,14 @@ final readonly class ErasureScope
                 || !is_array($entry['purposes'] ?? null) || !array_is_list($entry['purposes'])
                 || !is_int($entry['maxTtlSeconds'] ?? null) || $entry['maxTtlSeconds'] < 1 || $entry['maxTtlSeconds'] > self::MAX_BOUND_SECONDS
             ) {
-                throw new LogicException('Each retired entry needs a non-empty prefix, a list of purposes and a maxTtlSeconds from 1 to ' . self::MAX_BOUND_SECONDS . '.');
+                throw new InvalidValueException('Each retired entry needs a non-empty prefix, a list of purposes and a maxTtlSeconds from 1 to ' . self::MAX_BOUND_SECONDS . '.');
             }
 
             $purposes = [];
 
             foreach ($entry['purposes'] as $purpose) {
                 if (!is_string($purpose) || $purpose === '') {
-                    throw new LogicException('Each retired purpose must be a non-empty string.');
+                    throw new InvalidValueException('Each retired purpose must be a non-empty string.');
                 }
 
                 $purposes[] = $purpose;
@@ -195,18 +194,14 @@ final readonly class ErasureScope
             array_push($arguments, $prefix, $group['bound'], count($purposes), ...$purposes);
         }
 
-        try {
-            $reply = $client->eval(self::SCRIPT, [], $arguments);
-        } catch (Throwable $exception) {
-            throw new VerificationInfrastructureException('The Redis erasure could not run.', previous: $exception);
-        }
+        $reply = $client->eval(self::SCRIPT, [], $arguments);
 
         if ($reply !== 1) {
-            throw new VerificationInfrastructureException('The Redis erasure could not verify an empty scope.');
+            throw VerificationInfrastructureException::permanent('The Redis erasure could not verify an empty scope.');
         }
 
         if (!$this->complete) {
-            throw new VerificationInfrastructureException('The Redis key history is not attested complete, so the erasure is not complete.');
+            throw VerificationInfrastructureException::permanent('The Redis key history is not attested complete, so the erasure is not complete.');
         }
     }
 }

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Redis;
 
-use LogicException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Redis\Client\PhpRedisScriptClient;
@@ -197,7 +197,7 @@ final class RedisClientBridgesTest extends TestCase
         }
 
         foreach ($unsafe as $what => $client) {
-            self::assertInstanceOf(LogicException::class, Raised::by(static fn() => new PhpRedisScriptClient($client)), 'The bridge must refuse a client with: ' . $what);
+            self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => new PhpRedisScriptClient($client)), 'The bridge must refuse a client with: ' . $what);
         }
     }
 
@@ -220,14 +220,14 @@ final class RedisClientBridgesTest extends TestCase
         ];
 
         foreach ($unsafe as $what => $client) {
-            self::assertInstanceOf(LogicException::class, Raised::by(static fn() => new PredisScriptClient($client)), 'The bridge must refuse a client with: ' . $what);
+            self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => new PredisScriptClient($client)), 'The bridge must refuse a client with: ' . $what);
         }
     }
 
     public function testABridgeNeedsTheRealClientObject(): void
     {
         foreach ([PhpRedisScriptClient::class, PredisScriptClient::class] as $class) {
-            self::assertInstanceOf(TypeError::class, Raised::by(static fn() => (new \ReflectionClass($class))->newInstance(new \stdClass())), $class . ' must demand its client object.');
+            self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => (new \ReflectionClass($class))->newInstance(new \stdClass())), $class . ' must demand its client object.');
         }
     }
 

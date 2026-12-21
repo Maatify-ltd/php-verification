@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Crypto;
 
-use LogicException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Enum\CodeKind;
 
 /**
@@ -23,7 +23,7 @@ final class CodeGenerator
     /**
      * @param int $length Digits of an OTP (1 to 18) or bytes of a token (at least 1) before encoding.
      *
-     * @throws LogicException When `$length` is outside the range of the kind; a policy validated at construction
+     * @throws InvalidValueException When `$length` is outside the range of the kind; a policy validated at construction
      *                        never produces one.
      */
     public static function generate(CodeKind $kind, int $length): string
@@ -37,7 +37,7 @@ final class CodeGenerator
     private static function otp(int $digits): string
     {
         if ($digits < 1 || $digits > 18) {
-            throw new LogicException('An OTP has between 1 and 18 digits.');
+            throw new InvalidValueException('An OTP has between 1 and 18 digits.');
         }
 
         return str_pad((string) random_int(0, (10 ** $digits) - 1), $digits, '0', STR_PAD_LEFT);
@@ -46,7 +46,7 @@ final class CodeGenerator
     private static function token(int $bytes): string
     {
         if ($bytes < 1) {
-            throw new LogicException('A token has at least one byte.');
+            throw new InvalidValueException('A token has at least one byte.');
         }
 
         return rtrim(strtr(base64_encode(random_bytes($bytes)), '+/', '-_'), '=');

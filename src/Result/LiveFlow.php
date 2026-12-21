@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Result;
 
+use Maatify\Verification\Exception\InvalidValueException;
 use DateTimeImmutable;
-use LogicException;
 use Maatify\Verification\Value\FlowId;
 
 /**
@@ -25,7 +25,7 @@ final readonly class LiveFlow
         public int $flowAttemptsRemaining,
     ) {
         if ($flowAttemptsRemaining < 0) {
-            throw new LogicException('Flow attempts remaining cannot be negative.');
+            throw new InvalidValueException('Flow attempts remaining cannot be negative.');
         }
     }
 }

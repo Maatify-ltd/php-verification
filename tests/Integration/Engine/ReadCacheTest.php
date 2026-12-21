@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use LogicException;
+use Maatify\Verification\Exception\VerificationInfrastructureException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Cache\InMemoryReadCache;
 use Maatify\Verification\Engine\CoreVerificationService;
 use Maatify\Verification\Enum\ConsumeMode;
@@ -200,7 +201,7 @@ final class ReadCacheTest extends EngineTestCase
         $service = $this->build(cache: $cache);
         $service->startFlow($this->actor(), $this->email());
         $cache->beforePut = static function (): void {
-            throw new \RuntimeException('The write to the cache failed.');
+            throw new VerificationInfrastructureException('The write to the cache failed.');
         };
 
         $cached = $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached);
@@ -216,7 +217,7 @@ final class ReadCacheTest extends EngineTestCase
         foreach ([0, 301] as $ttl) {
             try {
                 $this->build(readCacheTtl: $ttl);
-            } catch (LogicException) {
+            } catch (InvalidValueException) {
                 ++$refused;
             }
         }
