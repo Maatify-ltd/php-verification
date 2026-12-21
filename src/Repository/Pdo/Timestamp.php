@@ -60,7 +60,7 @@ final class Timestamp
             return null;
         }
 
-        return $instant->modify('-' . $seconds . ' seconds');
+        return self::shifted($instant, -$seconds);
     }
 
     /**
@@ -82,6 +82,19 @@ final class Timestamp
             return (new DateTimeImmutable('@' . self::LATEST))->modify('+999999 microseconds')->setTimezone($instant->getTimezone());
         }
 
-        return $instant->modify('+' . $seconds . ' seconds');
+        return self::shifted($instant, $seconds);
+    }
+
+    /**
+     * `$instant` moved by `$seconds` seconds of elapsed time (negative moves back), in `$instant`'s own timezone.
+     *
+     * Every duration of the library (a lifetime, a reservation, a counting window, a wait, a retention) is elapsed
+     * time, so the arithmetic is done in UTC: relative arithmetic in a zone with a clock change counts wall-clock
+     * time instead, and the same instant would then give a different answer in another zone. Exact, microseconds
+     * included, and unclamped; {@see self::after()} and {@see self::windowStart()} add the storage bounds.
+     */
+    public static function shifted(DateTimeImmutable $instant, int $seconds): DateTimeImmutable
+    {
+        return $instant->setTimezone(new DateTimeZone('UTC'))->modify(sprintf('%+d seconds', $seconds))->setTimezone($instant->getTimezone());
     }
 }

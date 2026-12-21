@@ -30,14 +30,23 @@ final class MutableClock implements ClockInterface
 
     public function getTimezone(): DateTimeZone
     {
-        return new DateTimeZone('UTC');
+        return $this->now->getTimezone();
     }
 
     /**
+     * Moves the clock by elapsed time: the modifier is applied in UTC and the clock keeps its timezone, so a test
+     * clock in a zone with a clock change still moves by exactly the time it names.
+     *
      * @param string $interval A relative modifier for `DateTimeImmutable::modify()`, such as `+61 seconds`.
      */
     public function advance(string $interval): void
     {
-        $this->now = $this->now->modify($interval);
+        $this->now = $this->now->setTimezone(new DateTimeZone('UTC'))->modify($interval)->setTimezone($this->now->getTimezone());
+    }
+
+    /** The same instant as `$utc` (read as UTC), shown in `$zone`: one moment, another representation. */
+    public static function atIn(string $utc, string $zone): self
+    {
+        return new self((new DateTimeImmutable($utc, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($zone)));
     }
 }

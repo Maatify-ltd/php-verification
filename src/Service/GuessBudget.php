@@ -7,6 +7,7 @@ namespace Maatify\Verification\Service;
 use DateTimeImmutable;
 use Maatify\Verification\DTO\ScopeRowDTO;
 use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\Repository\Pdo\Timestamp;
 
 /**
  * The scope's shared guess budget (design 3.7), as pure arithmetic over the scope row.
@@ -29,7 +30,7 @@ final class GuessBudget
      */
     public static function windowEnd(ScopeRowDTO $scope, VerificationPolicy $policy): ?DateTimeImmutable
     {
-        return $scope->failureWindowStartedAt?->modify('+' . $policy->failureBudgetWindowSeconds . ' seconds');
+        return $scope->failureWindowStartedAt === null ? null : Timestamp::shifted($scope->failureWindowStartedAt, $policy->failureBudgetWindowSeconds);
     }
 
     /** The failures counted in the current window; zero once the window has ended. */

@@ -553,7 +553,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      */
     private function reserve(ScopeRowDTO $scope, FlowRowDTO $flow, DateTimeImmutable $now): VerificationSuccessDTO
     {
-        $until = $now->modify('+' . $this->consumeReservationSeconds . ' seconds');
+        $until = Timestamp::shifted($now, $this->consumeReservationSeconds);
         $until = $until > $flow->expiresAt ? $flow->expiresAt : $until;
         $token = bin2hex(random_bytes(24));
 
@@ -832,7 +832,7 @@ final class CoreVerificationService implements VerificationServiceInterface
             }
         }
 
-        $expiresAt = $now->modify('+' . $policy->ttlSeconds . ' seconds');
+        $expiresAt = Timestamp::shifted($now, $policy->ttlSeconds);
         $flowId = $this->flows->insertOpen($scope->id, $now, $expiresAt, $policy->maxAttempts);
         $this->scopes->setLatestFlow($scope->id, $flowId);
 

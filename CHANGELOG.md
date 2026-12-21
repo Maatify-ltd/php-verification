@@ -31,6 +31,8 @@ Pre-release. The public contract, the schema, both consume modes, invalidation, 
 - `TableBackedIssuanceThrottle::assertAllowed()` reports a deadlock, or a lock wait timeout while no transaction is open, as a retryable `VerificationInfrastructureException` and lets every other storage failure through as the original `PDOException`; the engine's in-transaction entry point still passes `PDOException` through so a deadlock stays replayable.
 - `materialize()` on a flow released before any code was issued now throws `ReservationExpiredException` instead of `FlowAlreadyMaterializedException` ("a code was already issued"), which was false.
 - `InMemoryReadCache` forgets the generations of idle actors once more than 1024 are tracked, so reads that never store anything no longer grow memory without bound.
+- Every duration is now elapsed time whatever the clock's timezone. A lifetime, a reservation, a counting window, the cooldown, the budget window and the purge's retention were computed in the clock's local time, so on the day a clock changes the same instant decided differently: in Africa/Cairo a 120 s flow lived 3720 s when the clock moved back, and when it moved forward the issuance limit let an issuance through and the purge deleted records and a failure counter still inside their window. The decisions are now the same in UTC and in any zone.
+- The wait reported by the cooldown and the issuance limit is rounded up in whole microseconds, so 1,000,001 microseconds is 2 seconds at every date of the storable range (it was 1 before 1970 and in year 9999).
 
 ### Error semantics and policy values
 
