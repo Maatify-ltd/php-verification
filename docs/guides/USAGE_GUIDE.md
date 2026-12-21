@@ -35,7 +35,7 @@ $service = new CoreVerificationService(
 );
 ```
 
-Every operation takes an explicit `ActorKey(ActorType, id)` and a `VerificationPurpose`. A policy fixes the code kind and length, the lifetime, the attempts per flow, the shared guess budget, the cooldown ladder and the release allowance. A policy that would weaken a protection is refused when you build it. The constructor also accepts a throttle, a logger, a read cache, the reservation length and the cache lifetime; see the Reference.
+Every operation takes an explicit `ActorKey(ActorType, id)` and a `VerificationPurpose`. A policy fixes the code kind and length, the lifetime, the attempts per flow, the shared guess budget, the cooldown ladder and the release allowance. A policy that would cancel a protection outright (an empty or descending ladder, a budget below the attempt limit, and the other structural refusals listed in the Reference) is refused when you build it; beyond that the strength of a valid policy, including how large a budget, release allowance or counting window is, is your choice and the library does not second-guess it. The constructor also accepts a throttle, a logger, a read cache, the reservation length and the cache lifetime; see the Reference.
 
 ## 1. Issue and verify
 

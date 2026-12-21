@@ -11,6 +11,7 @@ use Maatify\Verification\Exception\VerificationKeyUnavailableException;
 use Maatify\Verification\Result\VerificationSuccess;
 use Maatify\Verification\Tests\Support\CollectingLogger;
 use Maatify\Verification\Tests\Support\DefectiveReadCache;
+use Maatify\Verification\Tests\Support\ThrowingLogger;
 use Throwable;
 
 /**
@@ -85,5 +86,45 @@ final class CacheCleanupIsolationTest extends EngineTestCase
 
         self::assertContains('warning: Could not drop the cached views of an actor; the cache lifetime bounds the staleness.', $logger->lines);
         self::assertNotContains('error: Could not drop the cached views of an actor; the cache lifetime bounds the staleness.', $logger->lines);
+    }
+
+    public function testACommittedVerificationAndThePrimaryRefusalSurviveALoggerThatThrows(): void
+    {
+        $logger = new ThrowingLogger();
+        $service = $this->build(cache: new DefectiveReadCache(), logger: $logger);
+        $outcome = $service->issue($this->actor(), $this->email());
+        self::assertInstanceOf(\Maatify\Verification\Result\Issued::class, $outcome);
+        $code = $outcome->code->reveal();
+        $wrong = $code === '000000' ? '000001' : '000000';
+
+        self::assertSame(InvalidVerificationCodeException::class, $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $wrong)));
+        self::assertInstanceOf(VerificationSuccess::class, $service->verify($this->actor(), $this->email(), $code));
+        self::assertGreaterThan(0, $logger->calls, 'The logger was really reached and really threw.');
+    }
+
+    public function testAnIssueFailureAndARetryableClassificationSurviveALoggerThatThrows(): void
+    {
+        $keys = new class implements HashKeyProviderInterface {
+            public function currentKeyVersion(): int
+            {
+                return 1;
+            }
+
+            public function masterKey(int $keyVersion): string
+            {
+                throw new VerificationKeyUnavailableException('The key is not available.');
+            }
+        };
+        $service = $this->build(keys: $keys, cache: new DefectiveReadCache(), logger: new ThrowingLogger());
+        self::assertSame(VerificationKeyUnavailableException::class, $this->thrown(fn() => $service->issue($this->actor(), $this->email())));
+
+        $this->started('43');
+        $holder = $this->holdScopeLocks();
+        $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $locked = $this->build(logger: new ThrowingLogger());
+        $thrown = $this->thrown(fn() => $locked->startFlow($this->actor('43'), $this->email()));
+        $holder->rollBack();
+
+        self::assertSame(\Maatify\Verification\Exception\VerificationInfrastructureException::class, $thrown, 'The classification is not replaced by the logger failure.');
     }
 }

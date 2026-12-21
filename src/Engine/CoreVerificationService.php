@@ -810,13 +810,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     {
         $context = ['operation' => $operation, 'exception' => $exception::class];
 
-        if ($exception instanceof VerificationInfrastructureException) {
-            $this->logger->warning($message, $context);
-
-            return;
-        }
-
-        $this->logger->error($message, $context);
+        $this->log($exception instanceof VerificationInfrastructureException ? 'warning' : 'error', $message, $context);
     }
 
     private function start(ActorKey $actor, VerificationPurpose $purpose, VerificationPolicy $policy, IssueMode $mode): StartOutcome
@@ -1150,7 +1144,7 @@ final class CoreVerificationService implements VerificationServiceInterface
         } catch (Throwable $exception) {
             // Best effort that must never mask the failure being handled: whatever this cleanup raises is logged by
             // class and dropped, and the caller still gets the primary error (PACKAGE_BUILDING_STANDARD section 7).
-            $this->logger->warning('Could not release an unissued flow; it stays open until it expires.', [
+            $this->log('warning', 'Could not release an unissued flow; it stays open until it expires.', [
                 'flow_id' => $flowId->value,
                 'exception' => $exception::class,
             ]);
@@ -1222,11 +1216,26 @@ final class CoreVerificationService implements VerificationServiceInterface
 
     private function retryable(string $operation, Throwable $cause): VerificationInfrastructureException
     {
-        $this->logger->warning('Verification infrastructure failure.', [
+        $this->log('warning', 'Verification infrastructure failure.', [
             'operation' => $operation,
             'exception' => $cause::class,
         ]);
 
         return new VerificationInfrastructureException('Verification infrastructure failure during ' . $operation . '.', previous: $cause);
+    }
+
+    /**
+     * Writes to the host's logger without ever letting it fail the operation: a logger that throws must not replace
+     * a committed result or the primary error that the logging is about.
+     *
+     * @param array<string, mixed> $context
+     */
+    private function log(string $level, string $message, array $context): void
+    {
+        try {
+            $this->logger->log($level, $message, $context);
+        } catch (Throwable) {
+            // Nothing is left to report to: the operation's own outcome is what the caller must see.
+        }
     }
 }

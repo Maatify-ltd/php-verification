@@ -127,7 +127,11 @@ final class PurgeExpiredCodes
                 throw $exception;
             }
 
-            $this->logger->warning('Verification purge failure.', ['exception' => $exception::class]);
+            try {
+                $this->logger->warning('Verification purge failure.', ['exception' => $exception::class]);
+            } catch (Throwable) {
+                // A logger that throws must not replace the classified failure being raised below.
+            }
 
             throw new VerificationInfrastructureException('Verification infrastructure failure during purge.', previous: $exception);
         }

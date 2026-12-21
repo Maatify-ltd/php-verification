@@ -13,6 +13,7 @@ use Maatify\Verification\Result\LiveFlow;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
 use Psr\Log\LoggerInterface;
+use Throwable;
 
 /**
  * The engine's only door to the optional read cache, used by `inspect(..., ReadConsistency::Cached)` and by nothing
@@ -87,9 +88,13 @@ final readonly class ReadCacheAccess
 
     private function failed(string $operation, VerificationInfrastructureException $exception): void
     {
-        $this->logger->warning('The read cache failed; the database is read instead.', [
-            'operation' => $operation,
-            'exception' => $exception::class,
-        ]);
+        try {
+            $this->logger->warning('The read cache failed; the database is read instead.', [
+                'operation' => $operation,
+                'exception' => $exception::class,
+            ]);
+        } catch (Throwable) {
+            // A logger that throws must not fail the read: the database answers instead.
+        }
     }
 }

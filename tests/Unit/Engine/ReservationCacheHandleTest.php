@@ -7,6 +7,7 @@ namespace Maatify\Verification\Tests\Unit\Engine;
 use Maatify\Verification\Engine\ReservationCacheHandle;
 use Maatify\Verification\Tests\Support\BrokenReadCache;
 use Maatify\Verification\Tests\Support\CollectingLogger;
+use Maatify\Verification\Tests\Support\ThrowingLogger;
 use Maatify\Verification\Tests\Support\DefectiveReadCache;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\ActorType;
@@ -33,5 +34,15 @@ final class ReservationCacheHandleTest extends TestCase
         (new ReservationCacheHandle(new BrokenReadCache(), new ActorKey(new ActorType('customer'), '42'), $logger))->invalidate();
 
         self::assertSame(['warning: The read cache could not be dropped after a consumption.'], $logger->lines);
+    }
+
+    public function testALoggerThatThrowsDoesNotChangeTheConsumption(): void
+    {
+        $logger = new ThrowingLogger();
+
+        (new ReservationCacheHandle(new DefectiveReadCache(), new ActorKey(new ActorType('customer'), '42'), $logger))->invalidate();
+        (new ReservationCacheHandle(new BrokenReadCache(), new ActorKey(new ActorType('customer'), '42'), $logger))->invalidate();
+
+        self::assertSame(2, $logger->calls);
     }
 }
