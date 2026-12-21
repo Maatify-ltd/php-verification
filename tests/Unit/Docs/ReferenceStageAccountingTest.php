@@ -7,28 +7,44 @@ namespace Maatify\Verification\Tests\Unit\Docs;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The Package Reference must assign each operation to the stage the approved build plan assigns it to.
+ * The current-state documents describe what exists, not the build stages it was made in, and the Package Reference
+ * lists every operation of the service contract.
  */
 final class ReferenceStageAccountingTest extends TestCase
 {
-    public function testInvalidationAndErasureAreAssignedToTheStageThePlanNames(): void
+    private const array CURRENT_DOCS = ['README.md', 'VERIFICATION_PACKAGE_REFERENCE.md', 'docs/guides/USAGE_GUIDE.md', 'schema/README.md', 'CONTRIBUTING.md', 'llms.txt'];
+
+    public function testTheCurrentDocumentsCarryNoBuildStageLanguage(): void
     {
         $root = dirname(__DIR__, 3);
-        $plan = (string) file_get_contents($root . '/docs/build-plan.md');
-        $reference = (string) file_get_contents($root . '/VERIFICATION_PACKAGE_REFERENCE.md');
 
-        self::assertMatchesRegularExpression('/^\| \*\*P4\*\* \|[^\n]*`invalidateAllFor` و`eraseActor`/m', $plan);
-
-        foreach (['invalidateAllFor', 'eraseActor'] as $operation) {
-            self::assertMatchesRegularExpression('/^\| `' . $operation . '\([^\n]*\| P4 \|$/m', $reference, $operation);
+        foreach (self::CURRENT_DOCS as $doc) {
+            $content = (string) file_get_contents($root . '/' . $doc);
+            self::assertDoesNotMatchRegularExpression('/\bP[0-7]C?\b/', $content, $doc . ' names a build phase.');
+            self::assertDoesNotMatchRegularExpression('/\b(in this stage|later stages?|this stage|foundation \(P0\)|Filled by|Implemented by)\b/i', $content, $doc . ' carries stage language.');
         }
     }
 
-    public function testTheContractStatusDistinguishesAvailabilityProvisionalityAndTheFreeze(): void
+    public function testEveryOperationOfTheServiceContractIsInTheReferenceTable(): void
+    {
+        $reference = (string) file_get_contents(dirname(__DIR__, 3) . '/VERIFICATION_PACKAGE_REFERENCE.md');
+        $methods = array_map(
+            static fn(\ReflectionMethod $m): string => $m->getName(),
+            (new \ReflectionClass(\Maatify\Verification\Service\VerificationServiceInterface::class))->getMethods(),
+        );
+
+        self::assertCount(10, $methods);
+
+        foreach ($methods as $method) {
+            self::assertMatchesRegularExpression('/^\| `' . $method . '\(/m', $reference, $method);
+        }
+    }
+
+    public function testTheContractStatusDistinguishesAvailabilityProvisionalityAndTheSignaturePin(): void
     {
         $reference = (string) file_get_contents(dirname(__DIR__, 3) . '/VERIFICATION_PACKAGE_REFERENCE.md');
 
-        foreach (['available and installable', 'provisional and unreleased', 'gate G1', 'PROVISIONAL_EXPOSURE'] as $term) {
+        foreach (['available and installable', 'provisional and unreleased', 'PROVISIONAL_EXPOSURE', 'not a release or a compatibility commitment'] as $term) {
             self::assertStringContainsString($term, $reference, $term);
         }
 

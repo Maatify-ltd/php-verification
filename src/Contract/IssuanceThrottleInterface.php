@@ -35,7 +35,7 @@ interface IssuanceThrottleInterface
      *
      * @param ActorType $actorType The actor type.
      * @param string $actorId The actor id in its documented format.
-     * @param VerificationPurpose $purpose The purpose.
+     * @param VerificationPurpose $purpose The purpose that, with the actor, identifies the scope.
      *
      * @throws VerificationRateLimitedException When the limit is reached; carries `retryAfterSeconds`.
      */

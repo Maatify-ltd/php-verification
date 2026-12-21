@@ -22,6 +22,7 @@ PHP `^8.4` with `ext-pdo` and `ext-pdo_mysql`; **MariaDB 11.4** (the only qualif
 | Consume the code in the same transaction as your own change | `verify` with `TransactionalConsume`, `finalizeConsumption`, `releaseConsumption` | [3](#3-consume-in-your-own-transaction) | [`03-transactional-consume.php`](../../examples/03-transactional-consume.php) |
 | Speed up the read that renders the state | `inspect` with `ReadConsistencyEnum::Cached` and a cache | [4](#4-the-optional-read-cache) | [`04-read-cache.php`](../../examples/04-read-cache.php) |
 | Cancel everything for an actor, or erase an actor | `invalidateAllFor`, `eraseActor` | [5](#5-invalidate-erase-and-purge) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) (erase) |
+| Add a Redis read cache and an issuance throttle (optional) | `RedisReadCache`, `RedisIssuanceThrottle` through `PhpRedisScriptClient` or `PredisScriptClient` | [4](#4-the-optional-read-cache) | [`05-redis-layer.php`](../../examples/05-redis-layer.php) |
 | Remove expired rows on a schedule | `PurgeExpiredCodes::run` | [5](#5-invalidate-erase-and-purge) | none (a scheduler job of yours) |
 
 ## Setup once
@@ -35,7 +36,7 @@ $service = VerificationFactory::fromPdo(
 );
 ```
 
-Every operation takes an explicit `ActorKey(ActorType, id)` and a `VerificationPurpose`. A policy fixes the code kind and length, the lifetime, the attempts per flow, the shared guess budget, the cooldown ladder and the release allowance. A policy that would cancel a protection outright (an empty or descending ladder, a budget below the attempt limit, and the other structural refusals listed in the Reference) is refused when you build it; beyond that the strength of a valid policy, including how large a budget, release allowance or counting window is, is your choice and the library does not second-guess it. The constructor also accepts a throttle, a logger, a read cache, the reservation length and the cache lifetime; see the Reference.
+The operations that start from an actor (`startFlow`, `issue`, `verify`, `inspect`, `invalidateAllFor`, `eraseActor`) take an explicit `ActorKey(ActorType, id)` (and a `VerificationPurpose`, except `eraseActor`, which has none, and `invalidateAllFor`, where it is optional); the others take what you were given earlier: a `FlowId`, an `IssuedCode` or a `ConsumeReservation`. A policy fixes the code kind and length, the lifetime, the attempts per flow, the shared guess budget, the cooldown ladder and the release allowance. A policy that would cancel a protection outright (an empty or descending ladder, a budget below the attempt limit, and the other structural refusals listed in the Reference) is refused when you build it; beyond that the strength of a valid policy, including how large a budget, release allowance or counting window is, is your choice and the library does not second-guess it. The constructor also accepts a throttle, a logger, a read cache, the reservation length and the cache lifetime; see the Reference.
 
 ## 1. Issue and verify
 
@@ -59,7 +60,15 @@ Catch the library's `VerificationExceptionInterface`; every exception also maps 
 
 ## 5. Invalidate, erase and purge
 
-`invalidateAllFor($actor, $purpose?)` ends every live flow of the actor, `consuming` ones included, so a changed password or email kills outstanding codes. `eraseActor($actor)` deletes the actor's rows and reports what it could not erase (cache, throttle). `PurgeExpiredCodes::run($retentionSeconds)` ends flows past their time and deletes old rows in bounded batches; you schedule it, and a retention shorter than the longest window your registered policies count over is refused (`RetentionTooShortException`).
+**Input** an actor (and optionally a purpose) for `invalidateAllFor`; an actor for `eraseActor`; a retention in seconds for the purge. **Public call**
+
+```php
+$report = $service->invalidateAllFor($actor);          // InvalidationReportDTO: ->flowsInvalidated, ->cacheCleanupFailed
+$erased = $service->eraseActor($actor);                // ErasureReportDTO: ->database, ->cache, ->throttle
+$purged = VerificationFactory::purgeFromPdo($pdo, $registry, $clock)->run($retentionSeconds); // PurgeReportDTO
+```
+
+**Result** `invalidateAllFor` ends every live flow of the actor, `consuming` ones included, so a changed password or email kills outstanding codes (a runnable use is in [`04-read-cache.php`](../../examples/04-read-cache.php)). `eraseActor` deletes the actor's rows and reports what it could not erase (database, cache, throttle) with `ErasureStatusEnum`; rerun it until it reports `Erased`. `PurgeExpiredCodes::run($retentionSeconds)` ends flows past their time and deletes old rows in bounded batches. **Boundary** `eraseActor` runs only in `Library` ownership (outside an open transaction); you schedule the purge, and a retention shorter than the longest window your registered policies count over is refused (`RetentionTooShortException`).
 
 ## Boundaries and failure model
 

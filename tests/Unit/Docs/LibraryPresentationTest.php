@@ -77,18 +77,18 @@ final class LibraryPresentationTest extends TestCase
             self::assertMatchesRegularExpression('/^## ' . preg_quote($section, '/') . '$/m', $readme, $section);
         }
 
-        self::assertStringContainsString("## 👤 Author\n\nEngineered by **Mohamed Abdulalim** ([@megyptm](https://github.com/megyptm))<br>\nBackend Lead & Technical Architect<br>\n[https://www.maatify.dev](https://www.maatify.dev)", $readme);
+        self::assertStringContainsString("## Author\n\nEngineered by **Mohamed Abdulalim** ([@megyptm](https://github.com/megyptm))<br>\nBackend Lead & Technical Architect<br>\n[https://www.maatify.dev](https://www.maatify.dev)", $readme);
         self::assertStringEndsWith("---\n\n<div align=\"center\">\n\n[Built with ❤️ by Maatify.dev — Unified Ecosystem for Modern PHP Libraries](https://www.maatify.dev)\n\n</div>\n", $readme, 'The canonical footer is the last element.');
         self::assertSame(1, preg_match_all('/^# /m', $readme), 'One logical H1, inside the header block.');
         self::assertStringNotContainsString('for-the-badge', $readme);
         self::assertStringContainsString('Status-Development', $readme, 'An unpublished package shows the Development state.');
-        self::assertDoesNotMatchRegularExpression('~packagist|Latest Version|Stable|downloads~i', (string) preg_replace('/Unreleased.*?\n/', '', $readme), 'No published-state badge or claim.');
+        self::assertDoesNotMatchRegularExpression('~packagist|Latest Version|Stable|downloads~i', (string) preg_replace(['/Unreleased.*?\n/', '/--prefer-stable/'], '', $readme), 'No published-state badge or claim.');
         self::assertDoesNotMatchRegularExpression('/composer require/', $readme, 'No install command for an unpublished package.');
     }
 
     public function testEveryLocalLinkInTheReadmeGuideAndReferenceResolvesAndEveryAnchorExists(): void
     {
-        foreach (['README.md', 'docs/guides/USAGE_GUIDE.md', 'VERIFICATION_PACKAGE_REFERENCE.md', 'CHANGELOG.md'] as $file) {
+        foreach (['README.md', 'docs/guides/USAGE_GUIDE.md', 'VERIFICATION_PACKAGE_REFERENCE.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'schema/README.md', 'llms.txt'] as $file) {
             foreach (self::localLinks(self::read($file), $file) as $path) {
                 self::assertFileExists(dirname(self::root() . '/' . $file) . '/' . $path, $file . ' links to a missing path: ' . $path);
             }

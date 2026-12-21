@@ -25,6 +25,8 @@ final readonly class ConsumeReservation implements JsonSerializable
      * @param FlowId $flowId The reserved flow.
      * @param string $token Secret proof of this reservation; never empty.
      * @param DateTimeImmutable $consumeUntil End of the bounded reservation; after it the flow ends unconfirmed.
+     *
+     * @throws InvalidValueException When the token is empty.
      */
     public function __construct(
         public FlowId $flowId,

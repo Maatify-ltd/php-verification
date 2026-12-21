@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // Vendor-independent guard that verifies the ACTUAL installed PHP interpreter
 // against the locally pinned std-php-runtime-security 1.0.0 canonical patch
-// floors (8.4.28, 8.5.13) or reviewed exact-patch branch evidence (8.6.0).
+// floors (8.4.28, 8.5.13) or the reviewed exact-patch branch evidence for 8.6 (see `APPROVED_PHP86_PATCH`).
 // Runs before Composer installation or package checks and performs no network
 // requests (CI_WORKFLOW_STANDARD 7.1, PHP_RUNTIME_SECURITY_STANDARD 1.0.0).
 

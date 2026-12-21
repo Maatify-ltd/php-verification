@@ -19,9 +19,34 @@ final class Column
     private function __construct() {}
 
     /**
+     * Normalizes what `PDOStatement::fetchAll(PDO::FETCH_ASSOC)` returned into a list of rows keyed by column name.
+     *
+     * @return list<array<string, mixed>>
+     *
+     * @throws VerificationInternalException When the result is not a list of rows keyed by column name.
+     */
+    public static function rows(#[SensitiveParameter] mixed $fetched): array
+    {
+        if (!is_array($fetched)) {
+            throw new VerificationInternalException('The database returned a result of an unexpected shape.');
+        }
+
+        $rows = [];
+
+        foreach ($fetched as $each) {
+            $row = self::row($each);
+            $rows[] = $row ?? throw new VerificationInternalException('The database returned a row of an unexpected shape.');
+        }
+
+        return $rows;
+    }
+
+    /**
      * Normalizes what `PDOStatement::fetch()` returned: `null` when there is no row, the row otherwise.
      *
-     * @return array<mixed>|null
+     * @return array<string, mixed>|null
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
     public static function row(#[SensitiveParameter] mixed $fetched): ?array
     {
@@ -29,10 +54,24 @@ final class Column
             return null;
         }
 
-        return is_array($fetched) ? $fetched : throw new VerificationInternalException('The database returned a row of an unexpected shape.');
+        if (!is_array($fetched)) {
+            throw new VerificationInternalException('The database returned a row of an unexpected shape.');
+        }
+
+        $row = [];
+
+        foreach ($fetched as $name => $value) {
+            if (!is_string($name)) {
+                throw new VerificationInternalException('The database returned a row of an unexpected shape.');
+            }
+
+            $row[$name] = $value;
+        }
+
+        return $row;
     }
 
-    /** @param array<mixed> $row */
+    /** @param array<string, mixed> $row */
     public static function int(#[SensitiveParameter] array $row, string $name): int
     {
         $value = self::value($row, $name);
@@ -48,13 +87,13 @@ final class Column
         throw self::fault($name);
     }
 
-    /** @param array<mixed> $row */
+    /** @param array<string, mixed> $row */
     public static function nullableInt(#[SensitiveParameter] array $row, string $name): ?int
     {
         return self::value($row, $name) === null ? null : self::int($row, $name);
     }
 
-    /** @param array<mixed> $row */
+    /** @param array<string, mixed> $row */
     public static function string(#[SensitiveParameter] array $row, string $name): string
     {
         $value = self::value($row, $name);
@@ -62,25 +101,25 @@ final class Column
         return is_string($value) ? $value : throw self::fault($name);
     }
 
-    /** @param array<mixed> $row */
+    /** @param array<string, mixed> $row */
     public static function nullableString(#[SensitiveParameter] array $row, string $name): ?string
     {
         return self::value($row, $name) === null ? null : self::string($row, $name);
     }
 
-    /** @param array<mixed> $row */
+    /** @param array<string, mixed> $row */
     public static function time(#[SensitiveParameter] array $row, string $name): DateTimeImmutable
     {
         return Timestamp::fromStorage(self::string($row, $name));
     }
 
-    /** @param array<mixed> $row */
+    /** @param array<string, mixed> $row */
     public static function nullableTime(#[SensitiveParameter] array $row, string $name): ?DateTimeImmutable
     {
         return self::value($row, $name) === null ? null : self::time($row, $name);
     }
 
-    /** @param array<mixed> $row */
+    /** @param array<string, mixed> $row */
     private static function value(#[SensitiveParameter] array $row, string $name): mixed
     {
         return array_key_exists($name, $row) ? $row[$name] : throw self::fault($name);

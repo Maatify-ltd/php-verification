@@ -16,9 +16,11 @@ use Maatify\Verification\ValueObject\FlowId;
 final readonly class LiveFlowDTO implements JsonSerializable
 {
     /**
-     * @param FlowId $flowId The flow.
+     * @param FlowId $flowId The live flow.
      * @param DateTimeImmutable $expiresAt When the flow expires.
      * @param int $flowAttemptsRemaining Attempts left on the flow; never negative.
+     *
+     * @throws InvalidValueException When the attempts remaining are negative.
      */
     public function __construct(
         public FlowId $flowId,

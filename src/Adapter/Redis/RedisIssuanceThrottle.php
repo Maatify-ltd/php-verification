@@ -14,7 +14,7 @@ use Maatify\Verification\ValueObject\ActorType;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
- * The Redis implementation of the issuance throttle contract (design D10, D17, 3.2 و). One Lua script decides and
+ * The Redis implementation of the issuance throttle contract (design D10, D17, 3.2, throttle). One Lua script decides and
  * consumes in a single step, so two concurrent calls cannot both pass if either exhausts the limit; an allowed
  * call is recorded and never refunded; and a backend that cannot answer, or answers anything but a documented
  * reply, fails closed with a {@see VerificationInfrastructureException}. It applies the `window => allowed` limits

@@ -19,8 +19,8 @@ use SensitiveParameter;
  *
  * Every transition is a conditional `UPDATE` whose `WHERE` names the state it moves from, so a stale caller
  * changes nothing and learns that from the `false` return; the database CHECK constraints then guarantee that
- * the state, the live slot and the end time move together. Reservation transitions (`consuming`) belong to the
- * transactional-consume stage and are deliberately absent here. Storage failures propagate as the original
+ * the state, the live slot and the end time move together. Reservation transitions are here too (`reserve`,
+ * `finalize`, `restore`, `endDueReservations`, `markUnconfirmed`), each conditional on the state it leaves. Storage failures propagate as the original
  * `PDOException`; transactions belong to the caller.
  *
  * @internal
@@ -84,8 +84,8 @@ final readonly class FlowRepository
         $statement->execute(['scope_id' => $scopeId]);
 
         $flows = [];
-        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $flows[] = is_array($row) ? $this->hydrate($row) : throw new VerificationInternalException('The ledger returned a row of an unexpected shape.');
+        foreach (Column::rows($statement->fetchAll(PDO::FETCH_ASSOC)) as $row) {
+            $flows[] = $this->hydrate($row);
         }
 
         return $flows;
@@ -165,8 +165,8 @@ final readonly class FlowRepository
         $statement->execute(['scope_id' => $scopeId]);
 
         $flows = [];
-        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $flows[] = is_array($row) ? $this->hydrate($row) : throw new VerificationInternalException('The ledger returned a row of an unexpected shape.');
+        foreach (Column::rows($statement->fetchAll(PDO::FETCH_ASSOC)) as $row) {
+            $flows[] = $this->hydrate($row);
         }
 
         return $flows;
@@ -288,6 +288,8 @@ final readonly class FlowRepository
     /**
      * The highest budget mark among the scope's `consumed` flows, or `null` when none carries one: the pending
      * budget reset a successful reserved consumption leaves for the next write under the scope lock.
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
     public function highestConsumedMark(int $scopeId): ?int
     {
@@ -355,6 +357,8 @@ final readonly class FlowRepository
      * @return array{int, int, int} The flows deleted, the highest candidate id read (`$afterId` when none) and
      *                              the number of candidates read; fewer than `$limit` means the scope has no
      *                              candidate above that id.
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
     public function eraseBatch(int $scopeId, int $afterId, int $limit): array
     {
@@ -383,6 +387,8 @@ final readonly class FlowRepository
      * @param list<int> $flowIds
      *
      * @return array{int, int} The number of flows and the number of stored codes deleted.
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
     public function deleteWithCodes(array $flowIds): array
     {
@@ -441,6 +447,8 @@ final readonly class FlowRepository
      * that a caller pages forward past scopes it could not touch.
      *
      * @return list<int>
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
     public function scopesWithDueFlows(DateTimeImmutable $now, int $afterScopeId, int $limit): array
     {
@@ -496,6 +504,8 @@ final readonly class FlowRepository
      * Only ids after `$afterId` are taken, so that a caller pages forward past candidates it had to defer.
      *
      * @return list<int>
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
     public function lockPurgeable(DateTimeImmutable $createdBefore, int $afterId, int $limit): array
     {
@@ -520,7 +530,11 @@ final readonly class FlowRepository
         return $ids;
     }
 
-    /** How many ledger rows the scope still has, in any state; the plain read of a caller holding the scope lock. */
+    /**
+     * How many ledger rows the scope still has, in any state; the plain read of a caller holding the scope lock.
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
+     */
     public function countFor(int $scopeId): int
     {
         $statement = $this->pdo->prepare('SELECT COUNT(*) FROM `' . Tables::LEDGER . '` WHERE `scope_id` = :scope_id');
@@ -546,11 +560,7 @@ final readonly class FlowRepository
 
         $entries = [];
 
-        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            if (!is_array($row)) {
-                throw new VerificationInternalException('The ledger returned a row of an unexpected shape.');
-            }
-
+        foreach (Column::rows($statement->fetchAll(PDO::FETCH_ASSOC)) as $row) {
             $entries[] = new LedgerEntryDTO(
                 Column::int($row, 'id'),
                 Column::time($row, 'created_at'),
@@ -591,11 +601,7 @@ final readonly class FlowRepository
 
         $created = [];
 
-        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            if (!is_array($row)) {
-                throw new VerificationInternalException('The ledger returned a row of an unexpected shape.');
-            }
-
+        foreach (Column::rows($statement->fetchAll(PDO::FETCH_ASSOC)) as $row) {
             $created[] = Column::time($row, 'created_at');
         }
 
@@ -627,7 +633,7 @@ final readonly class FlowRepository
         return $row === null ? null : $this->hydrate($row);
     }
 
-    /** @param array<mixed> $row */
+    /** @param array<string, mixed> $row */
     private function hydrate(#[SensitiveParameter] array $row): FlowRowDTO
     {
         return new FlowRowDTO(

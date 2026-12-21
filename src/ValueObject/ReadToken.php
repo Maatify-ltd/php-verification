@@ -18,6 +18,8 @@ final readonly class ReadToken
     /**
      * @param ActorKey $actor The actor the read is about.
      * @param string $generation Opaque generation value chosen by the cache implementation; never empty.
+     *
+     * @throws InvalidValueException When the generation is empty.
      */
     public function __construct(
         public ActorKey $actor,

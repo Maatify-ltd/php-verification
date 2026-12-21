@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 // Example 4: the optional read cache, for display only.
 //
-//   Input        a cache that implements VerificationReadCacheInterface (the in-memory one ships; a Redis one is yours)
+//   Input        a cache that implements VerificationReadCacheInterface (the in-memory one ships; a Redis one ships in the optional layer, see example 5)
 //   Public call  inspect(..., ReadConsistencyEnum::Cached)
-//   Result       the same FlowView, from the cache when it can, from the database otherwise
+//   Result       the same FlowViewDTO, from the cache when it can, from the database otherwise
 //   Boundary     the cache never decides anything; a failing cache is ignored and logged
 
 use Maatify\SharedCommon\Infrastructure\SystemClock;

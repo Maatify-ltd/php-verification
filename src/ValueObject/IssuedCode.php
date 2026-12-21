@@ -29,6 +29,8 @@ final readonly class IssuedCode implements JsonSerializable
      * @param CodeKindEnum $kind The kind of secret.
      * @param DateTimeImmutable $expiresAt When the code stops being valid, which is when its flow expires.
      * @param string $fingerprint Non-empty stored fingerprint of the code, identifying this issuance for release.
+     *
+     * @throws InvalidValueException When the code or the fingerprint is empty.
      */
     public function __construct(
         public FlowId $flowId,

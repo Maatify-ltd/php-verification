@@ -75,11 +75,15 @@ The [Usage Guide](docs/guides/USAGE_GUIDE.md) walks through each capability, and
 
 ## Public Runtime API
 
-`Maatify\Verification\`: the service contract `VerificationServiceInterface` and its implementation `Service\CoreVerificationService`, created through `Factory\VerificationFactory::fromPdo()` (ten operations: `startFlow`, `materialize`, `issue`, `verify`, `finalizeConsumption`, `releaseConsumption`, `inspect`, `releaseIssuance`, `invalidateAllFor`, `eraseActor`); `Service\PurgeExpiredCodes` (`VerificationFactory::purgeFromPdo()`); the value types (`ActorKey`, `ActorType`, `VerificationPurpose`, `FlowId`), `Config\VerificationPolicy` and its registry; the results (`IssuedDTO`, `StartedDTO`, `CooldownActiveDTO`, `AlreadyActiveDTO`, `VerificationSuccessDTO`, `ConsumeReservation`, `FlowViewDTO`, the reports); the extension points (`IssuanceThrottleInterface`, `ErasableIssuanceThrottleInterface`, `HashKeyProviderInterface`, `VerificationReadCacheInterface`, `CacheInvalidationHandleInterface`); `Adapter\Memory\InMemoryReadCache` and `Contract\Conformance\ReadCacheConformance`; and the exception family under `maatify/exceptions`. The complete inventory and the contract are in the [Package Reference](VERIFICATION_PACKAGE_REFERENCE.md).
+`Maatify\Verification\`: the service contract `VerificationServiceInterface` and its implementation `Service\CoreVerificationService`, created through `Factory\VerificationFactory::fromPdo()` (ten operations: `startFlow`, `materialize`, `issue`, `verify`, `finalizeConsumption`, `releaseConsumption`, `inspect`, `releaseIssuance`, `invalidateAllFor`, `eraseActor`); `Service\PurgeExpiredCodes` (`VerificationFactory::purgeFromPdo()`); `Factory\ActorKeyFactory`; the value types (`ActorKey`, `ActorType`, `VerificationPurpose`, `FlowId`, `ReadToken`), `Config\VerificationPolicy` and its registry; the results (`IssuedDTO`, `StartedDTO`, `CooldownActiveDTO`, `AlreadyActiveDTO`, `VerificationSuccessDTO`, `IssuedCode`, `ConsumeReservation`, `FlowViewDTO`, `LiveFlowDTO` and the reports `InvalidationReportDTO`, `ErasureReportDTO`, `PurgeReportDTO`); the extension points (`IssuanceThrottleInterface`, `ErasableIssuanceThrottleInterface`, `HashKeyProviderInterface`, `VerificationReadCacheInterface`, `CacheInvalidationHandleInterface`) and the conformance suites `Contract\Conformance\ReadCacheConformance` and `IssuanceThrottleConformance`; the shipped adapters `Adapter\NullThrottle`, `Adapter\Pdo\TableBackedIssuanceThrottle`, `Adapter\Memory\InMemoryReadCache` and the optional `Adapter\Redis\` layer (`RedisReadCache`, `RedisIssuanceThrottle`, `ScriptClientInterface` and two client bridges); and the exception family under `maatify/exceptions`. The complete inventory and the contract are in the [Package Reference](VERIFICATION_PACKAGE_REFERENCE.md).
+
+## Schema
+
+Three tables (`verification_codes`, `verification_scopes`, `verification_issuance_ledger`, with the `maa_verification_` physical prefix) are created by [`schema/001_verification_tables.sql`](schema/001_verification_tables.sql), verified on MariaDB 11.4 only. Your own migration process applies the file once, outside any transaction; the package ships no migration runner. The logical names, states and constraints are in [`schema/README.md`](schema/README.md).
 
 ## Critical Runtime Behavior
 
-Each operation runs in a short transaction that locks the scope row first, so one scope is fully serialized. A refused verification still costs the caller an attempt and a unit of the shared budget. A code is returned once and only its HMAC fingerprint is stored. With `Library` ownership an operation refuses to run inside an open transaction; with `Consumer` ownership it requires one.
+`startFlow`, `issue`, `verify`, `materialize`, `releaseIssuance`, `invalidateAllFor`, `eraseActor` and the purge run in short transactions that lock the scope row first, so one scope is serialized across them. Three operations deliberately do not: `inspect` only reads (it never writes and never creates a scope); `finalizeConsumption` is one conditional statement on the flow's row inside your own transaction, which is why a budget reset is left pending and applied by the next operation that holds the scope lock; and `releaseConsumption` locks only that flow's row, with `SKIP LOCKED`, so it never waits for a row a consumer still holds. A refused verification still costs the caller an attempt and a unit of the shared budget. A code is returned once and only its HMAC fingerprint is stored. With `Library` ownership an operation refuses to run inside an open transaction; with `Consumer` ownership it requires one.
 
 ## Exception and Error Propagation
 
@@ -91,7 +95,7 @@ A raw code or key never reaches a log, a message or a serialization; the fingerp
 
 ## Examples
 
-[`examples/`](examples/) holds four runnable examples (issue and verify, an eligibility-neutral recovery flow, consuming in your own transaction, the read cache). They use the public API and the production autoloader; `composer verify:examples` runs them against a disposable database.
+[`examples/`](examples/) holds five runnable examples (issue and verify, an eligibility-neutral recovery flow, consuming in your own transaction, the read cache, the optional Redis layer). They use the public API and the production autoloader; `composer verify:examples` runs them against a disposable database.
 
 ## Documentation
 
@@ -113,6 +117,10 @@ PHPStan level max on the resolved dependency graph, PER-CS formatting, Unit and 
 |---|---|---|
 | `php scripts/verify-php-floor.php` | PHP runtime security floor, before Composer | every job |
 | `composer validate --strict` | `composer.json` | quality, tests |
+| `composer update --no-interaction --prefer-dist --no-progress` (after `composer config --unset platform.php`) | The latest compatible dependencies on the actual PHP | quality, tests (latest) |
+| `composer update --prefer-lowest --prefer-stable --no-interaction --prefer-dist --no-progress` | The lowest supported dependencies, resolved on the 8.4.0 platform that `composer.json` sets (`config.platform.php`) | tests (lowest) |
+| `composer check-platform-reqs` | Platform requirements of the resolved tree | quality, tests |
+| `composer audit --no-interaction --abandoned=fail` | Known advisories and abandoned packages | quality, tests |
 | `composer check:static` | PHP constraint, syntax (src, tests, scripts, examples, tool config, governance helper), whitespace and line endings, strict PSR-4 autoloading, PHPStan max, PER-CS format | quality |
 | `composer analyse` | PHPStan max on the resolved tree | tests |
 | `composer test:unit` | Unit tests, including standards adoption, decision records, the clock scan and the dependency boundary | tests |
@@ -120,13 +128,22 @@ PHPStan level max on the resolved dependency graph, PER-CS formatting, Unit and 
 | `composer verify:consumer` | Consumer Verification Harness from two clean states, installing what `git archive` ships: the public workflow, reservation consumption, invalidation, read cache, erasure, purge and a two-process race | tests |
 | `composer verify:examples` | Every example against a disposable database | tests |
 | `composer verify:archive` | The tree `git archive` ships: consumer files present, no development asset, and the Unit suite passes inside the installed archive | quality |
+| `composer verify:composer-capability` (runs `scripts/verify-composer-capability.sh`) | The pinned Composer version and its capabilities | quality, tests |
 | `scripts/lint-workflows.sh .github/workflows` | Workflow files | workflow-lint |
+
+**Local requirements.** `composer test:integration`, `composer verify:consumer` and `composer verify:examples` need Docker with the Compose plugin and `openssl` (they start and remove a disposable MariaDB 11.4 and Redis 7.4). The Redis layer's tests need `ext-redis` (pinned `6.3.0` in CI); without it run `composer install --ignore-platform-req=ext-redis` and expect those tests to fail. See [CONTRIBUTING.md](CONTRIBUTING.md#development-prerequisites).
 
 ## License
 
-Proprietary. See [LICENSE](LICENSE).
+This package is proprietary. Under the terms on this branch, obtain written
+authorization from Maatify Ltd. before use, subject to the exceptions in
+[LICENSE](LICENSE). Request a free written license from [support@maatify.dev](mailto:support@maatify.dev).
+Include your organization name, if applicable, and an email address for
+security advisories and critical update notices. Maatify Ltd. uses these details
+to administer licenses and send those notices. Published versions carry their
+own license file.
 
-## 👤 Author
+## Author
 
 Engineered by **Mohamed Abdulalim** ([@megyptm](https://github.com/megyptm))<br>
 Backend Lead & Technical Architect<br>
