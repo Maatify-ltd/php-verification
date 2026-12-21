@@ -293,7 +293,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::inspect()
      *
-     * @throws VerificationInfrastructureException When the server rolled the work back (a deadlock or a lock wait timeout); retryable. Any other storage error propagates unchanged.
+     * @throws VerificationInfrastructureException On a deadlock, or a lock wait timeout while no transaction is open; retryable. Any other storage error propagates unchanged.
      *
      * `Cached` is served from the optional read cache when one is configured and the entry is there; on a miss, a
      * failure or without a cache it is the database read, which the contract allows: a cached view may only lag,
@@ -405,7 +405,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      *
      * @throws ActiveTransactionException With `Library` ownership inside an open transaction.
      * @throws NoActiveTransactionException With `Consumer` ownership without an open transaction.
-     * @throws VerificationInfrastructureException When the server rolled the work back (a deadlock or a lock wait timeout); retryable. Any other storage error propagates unchanged.
+     * @throws VerificationInfrastructureException On a deadlock, or a lock wait timeout in a library-owned transaction; retryable. A lock wait timeout inside the consumer's transaction, and any other storage error, propagates unchanged as the original PDOException.
      */
     public function invalidateAllFor(
         ActorKey $actor,
@@ -505,7 +505,8 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::finalizeConsumption()
      *
-     * @throws VerificationInfrastructureException When the server rolled the work back (a deadlock or a lock wait timeout); retryable, the consumer must roll back. Any other storage error propagates unchanged.
+     * @throws VerificationInfrastructureException On a deadlock (the server rolled the whole transaction back); retryable, the consumer starts a new transaction.
+     * @throws PDOException A lock wait timeout (it rolls back only its statement, so the consumer's transaction is still open and the consumer must roll it back) and any other storage error, unchanged.
      */
     public function finalizeConsumption(
         #[SensitiveParameter]
@@ -540,7 +541,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::releaseConsumption()
      *
-     * @throws VerificationInfrastructureException When the server rolled the work back (a deadlock or a lock wait timeout); retryable, nothing is restored. Any other storage error propagates unchanged.
+     * @throws VerificationInfrastructureException On a deadlock or a lock wait timeout (the library-owned transaction was rolled back); retryable, nothing is restored. Any other storage error propagates unchanged.
      */
     public function releaseConsumption(
         #[SensitiveParameter]
