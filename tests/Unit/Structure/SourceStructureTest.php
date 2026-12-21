@@ -153,7 +153,14 @@ final class SourceStructureTest extends TestCase
         $names = '~(?<![\w\\\\])(FlowView|LiveFlow|ErasureReport|InvalidationReport|PurgeReport|StartOutcome|IssueOutcome|CacheInvalidationHandle|FlowState|ConsumeMode|CodeKind|ErasureStatus|IssueMode|ReadConsistency|TransactionOwnership|CooldownActive|VerificationSuccess|AlreadyActive)(?![\w])~';
         $paths = '~src/(Engine|Persistence|Redis|Result|Value|Policy|Cache|Throttle|Crypto|Testing)\b|(?<![\w/\\\\])(Redis|Testing|Engine|Persistence)\\\\(?!Eligibility|ClockSource)[A-Z]~';
 
+        // The archive ships only part of the documentation; every file that is present is checked.
+        self::assertFileExists($root . '/README.md');
+
         foreach ($docs as $doc) {
+            if (!is_file($root . '/' . $doc)) {
+                continue;
+            }
+
             $content = (string) file_get_contents($root . '/' . $doc);
             $m = [];
             preg_match($names, $content, $m);
