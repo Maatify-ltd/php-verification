@@ -58,8 +58,15 @@ Not published yet, so there is no install command to run. Once a release exists 
 ```php
 $service = VerificationFactory::fromPdo($pdo, new VerificationPolicyRegistry([$policy]), $keys, $clock);
 
-$outcome = $service->issue($actor, $purpose);   // IssuedDTO (carries the code once) or CooldownActiveDTO
-// deliver $outcome->code->reveal() yourself
+$outcome = $service->issue($actor, $purpose);   // IssuedDTO, CooldownActiveDTO or AlreadyActiveDTO
+
+if ($outcome instanceof IssuedDTO) {
+    // deliver $outcome->code->reveal() yourself (the code is carried once)
+} elseif ($outcome instanceof CooldownActiveDTO) {
+    // too soon: retry after $outcome->retryAfterSeconds
+} else {
+    // AlreadyActiveDTO: a live flow exists, nothing new was issued
+}
 
 $service->verify($actor, $purpose, $typedCode); // VerificationSuccessDTO, or a library exception on any failure
 ```

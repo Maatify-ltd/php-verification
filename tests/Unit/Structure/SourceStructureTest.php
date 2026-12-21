@@ -151,7 +151,7 @@ final class SourceStructureTest extends TestCase
         $root = dirname(__DIR__, 3);
         $docs = ['README.md', 'VERIFICATION_PACKAGE_REFERENCE.md', 'llms.txt', 'CONTRIBUTING.md', 'SECURITY.md', 'schema/README.md', 'docs/design.md', 'docs/build-plan.md', 'docs/guides/USAGE_GUIDE.md'];
         $names = '~(?<![\w\\\\])(FlowView|LiveFlow|ErasureReport|InvalidationReport|PurgeReport|StartOutcome|IssueOutcome|CacheInvalidationHandle|FlowState|ConsumeMode|CodeKind|ErasureStatus|IssueMode|ReadConsistency|TransactionOwnership|CooldownActive|VerificationSuccess|AlreadyActive)(?![\w])~';
-        $paths = '~src/(Engine|Persistence|Redis|Result|Value|Policy|Cache|Throttle|Crypto|Testing)\b|(?<![\w/\\\\])(Redis|Testing|Engine|Persistence)\\\\(?!Eligibility|ClockSource)[A-Z]~';
+        $paths = '~src/(Engine|Persistence|Redis|Result|Value|Policy|Cache|Throttle|Crypto|Testing)\b|Verification\\\\(Engine|Persistence|Redis|Result|Value|Policy|Cache|Throttle|Crypto|Testing)\\\\|(?<![\w/\\\\])(Redis|Testing|Persistence|Engine(?!\\\\(Eligibility|ClockSource)))\\\\~';
 
         // The archive ships only part of the documentation; every file that is present is checked.
         self::assertFileExists($root . '/README.md');
