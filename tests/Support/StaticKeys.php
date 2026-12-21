@@ -29,7 +29,7 @@ final class StaticKeys implements HashKeyProviderInterface
 
     public function masterKey(int $keyVersion): string
     {
-        return $this->keys[$keyVersion] ?? throw new VerificationKeyUnavailableException('No such key version.');
+        return $this->keys[$keyVersion] ?? throw VerificationKeyUnavailableException::invalid('No such key version.');
     }
 
     public function withCurrent(int $version): self

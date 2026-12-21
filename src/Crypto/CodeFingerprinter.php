@@ -46,7 +46,7 @@ final readonly class CodeFingerprinter
         $version = $this->keys->currentKeyVersion();
 
         if ($version < 1) {
-            throw new VerificationKeyUnavailableException('The current fingerprint key version is not valid.');
+            throw VerificationKeyUnavailableException::invalid('The current fingerprint key version is not valid.');
         }
 
         return $version;
@@ -106,7 +106,7 @@ final readonly class CodeFingerprinter
         $master = $this->keys->masterKey($keyVersion);
 
         if (strlen($master) < HashKeyProviderInterface::MIN_KEY_BYTES) {
-            throw new VerificationKeyUnavailableException('A fingerprint key is shorter than the required minimum.');
+            throw VerificationKeyUnavailableException::invalid('A fingerprint key is shorter than the required minimum.');
         }
 
         return hash_hkdf('sha256', $master, self::LENGTH, self::frame(self::TAG, $kind->value, (string) $keyVersion));

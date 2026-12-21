@@ -286,6 +286,32 @@ final class StartFlowTest extends EngineTestCase
         self::assertSame(0, $this->countRows(Tables::LEDGER));
     }
 
+    /** The replacement's own classification is kept: the engine neither adds nor removes retryability, and holds its identity. */
+    public function testAReplacementThrottleExceptionKeepsItsOwnClassificationAndIdentity(): void
+    {
+        foreach ([true, false] as $retryable) {
+            $thrown = $retryable ? new VerificationInfrastructureException('busy') : VerificationInfrastructureException::permanent('misconfigured');
+            $throttle = new class ($thrown) implements IssuanceThrottleInterface {
+                public function __construct(private readonly \Throwable $failure) {}
+
+                public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
+                {
+                    throw $this->failure;
+                }
+            };
+
+            try {
+                $this->build(throttle: $throttle)->startFlow($this->actor(), $this->email());
+                self::fail('The replacement throttle fails closed.');
+            } catch (VerificationInfrastructureException $caught) {
+                self::assertSame($thrown, $caught, 'The same exception reaches the caller, not a wrapper.');
+                self::assertSame($retryable, $caught->isRetryable());
+            }
+        }
+
+        self::assertSame(0, $this->countRows(Tables::LEDGER));
+    }
+
     public function testTheBuiltInThrottleLimitsFlowsInsideItsWindowWithTheExactWait(): void
     {
         $service = $this->build([Policies::email(schedule: [1], limits: [300 => 2])]);

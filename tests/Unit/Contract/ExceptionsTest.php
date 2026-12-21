@@ -187,4 +187,15 @@ final class ExceptionsTest extends TestCase
         self::assertSame(409, $signal->getHttpStatus());
         self::assertTrue($signal->isRetryable());
     }
+
+    /** A key that is wrong as configured is not an outage: a rerun cannot fix it. */
+    public function testAKeyInvalidAsConfiguredIsNotRetryableWhileAnUnavailableOneIs(): void
+    {
+        self::assertTrue((new VerificationKeyUnavailableException('the key store did not answer'))->isRetryable());
+
+        $invalid = VerificationKeyUnavailableException::invalid('too short');
+        self::assertFalse($invalid->isRetryable());
+        self::assertInstanceOf(VerificationInfrastructureException::class, $invalid);
+        self::assertSame(503, $invalid->getHttpStatus());
+    }
 }

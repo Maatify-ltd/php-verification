@@ -24,7 +24,9 @@ interface HashKeyProviderInterface
      *
      * @throws VerificationKeyUnavailableException When no current key can be provided. This is the only way to report
      *                                              it: any other throwable is treated as the host's own failure and
-     *                                              reaches the caller unchanged.
+     *                                              reaches the caller unchanged. A key store that cannot answer now
+     *                                              is the default (retryable); a version that is invalid as
+     *                                              configured is `VerificationKeyUnavailableException::invalid()`.
      */
     public function currentKeyVersion(): int;
 
@@ -33,8 +35,11 @@ interface HashKeyProviderInterface
      *
      * @param int $keyVersion A version returned earlier by this provider.
      *
-     * @throws VerificationKeyUnavailableException When the version is withdrawn, unknown or shorter than the minimum;
-     *                                              any other throwable reaches the caller unchanged.
+     * @throws VerificationKeyUnavailableException When the version cannot be supplied. Withdrawn, unknown or
+     *                                              shorter than the minimum is a configuration fault: throw
+     *                                              `VerificationKeyUnavailableException::invalid()` (not retryable);
+     *                                              a key store that did not answer is the default (retryable). Any
+     *                                              other throwable reaches the caller unchanged.
      */
     public function masterKey(int $keyVersion): string;
 }
