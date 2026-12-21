@@ -111,6 +111,20 @@ final class RedisReadCacheTest extends TestCase
         self::assertNull($cache->get($actor, $purpose), 'An entry that does not carry the current generation is not served, whatever left it there.');
     }
 
+    public function testANullByteInTheCachedStartTimeIsACorruptEntry(): void
+    {
+        $prefix = $this->prefix();
+        $cache = Fixtures::cache($this->client, $prefix);
+        $actor = new ActorKey(new ActorType('customer'), '42');
+        $purpose = new VerificationPurpose('email_verification');
+        $token = $cache->beginRead($actor);
+        $payload = json_encode(['g' => $token->generation, 'l' => [], 'x' => false, 'n' => "bad\0time"], JSON_THROW_ON_ERROR);
+        $this->client->command('SET', $prefix . 'e:' . $actor->canonical() . ':' . $purpose->value, $payload, 'EX', 60);
+
+        $this->expectException(\Maatify\Verification\Exception\VerificationInfrastructureException::class);
+        $cache->get($actor, $purpose);
+    }
+
     public function testAnEntryLifetimeIsBoundedAndTheGenerationAndIndexOutliveIt(): void
     {
         $prefix = $this->prefix();
