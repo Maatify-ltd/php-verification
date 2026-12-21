@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Result;
 
+use Maatify\Verification\Exception\UnsupportedOperationException;
+use Maatify\Verification\Exception\InvalidValueException;
 use DateTimeImmutable;
-use LogicException;
 use Maatify\Verification\Value\FlowId;
 use SensitiveParameter;
 
@@ -31,7 +32,7 @@ final class ConsumeReservation
         public readonly DateTimeImmutable $consumeUntil,
     ) {
         if ($token === '') {
-            throw new LogicException('A consume reservation needs a non-empty token.');
+            throw new InvalidValueException('A consume reservation needs a non-empty token.');
         }
     }
 
@@ -58,20 +59,20 @@ final class ConsumeReservation
     /**
      * @return array<string, mixed>
      *
-     * @throws LogicException Always: a reservation token must not be serialized.
+     * @throws UnsupportedOperationException Always: a reservation token must not be serialized.
      */
     public function __serialize(): array
     {
-        throw new LogicException('A consume reservation must not be serialized.');
+        throw new UnsupportedOperationException('A consume reservation must not be serialized.');
     }
 
     /**
      * @param array<string, mixed> $data
      *
-     * @throws LogicException Always.
+     * @throws UnsupportedOperationException Always.
      */
     public function __unserialize(array $data): void
     {
-        throw new LogicException('A consume reservation must not be unserialized.');
+        throw new UnsupportedOperationException('A consume reservation must not be unserialized.');
     }
 }

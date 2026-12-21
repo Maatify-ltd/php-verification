@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Result;
 
+use Maatify\Verification\Exception\InvalidValueException;
+
 /**
  * Result of `invalidateAllFor`.
  */
@@ -19,7 +21,7 @@ final readonly class InvalidationReport
         public bool $cacheCleanupFailed = false,
     ) {
         if ($flowsInvalidated < 0) {
-            throw new \LogicException('The number of invalidated flows cannot be negative.');
+            throw new InvalidValueException('The number of invalidated flows cannot be negative.');
         }
     }
 }

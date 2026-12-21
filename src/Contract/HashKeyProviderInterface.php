@@ -22,7 +22,9 @@ interface HashKeyProviderInterface
     /**
      * The version used to fingerprint newly issued codes.
      *
-     * @throws VerificationKeyUnavailableException When no current key can be provided.
+     * @throws VerificationKeyUnavailableException When no current key can be provided. This is the only way to report
+     *                                              it: any other throwable is treated as the host's own failure and
+     *                                              reaches the caller unchanged.
      */
     public function currentKeyVersion(): int;
 
@@ -31,7 +33,8 @@ interface HashKeyProviderInterface
      *
      * @param int $keyVersion A version returned earlier by this provider.
      *
-     * @throws VerificationKeyUnavailableException When the version is withdrawn, unknown or shorter than the minimum.
+     * @throws VerificationKeyUnavailableException When the version is withdrawn, unknown or shorter than the minimum;
+     *                                              any other throwable reaches the caller unchanged.
      */
     public function masterKey(int $keyVersion): string;
 }

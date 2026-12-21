@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Support\Redis;
 
 use Maatify\Verification\Redis\ScriptClientInterface;
-use RuntimeException;
+use Throwable;
 
 /**
  * A client that answers from a queue and records every call, so a test can feed an adapter exactly the reply it is
@@ -16,7 +16,7 @@ final class ScriptedClient implements ScriptClientInterface
     /** @var list<array{script: string, keys: list<string>, arguments: list<string|int>}> */
     public array $calls = [];
 
-    /** @param list<int|string|list<mixed>|null|RuntimeException> $replies */
+    /** @param list<int|string|list<mixed>|null|Throwable> $replies */
     public function __construct(private array $replies = []) {}
 
     public function eval(string $script, array $keys, array $arguments): int|string|array|null
@@ -24,7 +24,7 @@ final class ScriptedClient implements ScriptClientInterface
         $this->calls[] = ['script' => $script, 'keys' => $keys, 'arguments' => $arguments];
         $reply = array_shift($this->replies);
 
-        if ($reply instanceof RuntimeException) {
+        if ($reply instanceof Throwable) {
             throw $reply;
         }
 

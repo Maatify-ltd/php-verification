@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Contract;
 
+use Maatify\Verification\Exception\VerificationExceptionInterface;
+use Maatify\Verification\Exception\InvalidValueException;
+use Maatify\Verification\Exception\UnsupportedOperationException;
 use DateTimeImmutable;
-use LogicException;
 use Maatify\Verification\Enum\CodeKind;
 use Maatify\Verification\Enum\ErasureStatus;
 use Maatify\Verification\Result\AlreadyActive;
@@ -34,7 +36,7 @@ final class ResultsTest extends TestCase
     {
         try {
             $build();
-        } catch (LogicException) {
+        } catch (VerificationExceptionInterface) {
             return true;
         }
 
@@ -80,7 +82,7 @@ final class ResultsTest extends TestCase
     {
         self::assertTrue(self::refuses(static fn() => serialize(self::issued())), 'An issued code was serialized.');
 
-        $this->expectException(LogicException::class);
+        $this->expectException(UnsupportedOperationException::class);
         (new ReflectionClass(IssuedCode::class))->newInstanceWithoutConstructor()->__unserialize([]);
     }
 
@@ -107,13 +109,13 @@ final class ResultsTest extends TestCase
         self::assertStringNotContainsString(self::TOKEN, print_r($reservation, true));
         self::assertStringNotContainsString(self::TOKEN, (string) json_encode($reservation));
 
-        $this->expectException(LogicException::class);
+        $this->expectException(UnsupportedOperationException::class);
         serialize($reservation);
     }
 
     public function testConsumeReservationNeedsAToken(): void
     {
-        $this->expectException(LogicException::class);
+        $this->expectException(InvalidValueException::class);
         new ConsumeReservation(new FlowId(3), '', new DateTimeImmutable());
     }
 

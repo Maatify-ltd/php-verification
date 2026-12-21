@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support\Redis;
 
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Redis\ScriptClientInterface;
-use RuntimeException;
 
 /**
  * Delegates to a real client, but fails every call while `$down` is true, and counts the calls it was asked to make
@@ -28,7 +28,7 @@ final class FlakyClient implements ScriptClientInterface
         ++$this->attempts;
 
         if ($this->down || ($this->failWhen !== null && ($this->failWhen)($script, $keys))) {
-            throw new RuntimeException('The Redis connection is down.');
+            throw VerificationInfrastructureException::permanent('The Redis connection is down.');
         }
 
         ++$this->delivered;

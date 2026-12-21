@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support;
 
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Contract\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Result\FlowView;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
-use RuntimeException;
 
 /** A read cache that throws on every call, the "broken" third of the off/on/broken parity. */
 final class BrokenReadCache implements VerificationReadCacheInterface
@@ -36,10 +36,10 @@ final class BrokenReadCache implements VerificationReadCacheInterface
         throw $this->down();
     }
 
-    private function down(): RuntimeException
+    private function down(): VerificationInfrastructureException
     {
         ++$this->calls;
 
-        return new RuntimeException('The cache is down.');
+        return new VerificationInfrastructureException('The cache is down.');
     }
 }

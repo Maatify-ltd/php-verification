@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Persistence;
 
+use Maatify\Verification\Exception\VerificationInternalException;
 use DateTimeImmutable;
-use RuntimeException;
 use SensitiveParameter;
 
 /**
@@ -29,7 +29,7 @@ final class Column
             return null;
         }
 
-        return is_array($fetched) ? $fetched : throw new RuntimeException('The database returned a row of an unexpected shape.');
+        return is_array($fetched) ? $fetched : throw new VerificationInternalException('The database returned a row of an unexpected shape.');
     }
 
     /** @param array<mixed> $row */
@@ -86,8 +86,8 @@ final class Column
         return array_key_exists($name, $row) ? $row[$name] : throw self::fault($name);
     }
 
-    private static function fault(string $name): RuntimeException
+    private static function fault(string $name): VerificationInternalException
     {
-        return new RuntimeException('Stored column `' . $name . '` is missing or has an unexpected shape.');
+        return new VerificationInternalException('Stored column `' . $name . '` is missing or has an unexpected shape.');
     }
 }

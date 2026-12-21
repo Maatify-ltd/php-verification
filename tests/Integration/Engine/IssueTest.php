@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
+use PDOException;
 use Maatify\Verification\Crypto\CodeFingerprinter;
 use Maatify\Verification\Enum\CodeKind;
 use Maatify\Verification\Enum\FlowState;
@@ -226,7 +227,7 @@ final class IssueTest extends EngineTestCase
     /**
      * The second stage's commit outcome is unknown and the work DID commit: the flow is `active` with its code, so
      * the best-effort cleanup (which only ends a flow still `open`) cannot undo it. The caller gets the
-     * infrastructure error and never the raw code; the committed issuance stays, counted by the cooldown.
+     * original storage error and never the raw code; the committed issuance stays, counted by the cooldown.
      */
     public function testAnUnknownMaterializeCommitThatDidCommitIsNeverUndoneByTheCleanup(): void
     {
@@ -235,7 +236,7 @@ final class IssueTest extends EngineTestCase
         $pdo->failCommit(2, true);
         $service = $this->build(pdo: $pdo);
 
-        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $service->issue($this->actor(), $this->email())));
+        self::assertSame(PDOException::class, $this->thrown(fn() => $service->issue($this->actor(), $this->email())), 'A lost connection is not classified as retryable and reaches the caller as it is.');
 
         $flow = $this->rows('SELECT `id`, `state` FROM `' . Tables::LEDGER . '`');
         self::assertCount(1, $flow);
@@ -251,7 +252,7 @@ final class IssueTest extends EngineTestCase
         $pdo->failCommit(2, false);
         $service = $this->build(pdo: $pdo);
 
-        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $service->issue($this->actor(), $this->email())));
+        self::assertSame(PDOException::class, $this->thrown(fn() => $service->issue($this->actor(), $this->email())), 'A lost connection is not classified as retryable and reaches the caller as it is.');
 
         $flow = $this->rows('SELECT `state` FROM `' . Tables::LEDGER . '`');
         self::assertCount(1, $flow);

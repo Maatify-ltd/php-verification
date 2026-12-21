@@ -59,9 +59,12 @@ use SensitiveParameter;
  *
  * Failure model: expected refusals of starting a flow are results ({@see StartOutcome}, {@see IssueOutcome});
  * every failure of verification or misuse is an exception from the {@see Exception\VerificationExceptionInterface}
- * family; infrastructure failures (database error, lock timeout, failed or unknown commit) throw
- * {@see VerificationInfrastructureException}. No result or exception carries a raw code, a key or derived key
- * material.
+ * family. A storage failure the server rolled back (a deadlock or a lock wait timeout) throws a retryable
+ * {@see VerificationInfrastructureException} that keeps the original as its cause. A failure the library cannot
+ * classify is not converted: a storage error of another kind (a lost connection whose commit outcome is unknown, a
+ * missing table) reaches the caller as the original `PDOException`, and a programming error as the original `Error`.
+ * An exception that a shared dependency owns (for example the transaction runner's) is not wrapped either. No
+ * result or exception carries a raw code, a key or derived key material.
  */
 interface VerificationServiceInterface
 {
@@ -106,7 +109,7 @@ interface VerificationServiceInterface
      * the same flow never produces a second secret.
      *
      * If the outcome of the commit is unknown, the issuance is treated as having happened, the raw code is not
-     * returned and an infrastructure error is thrown; the consumer starts a new flow.
+     * returned and the storage error reaches the caller as it is; the consumer starts a new flow.
      *
      * @param FlowId $flowId The flow returned by `startFlow`.
      *
@@ -154,7 +157,7 @@ interface VerificationServiceInterface
      * code case performs a dummy comparison so it is charged and timed like a wrong code. A flow being consumed
      * by another consumer is refused without waiting, charged to the budget like a wrong code, and yields the
      * neutral `InvalidVerificationCodeException`.
-     * Infrastructure and configuration failures roll back and charge nothing.
+     * Storage and configuration failures roll back and charge nothing.
      *
      * With `ImmediateConsume` (default) a correct code is consumed in the same transaction and the budget is
      * reset. With `TransactionalConsume` it only reserves the flow (`consuming`) and returns a reservation that

@@ -10,7 +10,6 @@ use Maatify\Verification\Exception\VerificationKeyUnavailableException;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
 use SensitiveParameter;
-use Throwable;
 
 /**
  * The fingerprint of a code: HMAC-SHA-256 over an unambiguous frame, under a key derived per kind and key version.
@@ -22,8 +21,10 @@ use Throwable;
  * independent keys for OTPs and tokens. A fingerprint therefore binds the actor, the purpose, the flow, the kind
  * and the key version; whether an old flow still accepts a code is decided by the flow's state, not by this.
  *
- * A key that cannot be obtained, or is shorter than {@see HashKeyProviderInterface::MIN_KEY_BYTES}, is reported
- * as {@see VerificationKeyUnavailableException} with no key material and no cause attached.
+ * A provider that cannot supply a key says so with {@see VerificationKeyUnavailableException} (the provider's
+ * contract), which passes through unchanged; a key shorter than {@see HashKeyProviderInterface::MIN_KEY_BYTES} is
+ * reported the same way, with no key material attached. Any other throwable from the provider is the host's own
+ * failure or defect and is not converted.
  *
  * @internal
  */
@@ -42,11 +43,7 @@ final readonly class CodeFingerprinter
      */
     public function currentKeyVersion(): int
     {
-        try {
-            $version = $this->keys->currentKeyVersion();
-        } catch (Throwable) {
-            throw new VerificationKeyUnavailableException('The current fingerprint key version is unavailable.');
-        }
+        $version = $this->keys->currentKeyVersion();
 
         if ($version < 1) {
             throw new VerificationKeyUnavailableException('The current fingerprint key version is not valid.');
@@ -106,11 +103,7 @@ final readonly class CodeFingerprinter
 
     private function derive(CodeKind $kind, int $keyVersion): string
     {
-        try {
-            $master = $this->keys->masterKey($keyVersion);
-        } catch (Throwable) {
-            throw new VerificationKeyUnavailableException('A fingerprint key is unavailable.');
-        }
+        $master = $this->keys->masterKey($keyVersion);
 
         if (strlen($master) < HashKeyProviderInterface::MIN_KEY_BYTES) {
             throw new VerificationKeyUnavailableException('A fingerprint key is shorter than the required minimum.');

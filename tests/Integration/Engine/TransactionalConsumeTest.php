@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use LogicException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Engine\CoreVerificationService;
 use Maatify\Verification\Enum\ConsumeMode;
 use Maatify\Verification\Enum\ErasureStatus;
@@ -123,7 +123,7 @@ final class TransactionalConsumeTest extends EngineTestCase
     public function testTheReservationLengthIsRefusedWhenOutOfRange(): void
     {
         foreach ([0, -1, CoreVerificationService::MAX_RESERVATION_SECONDS + 1] as $seconds) {
-            self::assertSame(LogicException::class, $this->thrown(fn() => $this->build(reservationSeconds: $seconds)), (string) $seconds);
+            self::assertSame(InvalidValueException::class, $this->thrown(fn() => $this->build(reservationSeconds: $seconds)), (string) $seconds);
         }
     }
 

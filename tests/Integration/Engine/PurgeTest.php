@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use LogicException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Engine\PurgeExpiredCodes;
 use Maatify\Verification\Enum\FlowState;
 use Maatify\Verification\Exception\ActiveTransactionException;
@@ -100,8 +100,8 @@ final class PurgeTest extends EngineTestCase
 
     public function testBatchSizesOutOfRangeAreRefused(): void
     {
-        self::assertSame(LogicException::class, $this->thrown(fn() => $this->purge(0)));
-        self::assertSame(LogicException::class, $this->thrown(fn() => $this->purge(1001)));
+        self::assertSame(InvalidValueException::class, $this->thrown(fn() => $this->purge(0)));
+        self::assertSame(InvalidValueException::class, $this->thrown(fn() => $this->purge(1001)));
     }
 
     public function testEndedFlowsOlderThanTheRetentionAreDeletedWithTheirCodes(): void

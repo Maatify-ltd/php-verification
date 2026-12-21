@@ -76,7 +76,7 @@ Each operation runs in a short transaction that locks the scope row first, so on
 
 ## Exception and Error Propagation
 
-Every failure of a verification is an exception from the library's hierarchy (wrong, used, expired, exhausted, rate limited), carrying an HTTP status and, where it applies, `retryAfterSeconds`. Database errors, lock timeouts, a missing key version and a failing throttle backend are `VerificationInfrastructureException`: retry, never read them as a verification result. Cooldown and "already active" are results, not exceptions.
+Every failure of a verification is an exception from the library's hierarchy (wrong, used, expired, exhausted, rate limited), carrying an HTTP status and, where it applies, `retryAfterSeconds`. A storage failure the server rolled back (a deadlock or a lock wait timeout) is a retryable `VerificationInfrastructureException`; a missing key version is its subclass `VerificationKeyUnavailableException`; a Redis or throttle backend that cannot answer is a non-retryable `VerificationInfrastructureException` that fails closed. Nothing the library cannot classify is renamed: any other storage error reaches you as the original `PDOException`, and a programming error as the original `Error`. Never read any of these as a verification result. Cooldown and "already active" are results, not exceptions.
 
 ## Security and Trust Boundaries
 

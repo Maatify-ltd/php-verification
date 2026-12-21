@@ -35,7 +35,10 @@ final class DependencyBoundaryTest extends TestCase
 
     /** A client import by `use`, or a client built by `new`, which no shipped file may contain outside its bridge. */
     private const string CLIENT_IMPORT = '~^use\s+(?:function\s+|const\s+)?\\\\?(Redis|Predis)\b~m';
-    private const string CLIENT_CONSTRUCTION = '~new\s+\\\\?(Redis\b|Predis\\\\)|extension_loaded\(\s*[\'"]redis~i';
+    private const string CLIENT_CONSTRUCTION = '~new\s+\\\\?(Redis\b|Predis\\\\)~i';
+
+    /** The one probe of the optional extension: only the phpredis bridge may ask whether it is loaded (B2-04). */
+    private const string EXTENSION_PROBE = '~extension_loaded\(\s*[\'"]redis~i';
 
     /** @return array<string, mixed> */
     private static function manifest(): array
@@ -143,6 +146,7 @@ final class DependencyBoundaryTest extends TestCase
             $code = (string) file_get_contents($file->getPathname());
             self::assertSame(0, preg_match(self::CLIENT_IMPORT, $code), self::relative($file) . ' imports a Redis client.');
             self::assertSame(0, preg_match(self::CLIENT_CONSTRUCTION, $code), self::relative($file) . ' builds a Redis client.');
+            self::assertSame(0, preg_match(self::EXTENSION_PROBE, $code), self::relative($file) . ' probes for ext-redis outside its bridge.');
         }
     }
 
@@ -157,6 +161,7 @@ final class DependencyBoundaryTest extends TestCase
             self::assertSame(1, preg_match($patterns[$index], $code), $file . ' names its own client.');
             self::assertSame(0, preg_match($other, $code), $file . ' must not name the other client.');
             self::assertSame(0, preg_match(self::CLIENT_CONSTRUCTION, $code), $file . ' never builds a client: the consumer owns it.');
+            self::assertSame($index === 0 ? 1 : 0, preg_match(self::EXTENSION_PROBE, $code), $file . ($index === 0 ? ' probes for its own extension.' : ' has no extension to probe.'));
         }
     }
 
@@ -177,6 +182,8 @@ final class DependencyBoundaryTest extends TestCase
         self::assertSame(1, preg_match(self::CLIENT_IMPORT, "use Predis\\Client;\n"));
         self::assertSame(1, preg_match(self::CLIENT_CONSTRUCTION, 'return new \\Redis();'));
         self::assertSame(1, preg_match(self::CLIENT_CONSTRUCTION, 'return new Predis\\Client();'));
+        self::assertSame(1, preg_match(self::EXTENSION_PROBE, "if (!extension_loaded('redis')) {"));
+        self::assertSame(0, preg_match(self::CLIENT_CONSTRUCTION, "if (!extension_loaded('redis')) {"));
         self::assertSame(0, preg_match(self::CLIENT_IMPORT, "use Maatify\\Verification\\Redis\\RedisReadCache;\n"));
         self::assertSame(1, preg_match(self::BRIDGES['Redis/Client/PhpRedisScriptClient.php'], 'private \\Redis $redis'));
         self::assertSame(0, preg_match(self::BRIDGES['Redis/Client/PhpRedisScriptClient.php'], 'use Maatify\\Verification\\Redis\\ScriptClientInterface;'));

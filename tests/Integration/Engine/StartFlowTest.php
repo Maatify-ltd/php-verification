@@ -252,7 +252,25 @@ final class StartFlowTest extends EngineTestCase
         self::assertSame(0, $this->countRows(Tables::SCOPES));
     }
 
-    public function testAReplacementThrottleThatBreaksFailsClosedAsAnInfrastructureError(): void
+    /** A replacement throttle that cannot answer says so with a library exception; it reaches the caller as it is. */
+    public function testAReplacementThrottleThatCannotAnswerFailsClosed(): void
+    {
+        $throttle = new class implements IssuanceThrottleInterface {
+            public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
+            {
+                throw new VerificationInfrastructureException('backend down');
+            }
+        };
+
+        self::assertSame(
+            VerificationInfrastructureException::class,
+            $this->thrown(fn() => $this->build(throttle: $throttle)->startFlow($this->actor(), $this->email())),
+        );
+        self::assertSame(0, $this->countRows(Tables::LEDGER));
+    }
+
+    /** D2: a failure the library cannot classify is not an outage; it still fails closed (nothing is written) but is not renamed. */
+    public function testAReplacementThrottleThatBreaksWithAnotherThrowableFailsClosedAndIsNotRenamed(): void
     {
         $throttle = new class implements IssuanceThrottleInterface {
             public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
@@ -262,7 +280,7 @@ final class StartFlowTest extends EngineTestCase
         };
 
         self::assertSame(
-            VerificationInfrastructureException::class,
+            RuntimeException::class,
             $this->thrown(fn() => $this->build(throttle: $throttle)->startFlow($this->actor(), $this->email())),
         );
         self::assertSame(0, $this->countRows(Tables::LEDGER));

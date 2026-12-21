@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Redis;
 
-use LogicException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
@@ -12,7 +12,6 @@ use Maatify\Verification\Policy\VerificationPolicyRegistry;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
-use Throwable;
 
 /**
  * The Redis implementation of the issuance throttle contract (design D10, D17, 3.2 و). One Lua script decides and
@@ -91,7 +90,7 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
     /**
      * @param array<mixed> $history The mandatory declaration of key history, see {@see ErasureScope::fromArray()}.
      *
-     * @throws LogicException When the prefix is empty, the history declaration is missing a part or malformed, or a
+     * @throws InvalidValueException When the prefix is empty, the history declaration is missing a part or malformed, or a
      *                        policy of the registry has an issuance window above {@see self::MAX_WINDOW_SECONDS} or a
      *                        limit above {@see self::MAX_ALLOWED} (the core policy accepts them; this adapter cannot
      *                        represent them exactly).
@@ -103,13 +102,13 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
         array $history,
     ) {
         if ($prefix === '') {
-            throw new LogicException('The Redis key prefix must not be empty.');
+            throw new InvalidValueException('The Redis key prefix must not be empty.');
         }
 
         foreach ($policies->all() as $policy) {
             foreach ($policy->issuanceLimits as $window => $allowed) {
                 if ($window < 1 || $window > self::MAX_WINDOW_SECONDS || $allowed < 1 || $allowed > self::MAX_ALLOWED) {
-                    throw new LogicException('An issuance limit of the Redis throttle needs a window of 1 to ' . self::MAX_WINDOW_SECONDS . ' seconds and 1 to ' . self::MAX_ALLOWED . ' allowed.');
+                    throw new InvalidValueException('An issuance limit of the Redis throttle needs a window of 1 to ' . self::MAX_WINDOW_SECONDS . ' seconds and 1 to ' . self::MAX_ALLOWED . ' allowed.');
                 }
             }
         }
@@ -129,24 +128,22 @@ final readonly class RedisIssuanceThrottle implements ErasableIssuanceThrottleIn
             $arguments[] = $allowed;
         }
 
-        try {
-            $retryMs = $this->client->eval(
-                self::CONSUME,
-                [$this->key($actor, $purpose), $this->indexKey($actor)],
-                [
-                    max(0, ...array_keys($policy->issuanceLimits)) * 1000,
-                    count($policy->issuanceLimits),
-                    ...$arguments,
-                    bin2hex(random_bytes(8)),
-                    $purpose->value,
-                ],
-            );
-        } catch (Throwable $exception) {
-            throw new VerificationInfrastructureException('The issuance throttle backend cannot answer.', previous: $exception);
-        }
+        // A client that cannot run the command raises a VerificationInfrastructureException (the ScriptClientInterface
+        // contract), which reaches the caller as it is, so the throttle fails closed; nothing else is converted.
+        $retryMs = $this->client->eval(
+            self::CONSUME,
+            [$this->key($actor, $purpose), $this->indexKey($actor)],
+            [
+                max(0, ...array_keys($policy->issuanceLimits)) * 1000,
+                count($policy->issuanceLimits),
+                ...$arguments,
+                bin2hex(random_bytes(8)),
+                $purpose->value,
+            ],
+        );
 
         if (!is_int($retryMs) || $retryMs < 0) {
-            throw new VerificationInfrastructureException('The issuance throttle backend returned an unexpected answer.');
+            throw VerificationInfrastructureException::permanent('The issuance throttle backend returned an unexpected answer.');
         }
 
         if ($retryMs > 0) {

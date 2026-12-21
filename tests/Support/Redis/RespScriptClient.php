@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support\Redis;
 
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Redis\ScriptClientInterface;
 
 /**
@@ -16,7 +17,11 @@ final readonly class RespScriptClient implements ScriptClientInterface
 
     public function eval(string $script, array $keys, array $arguments): int|string|array|null
     {
-        $reply = $this->client->command('EVAL', $script, count($keys), ...$keys, ...$arguments);
+        try {
+            $reply = $this->client->command('EVAL', $script, count($keys), ...$keys, ...$arguments);
+        } catch (\RuntimeException $exception) {
+            throw VerificationInfrastructureException::permanent('The Redis command failed.', $exception);
+        }
 
         if (is_array($reply)) {
             return array_values($reply);

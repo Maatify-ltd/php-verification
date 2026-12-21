@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Contract;
 
-use InvalidArgumentException;
+use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Value\ActorKey;
 
 /**
@@ -24,7 +24,7 @@ final readonly class ReadToken
         public string $generation,
     ) {
         if ($generation === '') {
-            throw new InvalidArgumentException('A read token needs a non-empty generation.');
+            throw new InvalidValueException('A read token needs a non-empty generation.');
         }
     }
 }

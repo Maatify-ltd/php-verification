@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Result;
 
+use Maatify\Verification\Exception\InvalidValueException;
 use DateTimeImmutable;
-use LogicException;
 
 /**
  * Read-only, eligibility-neutral view of the live flows of one scope.
@@ -33,21 +33,21 @@ final readonly class FlowView
         public ?DateTimeImmutable $nextStartAllowedAt,
     ) {
         if (!array_is_list($liveFlows)) {
-            throw new LogicException('Live flows must be a dense list.');
+            throw new InvalidValueException('Live flows must be a dense list.');
         }
 
         $validated = [];
 
         foreach ($liveFlows as $flow) {
             if (!$flow instanceof LiveFlow) {
-                throw new LogicException('Every live flow must be a LiveFlow.');
+                throw new InvalidValueException('Every live flow must be a LiveFlow.');
             }
 
             $validated[] = $flow;
         }
 
         if (count($liveFlows) > 1) {
-            throw new LogicException('This contract version allows at most one live flow.');
+            throw new InvalidValueException('This contract version allows at most one live flow.');
         }
 
         $this->liveFlows = $validated;

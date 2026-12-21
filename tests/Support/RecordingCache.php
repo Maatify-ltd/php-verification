@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support;
 
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Contract\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Result\FlowView;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
-use RuntimeException;
 
 /**
  * A read cache that stores nothing and records which actors were dropped, optionally failing to drop.
@@ -41,7 +41,7 @@ final class RecordingCache implements VerificationReadCacheInterface
         $this->dropped[] = $actor->canonical();
 
         if ($this->failing) {
-            throw new RuntimeException('The cache is down.');
+            throw new VerificationInfrastructureException('The cache is down.');
         }
     }
 }

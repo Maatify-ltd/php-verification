@@ -235,7 +235,7 @@ $issued = new IssuedCode(new FlowId(1), '123456', CodeKind::Otp, new DateTimeImm
 try {
     serialize($issued);
     check(false, 'an issued code cannot be serialized');
-} catch (LogicException) {
+} catch (\Maatify\Verification\Exception\UnsupportedOperationException) {
     check(true, 'an issued code cannot be serialized');
 }
 check($issued->reveal() === '123456', 'the raw code is reachable only through reveal()');
@@ -537,7 +537,7 @@ try {
 
 // The optional Redis layer is dormant (design 3.2): this consumer installed production dependencies only, so no
 // Redis client library is present, and every class of the layer must still load, be consumable from outside, and
-// refuse to be built without its client object.
+// report the missing capability (not a language TypeError) when built without its client library.
 if (getenv('VERIFICATION_CONSUMER_NO_REDIS_CLIENTS') === '1') {
     if (extension_loaded('redis') || class_exists(\Redis::class, false)) {
         refuse('ext-redis is still loaded; the harness must run without it (remove it from the PHP ini of this step)');
@@ -558,9 +558,9 @@ foreach ([
 foreach ([\Maatify\Verification\Redis\Client\PhpRedisScriptClient::class, \Maatify\Verification\Redis\Client\PredisScriptClient::class] as $bridge) {
     try {
         (new \ReflectionClass($bridge))->newInstance(new \stdClass());
-        check(false, 'a bridge needs its client object: ' . $bridge);
-    } catch (\TypeError) {
-        check(true, 'a bridge needs its client object: ' . $bridge);
+        check(false, 'a bridge without its client library reports the missing capability: ' . $bridge);
+    } catch (\Maatify\Verification\Exception\CapabilityUnavailableException) {
+        check(true, 'a bridge without its client library reports the missing capability: ' . $bridge);
     }
 }
 $replies = new class implements \Maatify\Verification\Redis\ScriptClientInterface {
@@ -587,7 +587,7 @@ check(true, 'the shipped adapters are built and used from outside with a consume
 try {
     new \Maatify\Verification\Redis\RedisReadCache($replies, $redisPolicies, 'app:v1:', []);
     check(false, 'the history declaration is mandatory');
-} catch (\LogicException) {
+} catch (\Maatify\Verification\Exception\InvalidValueException) {
     check(true, 'the history declaration is mandatory');
 }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Contract;
 
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Result\FlowView;
 use Maatify\Verification\Value\ActorKey;
 use Maatify\Verification\Value\VerificationPurpose;
@@ -12,8 +13,10 @@ use Maatify\Verification\Value\VerificationPurpose;
  * Optional read-acceleration cache for `inspect` with `ReadConsistency::Cached`. Nothing requires it.
  *
  * The database is the only source of truth. The library never reads this cache to decide anything (start, issue,
- * verify, cooldown, ladder, floor or guess budget); no secret, fingerprint or code is stored in it. Every failure
- * of any method is swallowed and logged by the library and the operation continues from the database. The cache
+ * verify, cooldown, ladder, floor or guess budget); no secret, fingerprint or code is stored in it. A cache that
+ * cannot answer throws a {@see VerificationInfrastructureException} from any method; the library swallows and logs
+ * that one and the operation continues from the database. Any other throwable is not an outage of the cache (it is
+ * a defect in the cache or a failure the library cannot classify) and is not hidden: it reaches the caller. The cache
  * key and generation are built from {@see ActorKey::canonical()}.
  *
  * An implementation conforms only if `put` is an atomic compare-and-set on the actor generation (for example a

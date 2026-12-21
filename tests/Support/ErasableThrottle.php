@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support;
 
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
 use Maatify\Verification\Value\ActorType;
 use Maatify\Verification\Value\VerificationPurpose;
-use RuntimeException;
 
 /**
  * A replacement throttle that allows everything, holds actor data and can erase it (or fail to).
@@ -26,7 +26,7 @@ final class ErasableThrottle implements ErasableIssuanceThrottleInterface
         $this->erased[] = $actorType->value . ':' . $actorId;
 
         if ($this->failing) {
-            throw new RuntimeException('The throttle store is down.');
+            throw new VerificationInfrastructureException('The throttle store is down.');
         }
     }
 }

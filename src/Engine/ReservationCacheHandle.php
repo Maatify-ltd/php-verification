@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Engine;
 
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Contract\CacheInvalidationHandle;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Value\ActorKey;
 use Psr\Log\LoggerInterface;
-use Throwable;
 
 /**
  * The handle `finalizeConsumption` returns: drops the actor's cached views when the consumer calls it after its own
@@ -32,7 +32,7 @@ final readonly class ReservationCacheHandle implements CacheInvalidationHandle
 
         try {
             $this->cache->invalidateActor($this->actor);
-        } catch (Throwable $exception) {
+        } catch (VerificationInfrastructureException $exception) {
             $this->logger->warning('The read cache could not be dropped after a consumption.', [
                 'exception' => $exception::class,
             ]);
