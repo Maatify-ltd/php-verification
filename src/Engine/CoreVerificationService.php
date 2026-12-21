@@ -84,8 +84,11 @@ use Throwable;
  * operations on a scope are serialized. A callback returns its verdict; refusals that must keep their effects
  * (a failed guess charged to the budget, an expired flow ended) are returned from the callback and thrown only
  * after the commit, so a thrown refusal never cancels its own count. Anything else that escapes a callback
- * (database error, missing key, lock timeout, failed commit) rolls back everything and reaches the caller as an
- * infrastructure error, with nothing charged and no raw code returned.
+ * (database error, missing key, lock timeout, failed commit) rolls back everything of a library-owned transaction, with
+ * nothing charged and no raw code returned, and reaches the caller as the failure it is: a retryable infrastructure
+ * error only for the classified cases of {@see self::classified()}, otherwise unchanged. In the consumer's transaction
+ * the library rolls nothing back: a deadlock has already rolled the whole transaction back, but a lock wait timeout
+ * rolls back only its statement, so it propagates unchanged and the consumer rolls its own transaction back.
  *
  * `TransactionalConsume` (design 3.8a, D19-D22): `verify` reserves the flow (`consuming`, with a token, a bounded
  * end and a budget mark) in its own library transaction; the consumer calls `finalizeConsumption` inside its own
@@ -175,7 +178,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::startFlow()
      *
-     * @throws VerificationInfrastructureException When the server rolled the work back (a deadlock or a lock wait timeout); retryable, nothing is kept. Any other storage error propagates unchanged.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged.
      */
     public function startFlow(
         ActorKey $actor,
@@ -206,7 +209,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::materialize()
      *
-     * @throws VerificationInfrastructureException When the server rolled the work back (a deadlock or a lock wait timeout); retryable, nothing is kept. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function materialize(FlowId $flowId): IssuedCode
     {
@@ -232,7 +235,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::issue()
      *
-     * @throws VerificationInfrastructureException When the server rolled the work back (a deadlock or a lock wait timeout); retryable, nothing is kept. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function issue(
         ActorKey $actor,
@@ -257,7 +260,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::verify()
      *
-     * @throws VerificationInfrastructureException When the server rolled the work back (a deadlock or a lock wait timeout); retryable, nothing is kept. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function verify(
         ActorKey $actor,
@@ -344,7 +347,7 @@ final class CoreVerificationService implements VerificationServiceInterface
                 }
             }
 
-            $entries = $this->flows->entriesSince($scope->id, Timestamp::before($now, $policy->resendCooldownWindowSeconds));
+            $entries = $this->flows->entriesSince($scope->id, Timestamp::windowStart($now, $policy->resendCooldownWindowSeconds));
             $startAllowedAt = Cooldown::startAllowedAt($policy, $entries);
 
             return new FlowView(
@@ -360,7 +363,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\VerificationServiceInterface::releaseIssuance()
      *
-     * @throws VerificationInfrastructureException When the server rolled the work back (a deadlock or a lock wait timeout); retryable, nothing is kept. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function releaseIssuance(
         #[SensitiveParameter]
@@ -453,7 +456,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      * transaction has locked.
      *
      * Idempotent and safe to rerun. A scope row that a consumer holds locked is waited for up to the connection's
-     * lock timeout (an infrastructure error then, to rerun); flow rows locked by a consumer are skipped, and when
+     * lock timeout (a retryable infrastructure error then, to rerun); flow rows locked by a consumer are skipped, and when
      * they stay locked the report's `database` is `Failed` and the rows remain until a rerun; the passes page forward by id, so locked rows never hide eligible rows behind them. The built-in
      * throttle keeps its data in the library's tables and `NullThrottle` keeps none, so both are `NotApplicable`;
      * a replacement throttle is asked through `ErasableIssuanceThrottleInterface` and is `NotErasable` without it.
@@ -462,7 +465,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      * @see \Maatify\Verification\VerificationServiceInterface::eraseActor()
      *
      * @throws ActiveTransactionException Inside an open transaction.
-     * @throws VerificationInfrastructureException When the server rolled the work back (a deadlock or a lock wait timeout); retryable, progress already made stays. Any other storage error propagates unchanged.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, progress already made stays. Any other storage error propagates unchanged.
      */
     public function eraseActor(ActorKey $actor): ErasureReport
     {
@@ -736,11 +739,10 @@ final class CoreVerificationService implements VerificationServiceInterface
 
         try {
             $owner = $this->flows->ownerOf($flowId);
-        } catch (PDOException|VerificationInfrastructureException $exception) {
-            $this->logger->warning('Could not find the actor of a flow to drop its cached views; the cache lifetime bounds the staleness.', [
-                'operation' => $operation,
-                'exception' => $exception::class,
-            ]);
+        } catch (Throwable $exception) {
+            // Runs after the primary work is final (committed, or already failing): whatever this lookup raises is
+            // logged by class and must not replace the committed result or the primary error (design D17).
+            $this->logLateFailure('Could not find the actor of a flow to drop its cached views; the cache lifetime bounds the staleness.', $operation, $exception);
 
             return;
         }
@@ -760,11 +762,12 @@ final class CoreVerificationService implements VerificationServiceInterface
             $this->cache->invalidateActor($actor);
 
             return ErasureStatus::Erased;
-        } catch (VerificationInfrastructureException $exception) {
-            $this->logger->warning('Could not drop the cached views of an actor; the cache lifetime bounds the staleness.', [
-                'operation' => $operation,
-                'exception' => $exception::class,
-            ]);
+        } catch (Throwable $exception) {
+            // The drop runs after the write it follows is final, often in a `finally`: a cache that fails in any way
+            // (a backend outage, or a defect in the cache itself) must not turn a committed verification into an
+            // exception nor replace the error being propagated. It is logged by class (a defect at error level),
+            // reported as `Failed` where the caller reports it, and the cache lifetime bounds the staleness.
+            $this->logLateFailure('Could not drop the cached views of an actor; the cache lifetime bounds the staleness.', $operation, $exception);
 
             return ErasureStatus::Failed;
         }
@@ -789,13 +792,30 @@ final class CoreVerificationService implements VerificationServiceInterface
             $this->throttle->eraseActor($actor->type, $actor->id);
 
             return ErasureStatus::Erased;
-        } catch (VerificationInfrastructureException $exception) {
-            $this->logger->warning('The issuance throttle could not erase an actor; the erasure can be retried.', [
-                'exception' => $exception::class,
-            ]);
+        } catch (Throwable $exception) {
+            // The rows of the erasure are already deleted: a failing throttle of any kind is reported as `Failed`
+            // (a rerun retries it) instead of discarding the report of what was erased.
+            $this->logLateFailure('The issuance throttle could not erase an actor; the erasure can be retried.', 'eraseActor', $exception);
 
             return ErasureStatus::Failed;
         }
+    }
+
+    /**
+     * Logs a failure of a step that runs after the work it follows is final. An infrastructure failure is the
+     * expected outage (warning); anything else is a defect in a collaborator and is logged at error level, never hidden.
+     */
+    private function logLateFailure(string $message, string $operation, Throwable $exception): void
+    {
+        $context = ['operation' => $operation, 'exception' => $exception::class];
+
+        if ($exception instanceof VerificationInfrastructureException) {
+            $this->logger->warning($message, $context);
+
+            return;
+        }
+
+        $this->logger->error($message, $context);
     }
 
     private function start(ActorKey $actor, VerificationPurpose $purpose, VerificationPolicy $policy, IssueMode $mode): StartOutcome
@@ -817,7 +837,7 @@ final class CoreVerificationService implements VerificationServiceInterface
             $live[] = $flow;
         }
 
-        $entries = $this->flows->entriesSince($scope->id, Timestamp::before($now, $policy->resendCooldownWindowSeconds));
+        $entries = $this->flows->entriesSince($scope->id, Timestamp::windowStart($now, $policy->resendCooldownWindowSeconds));
         $wait = Cooldown::secondsUntil(Cooldown::startAllowedAt($policy, $entries), $now);
 
         if ($wait > 0) {
@@ -1185,12 +1205,14 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * What a caller sees for a failure: a library exception and any failure the library cannot classify surface
      * unchanged (a programming error, an unclassified storage or external error, a shared dependency's own exception),
-     * and only a storage failure the server rolled back (deadlock, lock wait timeout) becomes a retryable
-     * infrastructure error that keeps the original as its cause.
+     * and only a storage failure after which nothing is left half-done becomes a retryable infrastructure error that
+     * keeps the original as its cause: a deadlock, or a lock wait timeout once no transaction is open (the runner has
+     * rolled a library-owned one back; the consumer's own open transaction keeps its earlier work after a timeout, so
+     * the failure stays the original and the consumer rolls back). See {@see TransientFailure}.
      */
     private function classified(string $operation, Throwable $failure): Throwable
     {
-        if ($failure instanceof VerificationExceptionInterface || !TransientFailure::matches($failure)) {
+        if ($failure instanceof VerificationExceptionInterface || !TransientFailure::matches($failure, $this->pdo)) {
             return $failure;
         }
 

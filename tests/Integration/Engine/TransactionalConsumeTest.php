@@ -202,7 +202,11 @@ final class TransactionalConsumeTest extends EngineTestCase
                 try {
                     $this->service->finalizeConsumption($reservation);
                     self::fail('The finalize was expected to time out on the held row.');
-                } catch (VerificationInfrastructureException $exception) {
+                } catch (\PDOException $exception) {
+                    // Inside the consumer's transaction a lock wait timeout rolls back only its statement, so the
+                    // original storage exception reaches the consumer; its trace must not carry the token either.
+                    self::assertNotNull($exception->errorInfo);
+                    self::assertSame(1205, $exception->errorInfo[1]);
                     self::assertFalse($this->traceCarries($exception, $reservation->token()), 'The token is in a trace frame.');
                 } finally {
                     if ($this->pdo->inTransaction()) {

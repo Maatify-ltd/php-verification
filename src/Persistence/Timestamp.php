@@ -42,26 +42,41 @@ final class Timestamp
     }
 
     /**
-     * `$instant` minus `$seconds`, never earlier than the earliest storable instant.
+     * The start of the window of `$seconds` seconds that ends at `$instant`, or `null` when that start lies before the
+     * earliest storable instant: the window then covers everything that could ever have been recorded.
      *
-     * A counting window has no ceiling (design 3.2), so `$seconds` may exceed the date range; plain date
-     * arithmetic would then wrap past the end of the range and land in the future, turning "everything recorded is
-     * inside the window" into "nothing is". Clamping is exact, because no stored instant is older than the bound.
+     * A counting window has no ceiling (design 3.2), so `$seconds` may exceed the date range; plain date arithmetic
+     * would then wrap past the end of the range and land in the future, turning "everything recorded is inside the
+     * window" into "nothing is". The answer is exact otherwise, microseconds included, and `null` (no lower bound at
+     * all) is the exact answer beyond the range: a clamped date would wrongly exclude a record stored at the
+     * earliest instant itself when the comparison is strict.
      */
-    public static function before(DateTimeImmutable $instant, int $seconds): DateTimeImmutable
+    public static function windowStart(DateTimeImmutable $instant, int $seconds): ?DateTimeImmutable
     {
-        if ($seconds >= $instant->getTimestamp() - self::EARLIEST) {
-            return (new DateTimeImmutable('@' . self::EARLIEST))->setTimezone($instant->getTimezone());
+        if ($seconds > $instant->getTimestamp() - self::EARLIEST) {
+            return null;
         }
 
         return $instant->modify('-' . $seconds . ' seconds');
     }
 
-    /** `$instant` plus `$seconds`, never later than the latest storable instant; see {@see self::before()}. */
+    /**
+     * `$instant` minus `$seconds`, never earlier than the earliest storable instant: for a cutoff that is compared
+     * strictly (`<`), where nothing stored is older than the clamp and the result is therefore exact.
+     */
+    public static function before(DateTimeImmutable $instant, int $seconds): DateTimeImmutable
+    {
+        return self::windowStart($instant, $seconds) ?? (new DateTimeImmutable('@' . self::EARLIEST))->setTimezone($instant->getTimezone());
+    }
+
+    /**
+     * `$instant` plus `$seconds`, never later than the latest storable instant; see {@see self::windowStart()}.
+     * Exact up to the bound, microseconds included; beyond it, the greatest storable instant.
+     */
     public static function after(DateTimeImmutable $instant, int $seconds): DateTimeImmutable
     {
-        if ($seconds >= self::LATEST - $instant->getTimestamp()) {
-            return (new DateTimeImmutable('@' . self::LATEST))->setTimezone($instant->getTimezone());
+        if ($seconds > self::LATEST - $instant->getTimestamp()) {
+            return (new DateTimeImmutable('@' . self::LATEST))->modify('+999999 microseconds')->setTimezone($instant->getTimezone());
         }
 
         return $instant->modify('+' . $seconds . ' seconds');

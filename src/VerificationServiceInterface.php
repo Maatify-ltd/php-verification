@@ -59,7 +59,7 @@ use SensitiveParameter;
  *
  * Failure model: expected refusals of starting a flow are results ({@see StartOutcome}, {@see IssueOutcome});
  * every failure of verification or misuse is an exception from the {@see Exception\VerificationExceptionInterface}
- * family. A storage failure the server rolled back (a deadlock or a lock wait timeout) throws a retryable
+ * family. A storage failure after which nothing is left half-done (a deadlock (the server rolls the whole transaction back) or, in a library-owned transaction, a lock wait timeout (the runner rolled it back)) throws a retryable
  * {@see VerificationInfrastructureException} that keeps the original as its cause. A failure the library cannot
  * classify is not converted: a storage error of another kind (a lost connection whose commit outcome is unknown, a
  * missing table) reaches the caller as the original `PDOException`, and a programming error as the original `Error`.

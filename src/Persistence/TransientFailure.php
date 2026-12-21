@@ -4,16 +4,21 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Persistence;
 
+use PDO;
 use PDOException;
 use Throwable;
 
 /**
- * Recognizes the storage failures for which the server itself has rolled the work back and that are worth a rerun.
+ * Recognizes the storage failures after which a rerun is meaningful because no half-done work is left behind.
  *
- * Only two MariaDB/MySQL driver codes are classified, each by its documented meaning: 1213 (a deadlock was found, the
- * transaction was chosen as the victim and rolled back) and 1205 (a lock wait timed out). Any other storage failure
- * (a missing table, a constraint violation, a lost connection whose outcome is unknown) is not classified here and
- * is never reported as retryable: it propagates unchanged.
+ * Only two MariaDB/MySQL driver codes are classified, each by its documented meaning and by who owns the transaction:
+ * 1213 (a deadlock was found; the server rolled the whole transaction back, whoever owns it) and 1205 (a lock wait
+ * timed out). By default the server rolls back only the statement that timed out (`innodb_rollback_on_timeout` is
+ * off), so a transaction that is still open keeps its earlier changes: a 1205 is a rerunnable failure only when no
+ * transaction is open any more (a library-owned transaction was rolled back by the runner), and never inside the
+ * consumer's transaction, which only the consumer can roll back. Any other storage failure (a missing table, a
+ * constraint violation, a lost connection whose outcome is unknown) is not classified here and is never reported as
+ * retryable: it propagates unchanged.
  *
  * @internal
  */
@@ -25,14 +30,19 @@ final class TransientFailure
 
     private function __construct() {}
 
-    public static function matches(Throwable $failure): bool
+    public static function matches(Throwable $failure, PDO $pdo): bool
     {
         if (!$failure instanceof PDOException) {
             return false;
         }
 
         $driverCode = $failure->errorInfo[1] ?? null;
+        $code = is_string($driverCode) && ctype_digit($driverCode) ? (int) $driverCode : $driverCode;
 
-        return in_array(is_string($driverCode) && ctype_digit($driverCode) ? (int) $driverCode : $driverCode, [self::DEADLOCK, self::LOCK_WAIT_TIMEOUT], true);
+        return match ($code) {
+            self::DEADLOCK => true,
+            self::LOCK_WAIT_TIMEOUT => !$pdo->inTransaction(),
+            default => false,
+        };
     }
 }

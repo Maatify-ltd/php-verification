@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Unit\Persistence;
 
 use Maatify\Verification\Persistence\TransientFailure;
+use PDO;
 use PDOException;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -25,11 +26,22 @@ final class TransientFailureTest extends TestCase
         return $failure;
     }
 
+    private static function connection(bool $inTransaction = false): PDO
+    {
+        $pdo = new PDO('sqlite::memory:');
+
+        if ($inTransaction) {
+            $pdo->beginTransaction();
+        }
+
+        return $pdo;
+    }
+
     public function testADeadlockAndALockWaitTimeoutAreClassified(): void
     {
-        self::assertTrue(TransientFailure::matches(self::pdo(['40001', 1213, 'Deadlock found when trying to get lock'])));
-        self::assertTrue(TransientFailure::matches(self::pdo(['HY000', 1205, 'Lock wait timeout exceeded'])));
-        self::assertTrue(TransientFailure::matches(self::pdo(['HY000', '1205', 'the driver may report it as a string'])));
+        self::assertTrue(TransientFailure::matches(self::pdo(['40001', 1213, 'Deadlock found when trying to get lock']), self::connection()));
+        self::assertTrue(TransientFailure::matches(self::pdo(['HY000', 1205, 'Lock wait timeout exceeded']), self::connection()));
+        self::assertTrue(TransientFailure::matches(self::pdo(['HY000', '1205', 'the driver may report it as a string']), self::connection()));
     }
 
     public function testEverythingElseIsNotClassified(): void
@@ -47,7 +59,18 @@ final class TransientFailureTest extends TestCase
             new RuntimeException('no PDO here'),
             new TypeError('a defect'),
         ] as $failure) {
-            self::assertFalse(TransientFailure::matches($failure), $failure::class . ' ' . $failure->getMessage());
+            self::assertFalse(TransientFailure::matches($failure, self::connection()), $failure::class . ' ' . $failure->getMessage());
         }
+    }
+
+    /** The server rolls back only the statement on a lock wait timeout: an open transaction keeps its earlier work. */
+    public function testALockWaitTimeoutIsClassifiedOnlyWhenNoTransactionIsStillOpen(): void
+    {
+        $timeout = self::pdo(['HY000', 1205, 'Lock wait timeout exceeded']);
+        $deadlock = self::pdo(['40001', 1213, 'Deadlock found when trying to get lock']);
+
+        self::assertTrue(TransientFailure::matches($timeout, self::connection(false)));
+        self::assertFalse(TransientFailure::matches($timeout, self::connection(true)), 'The consumer must roll its own transaction back first.');
+        self::assertTrue(TransientFailure::matches($deadlock, self::connection(true)), 'A deadlock rolls the whole transaction back, whoever owns it.');
     }
 }

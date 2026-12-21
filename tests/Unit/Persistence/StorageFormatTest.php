@@ -77,7 +77,7 @@ final class StorageFormatTest extends TestCase
             $later = Timestamp::after($now, $seconds);
 
             self::assertSame('1000-01-01 00:00:00.000000', Timestamp::toStorage($earlier), 'before ' . $seconds);
-            self::assertSame('9999-12-31 23:59:59.000000', Timestamp::toStorage($later), 'after ' . $seconds);
+            self::assertSame('9999-12-31 23:59:59.999999', Timestamp::toStorage($later), 'after ' . $seconds);
             self::assertLessThan($now, $earlier);
             self::assertGreaterThan($now, $later);
         }
@@ -91,6 +91,24 @@ final class StorageFormatTest extends TestCase
         self::assertSame('1000-01-01 00:00:01.000000', Timestamp::toStorage(Timestamp::before($now, $span - 1)));
         self::assertSame('1000-01-01 00:00:00.000000', Timestamp::toStorage(Timestamp::before($now, $span)));
         self::assertSame('1000-01-01 00:00:00.000000', Timestamp::toStorage(Timestamp::before($now, $span + 1)));
+    }
+
+    /** At the exact bound the result is exact, microseconds included; only beyond it is there no lower bound. */
+    public function testWindowArithmeticKeepsMicrosecondsAtTheBoundAndHasNoStartBeyondIt(): void
+    {
+        $now = new DateTimeImmutable('2026-06-01 10:00:00.250000', new DateTimeZone('UTC'));
+        $span = $now->getTimestamp() - (new DateTimeImmutable('1000-01-01 00:00:00', new DateTimeZone('UTC')))->getTimestamp();
+
+        $atBound = Timestamp::windowStart($now, $span);
+        self::assertNotNull($atBound, 'A start exactly on the earliest second is representable.');
+        self::assertSame('1000-01-01 00:00:00.250000', Timestamp::toStorage($atBound));
+        self::assertSame('1000-01-01 00:00:00.250000', Timestamp::toStorage(Timestamp::before($now, $span)));
+        self::assertNull(Timestamp::windowStart($now, $span + 1), 'Beyond the earliest instant there is no start: everything is inside.');
+        self::assertNull(Timestamp::windowStart($now, PHP_INT_MAX));
+
+        $latest = new DateTimeImmutable('9999-12-31 23:59:58.500000', new DateTimeZone('UTC'));
+        self::assertSame('9999-12-31 23:59:59.500000', Timestamp::toStorage(Timestamp::after($latest, 1)), 'Exact up to the bound.');
+        self::assertSame('9999-12-31 23:59:59.999999', Timestamp::toStorage(Timestamp::after($latest, 2)), 'The greatest storable instant beyond it.');
     }
 
     public function testTheClampKeepsTheCallersTimezone(): void

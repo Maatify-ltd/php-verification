@@ -527,18 +527,18 @@ final readonly class FlowRepository
     }
 
     /**
-     * The scope's ledger entries created after `$since`, oldest first, in any state: the input of the cooldown
+     * The scope's ledger entries created after `$since` (all of them when it is `null`), oldest first, in any state: the input of the cooldown
      * ladder and the floor.
      *
      * @return list<LedgerEntry>
      */
-    public function entriesSince(int $scopeId, DateTimeImmutable $since): array
+    public function entriesSince(int $scopeId, ?DateTimeImmutable $since): array
     {
         $statement = $this->pdo->prepare(
             'SELECT `id`, `created_at`, `state` FROM `' . Tables::LEDGER . '` '
-            . 'WHERE `scope_id` = :scope_id AND `created_at` > :since ORDER BY `id` ASC',
+            . 'WHERE `scope_id` = :scope_id ' . ($since === null ? '' : 'AND `created_at` > :since ') . 'ORDER BY `id` ASC',
         );
-        $statement->execute(['scope_id' => $scopeId, 'since' => Timestamp::toStorage($since)]);
+        $statement->execute($since === null ? ['scope_id' => $scopeId] : ['scope_id' => $scopeId, 'since' => Timestamp::toStorage($since)]);
 
         $entries = [];
 

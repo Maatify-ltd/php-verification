@@ -55,7 +55,7 @@ final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInte
     /**
      * @throws VerificationRateLimitedException When any window of the policy is full.
      * @throws PolicyNotRegisteredException When no policy is registered for the pair.
-     * @throws VerificationInfrastructureException When the ledger read was rolled back by the server (a deadlock or a lock wait timeout); retryable.
+     * @throws VerificationInfrastructureException When the ledger read failed with a deadlock, or with a lock wait timeout while no transaction is open; retryable. A lock wait timeout inside an open (consumer) transaction rolls back only the statement and is not classified: it propagates as the original PDOException.
      * @throws VerificationInternalException When the ledger returns a row of an unexpected shape.
      * @throws PDOException Any other storage failure, unchanged.
      */
@@ -64,7 +64,7 @@ final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInte
         try {
             $this->assertAllowedAt($actorType, $actorId, $purpose, $this->clock->now());
         } catch (PDOException $failure) {
-            if (TransientFailure::matches($failure)) {
+            if (TransientFailure::matches($failure, $this->pdo)) {
                 throw new VerificationInfrastructureException('The issuance throttle cannot read the ledger.', previous: $failure);
             }
 
@@ -89,18 +89,25 @@ final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInte
         $policy = $this->policies->get($actorType, $purpose);
         $widest = max(0, ...array_keys($policy->issuanceLimits));
 
+        $since = Timestamp::windowStart($now, $widest);
         $statement = $this->pdo->prepare(
             'SELECT l.`created_at` FROM `' . Tables::LEDGER . '` l '
             . 'JOIN `' . Tables::SCOPES . '` s ON s.`id` = l.`scope_id` '
             . 'WHERE s.`actor_type` = :actor_type AND s.`actor_id` = :actor_id AND s.`purpose` = :purpose '
-            . 'AND l.`created_at` > :since ORDER BY l.`created_at` ASC, l.`id` ASC',
+            . ($since === null ? '' : 'AND l.`created_at` > :since ')
+            . 'ORDER BY l.`created_at` ASC, l.`id` ASC',
         );
-        $statement->execute([
+        $parameters = [
             'actor_type' => $actorType->value,
             'actor_id' => $actorId,
             'purpose' => $purpose->value,
-            'since' => Timestamp::toStorage(Timestamp::before($now, $widest)),
-        ]);
+        ];
+
+        if ($since !== null) {
+            $parameters['since'] = Timestamp::toStorage($since);
+        }
+
+        $statement->execute($parameters);
 
         $created = [];
 
@@ -115,9 +122,10 @@ final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInte
         $retryAfter = 0;
 
         foreach ($policy->issuanceLimits as $window => $allowed) {
+            $start = Timestamp::windowStart($now, $window);
             $inside = array_values(array_filter(
                 $created,
-                static fn(DateTimeImmutable $at): bool => $at > Timestamp::before($now, $window),
+                static fn(DateTimeImmutable $at): bool => $start === null || $at > $start,
             ));
 
             if (count($inside) < $allowed) {

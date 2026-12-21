@@ -9,10 +9,11 @@ use Maatify\Verification\Contract\CacheInvalidationHandle;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Value\ActorKey;
 use Psr\Log\LoggerInterface;
+use Throwable;
 
 /**
  * The handle `finalizeConsumption` returns: drops the actor's cached views when the consumer calls it after its own
- * commit. Without a cache it does nothing; a cache failure is swallowed and logged, never raised.
+ * commit. Without a cache it does nothing; a cache failure of any kind is swallowed and logged, never raised: the consumption it follows is final.
  *
  * @internal
  */
@@ -32,10 +33,18 @@ final readonly class ReservationCacheHandle implements CacheInvalidationHandle
 
         try {
             $this->cache->invalidateActor($this->actor);
-        } catch (VerificationInfrastructureException $exception) {
-            $this->logger->warning('The read cache could not be dropped after a consumption.', [
-                'exception' => $exception::class,
-            ]);
+        } catch (Throwable $exception) {
+            // Runs after the consumer's commit: nothing the cache does may undo or mask a consumption that is final.
+            // An outage is a warning; any other failure is a defect in the cache and is logged at error level.
+            $context = ['exception' => $exception::class];
+
+            if ($exception instanceof VerificationInfrastructureException) {
+                $this->logger->warning('The read cache could not be dropped after a consumption.', $context);
+
+                return;
+            }
+
+            $this->logger->error('The read cache could not be dropped after a consumption.', $context);
         }
     }
 }

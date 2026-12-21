@@ -96,4 +96,17 @@ final class ExtremePolicyValuesTest extends EngineTestCase
         self::assertSame(0, $report->flowsDeleted, 'A retention longer than the date range keeps everything.');
         self::assertSame($before, $this->countRows(Tables::LEDGER));
     }
+
+    /** A record at the earliest storable instant is inside a window that covers all of history (strict comparison). */
+    public function testARecordAtTheEarliestStorableInstantIsInsideAWindowCoveringAllHistory(): void
+    {
+        $service = $this->build([Policies::email(limits: [self::HUGE => 1])]);
+        self::assertInstanceOf(Issued::class, $service->issue($this->actor(), $this->email()));
+        $this->pdo->exec('UPDATE `' . Tables::LEDGER . "` SET `created_at` = '1000-01-01 00:00:00.000000'");
+        $this->clock->advance('+301 seconds');
+
+        $thrown = $this->thrown(fn() => $service->issue($this->actor(), $this->email()));
+
+        self::assertSame(VerificationRateLimitedException::class, $thrown, 'The oldest storable record still counts.');
+    }
 }

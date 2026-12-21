@@ -100,7 +100,7 @@ final class PurgeExpiredCodes
      *
      * @throws RetentionTooShortException When the retention is below the minimum; nothing is changed.
      * @throws ActiveTransactionException Inside an open transaction.
-     * @throws VerificationInfrastructureException When the server rolled a step back (a deadlock or a lock wait timeout); retryable, and what was done before stays done.
+     * @throws VerificationInfrastructureException When a step was rolled back (a deadlock, or a lock wait timeout in the purge's own transaction); retryable, and what was done before stays done.
      * @throws \PDOException Any other storage failure, unchanged; what was done before stays done.
      */
     public function run(int $retentionSeconds): PurgeReport
@@ -123,7 +123,7 @@ final class PurgeExpiredCodes
             [$flows, $codes] = $this->deleteEndedFlows($cutoff);
             $scopes = $this->deleteIdleScopes($cutoff);
         } catch (Throwable $exception) {
-            if ($exception instanceof VerificationExceptionInterface || !TransientFailure::matches($exception)) {
+            if ($exception instanceof VerificationExceptionInterface || !TransientFailure::matches($exception, $this->pdo)) {
                 throw $exception;
             }
 
