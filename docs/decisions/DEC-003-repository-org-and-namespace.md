@@ -14,7 +14,7 @@
 
 ## Context
 
-A new package replaces earlier verification code under the same vendor namespace and needed a fixed identity.
+The package needed a fixed identity: repository, Composer name and namespace.
 
 ---
 
@@ -36,7 +36,7 @@ D5 is an Owner-approved decision recorded in the design (approved as part of D1â
 
 ## Rationale
 
-A fixed vendor, package name and namespace let the new package replace earlier verification code under the same namespace without ambiguity, and keep the repository, Composer name and namespace consistent for every consumer.
+A fixed vendor, package name and namespace give the package a stable identity, and keep the repository, Composer name and namespace consistent for every consumer.
 
 ---
 

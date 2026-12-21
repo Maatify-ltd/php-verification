@@ -6,7 +6,7 @@ This index is the current discovery surface for durable engineering decisions of
 
 ## Coverage of Decisions Not Recorded Individually
 
-`DEC-002` is the approval reference for the design decisions D1–D22, whose text lives in `docs/design.md`; `DEC-005` records the license under remediation decision D8. Per Decision Governance §2, a choice already represented by an existing canonical contract has no separate record: public surfaces and options (`ReadToken`, `ReadCache::get`, `consumeReservationSeconds`, `readCacheTtlSeconds`, `CodeKind`, `codeLength`, `issuanceLimits`) are owned by `VERIFICATION_PACKAGE_REFERENCE.md` and `docs/design.md`; the PHP matrix and dependency floors by `composer.json` and the CI workflow; and the persistence contract by `schema/`. A new Material Decision gets a new record.
+`DEC-002` is the approval reference for the design decisions D1–D22, whose text lives in `docs/design.md`; `DEC-005` records the license under remediation decision D8. Per Decision Governance §2, a choice already represented by an existing canonical contract has no separate record: public surfaces and options (`ReadToken`, `VerificationReadCacheInterface::get`, `consumeReservationSeconds`, `readCacheTtlSeconds`, `CodeKindEnum`, `codeLength`, `issuanceLimits`) are owned by `VERIFICATION_PACKAGE_REFERENCE.md` and `docs/design.md`; the PHP matrix and dependency floors by `composer.json` and the CI workflow; and the persistence contract by `schema/`. A new Material Decision gets a new record.
 
 ## Identifier Namespace
 
