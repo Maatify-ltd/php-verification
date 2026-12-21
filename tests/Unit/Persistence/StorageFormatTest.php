@@ -9,10 +9,33 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Maatify\Verification\Repository\Pdo\Column;
 use Maatify\Verification\Repository\Pdo\Timestamp;
+use Maatify\Verification\Repository\Pdo\ScopeRepository;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use PDO;
+use PDOStatement;
 use PHPUnit\Framework\TestCase;
 
 final class StorageFormatTest extends TestCase
 {
+    public function testScopeIdsOutsideTheIntegerRangeAreRejectedInsteadOfAliasingAnotherScope(): void
+    {
+        $statement = $this->createStub(PDOStatement::class);
+        $statement->method('execute')->willReturn(true);
+        $statement->method('fetchAll')->willReturn(['9223372036854775807'], ['9223372036854775808']);
+
+        $pdo = $this->createStub(PDO::class);
+        $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
+        $pdo->method('prepare')->willReturn($statement);
+        $scopes = new ScopeRepository($pdo);
+        $type = new ActorType('user');
+
+        self::assertSame([PHP_INT_MAX], $scopes->idsOf(new ActorKey($type, 'first')));
+
+        $this->expectException(VerificationInternalException::class);
+        $scopes->idsOf(new ActorKey($type, 'second'));
+    }
+
     public function testTimestampsAreWrittenAsUtcWithMicrosecondsAndReadBackAsUtc(): void
     {
         $local = new DateTimeImmutable('2026-05-06 12:00:00.250000', new DateTimeZone('Asia/Riyadh'));
