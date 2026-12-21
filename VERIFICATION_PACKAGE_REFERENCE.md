@@ -129,7 +129,7 @@ Field categories: **public** (safe to return and to encode as JSON), **secret** 
 | `CooldownActiveDTO` | `retryAfterSeconds`, `currentFlowId` | `int`, `?FlowId` | public |
 | `IssuedDTO` | `code` | `IssuedCode` | public (holds a secret; JSON shows only its public fields) |
 | `IssuedCode` | `flowId`, `kind`, `expiresAt` | `FlowId`, `CodeKindEnum`, `DateTimeImmutable` | public |
-| `IssuedCode` | raw code, fingerprint | `string` | **secret** (`reveal()` returns the code once) |
+| `IssuedCode` | raw code, fingerprint | `string` | **secret** (the code is delivered at issuance. Repeated calls to `reveal()` on the same object return the same code) |
 | `VerificationSuccessDTO` | `flowId`, `reservation` | `FlowId`, `?ConsumeReservation` | public |
 | `ConsumeReservation` | `flowId`, `consumeUntil` | `FlowId`, `DateTimeImmutable` | public |
 | `ConsumeReservation` | reservation token | `string` | **secret** |
