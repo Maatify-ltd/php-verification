@@ -283,7 +283,10 @@ final class CoreVerificationService implements VerificationServiceInterface
     ): FlowViewDTO {
         $policy = $this->policies->get($actor->type, $purpose);
 
-        if ($consistency !== ReadConsistencyEnum::Cached || $this->readCache === null) {
+        // Inside an open transaction on the library's connection the read sees that transaction's uncommitted writes
+        // and its snapshot, which may predate a committed write and the invalidation that followed it. Neither may be
+        // published to other readers, so such a read goes to the database and stores nothing.
+        if ($consistency !== ReadConsistencyEnum::Cached || $this->readCache === null || $this->pdo->inTransaction()) {
             return $this->inspectFresh($actor, $purpose, $policy);
         }
 
@@ -296,23 +299,39 @@ final class CoreVerificationService implements VerificationServiceInterface
         // The generation is observed before the database is read, so an invalidation that lands during the read
         // makes the put below refuse the view and the entry is never refilled with a state older than the write.
         $token = $this->readCache->begin($actor);
-        $view = $this->inspectFresh($actor, $purpose, $policy);
-        $this->readCache->store($token, $purpose, $view);
+        [$view, $cacheable] = $this->readView($actor, $purpose, $policy);
+
+        if ($cacheable) {
+            $this->readCache->store($token, $purpose, $view);
+        }
 
         return $view;
     }
 
     private function inspectFresh(ActorKey $actor, VerificationPurpose $purpose, VerificationPolicy $policy): FlowViewDTO
     {
+        return $this->readView($actor, $purpose, $policy)[0];
+    }
+
+    /**
+     * The view read from the database, and whether it may be cached. A view that shows a reservation is not: the
+     * reservation ends before the flow expires, and the view (which never exposes a reservation) carries nothing
+     * the clock could re-read on a hit, so a cached copy would keep showing the flow after its reservation ended.
+     *
+     * @return array{FlowViewDTO, bool}
+     */
+    private function readView(ActorKey $actor, VerificationPurpose $purpose, VerificationPolicy $policy): array
+    {
         try {
             $now = $this->clock->now();
             $scope = $this->scopes->find($actor, $purpose);
 
             if ($scope === null) {
-                return new FlowViewDTO([], false, null);
+                return [new FlowViewDTO([], false, null), true];
             }
 
             $live = [];
+            $cacheable = true;
 
             $scope = $this->withPendingResetView($scope, $now);
 
@@ -321,17 +340,18 @@ final class CoreVerificationService implements VerificationServiceInterface
 
                 if ($flow->expiresAt > $now && !$reservationOver) {
                     $live[] = new LiveFlowDTO(new FlowId($flow->id), $flow->expiresAt, max(0, $flow->maxAttempts - $flow->flowAttempts));
+                    $cacheable = $cacheable && $flow->state !== FlowStateEnum::Consuming;
                 }
             }
 
             $entries = $this->flows->entriesSince($scope->id, Timestamp::windowStart($now, $policy->resendCooldownWindowSeconds));
             $startAllowedAt = Cooldown::startAllowedAt($policy, $entries);
 
-            return new FlowViewDTO(
+            return [new FlowViewDTO(
                 $live,
                 GuessBudget::isExhausted($scope, $policy, $now),
                 $startAllowedAt !== null && $startAllowedAt > $now ? $startAllowedAt : null,
-            );
+            ), $cacheable];
         } catch (Throwable $exception) {
             throw $this->classified('inspect', $exception);
         }
@@ -375,7 +395,8 @@ final class CoreVerificationService implements VerificationServiceInterface
      * ownership every scope is its own committed transaction, so a failure part-way leaves the earlier scopes
      * invalidated; with `Consumer` ownership all of them join the consumer's transaction. The read cache is
      * dropped after the commit, only with `Library` ownership: the library cannot know when a consumer's
-     * transaction commits, so with `Consumer` ownership the consumer drops cached views itself. No policy is
+     * transaction commits, so with `Consumer` ownership the consumer drops cached views itself. A failure part-way
+     * drops it too unless it is a confirmed rollback, since a lost commit answer leaves the count at zero. No policy is
      * needed: invalidation must work even for a purpose that is no longer registered.
      *
      * @see \Maatify\Verification\Service\VerificationServiceInterface::invalidateAllFor()
@@ -411,8 +432,14 @@ final class CoreVerificationService implements VerificationServiceInterface
             }
         } catch (Throwable $failure) {
             // Scopes already committed stay invalidated, so their cached views are dropped even though a later
-            // scope failed; the original failure is the one the caller sees.
-            if ($invalidated > 0 && $ownership === TransactionOwnershipEnum::Library && $this->cache !== null) {
+            // scope failed. A count of zero does not prove that nothing committed: a commit whose answer was lost
+            // leaves it unchanged though the scope may be invalidated. Only a confirmed rollback (the retryable
+            // infrastructure error, raised when nothing is left half-done) skips the drop; any other failure drops,
+            // which is harmless for an unchanged view. Nothing is rerun, and the original failure is the one the
+            // caller sees.
+            $rolledBack = $failure instanceof VerificationInfrastructureException && $failure->isRetryable();
+
+            if (($invalidated > 0 || !$rolledBack) && $ownership === TransactionOwnershipEnum::Library && $this->cache !== null) {
                 $this->dropCache($actor, 'invalidateAllFor');
             }
 
@@ -437,7 +464,8 @@ final class CoreVerificationService implements VerificationServiceInterface
      * they stay locked the report's `database` is `Failed` and the rows remain until a rerun; the passes page forward by id, so locked rows never hide eligible rows behind them. The built-in
      * throttle keeps its data in the library's tables and `NullThrottle` keeps none, so both are `NotApplicable`;
      * a replacement throttle is asked through `ErasableIssuanceThrottleInterface` and is `NotErasable` without it.
-     * The cache is dropped after the database is clear.
+     * The cache is dropped after the database is clear, and also when a batch fails part-way: the scopes already
+     * erased stay erased, so their views are dropped before the original failure propagates.
      *
      * @see \Maatify\Verification\Service\VerificationServiceInterface::eraseActor()
      *
@@ -456,24 +484,33 @@ final class CoreVerificationService implements VerificationServiceInterface
 
         $database = ErasureStatusEnum::Erased;
 
-        foreach ($scopeIds as $scopeId) {
-            $stalls = 0;
+        try {
+            foreach ($scopeIds as $scopeId) {
+                $stalls = 0;
 
-            while (true) {
-                [$deleted, $remaining] = $this->erasePass($scopeId);
+                while (true) {
+                    [$deleted, $remaining] = $this->erasePass($scopeId);
 
-                if ($remaining === 0) {
-                    break;
-                }
+                    if ($remaining === 0) {
+                        break;
+                    }
 
-                $stalls = $deleted === 0 ? $stalls + 1 : 0;
+                    $stalls = $deleted === 0 ? $stalls + 1 : 0;
 
-                if ($stalls >= self::ERASE_STALLS) {
-                    $database = ErasureStatusEnum::Failed;
+                    if ($stalls >= self::ERASE_STALLS) {
+                        $database = ErasureStatusEnum::Failed;
 
-                    break;
+                        break;
+                    }
                 }
             }
+        } catch (Throwable $failure) {
+            // Every batch commits on its own, so what was erased before the failure (an earlier scope, or a batch
+            // whose answer was lost) stays erased: its cached views are dropped too. The drop logs and swallows its
+            // own failure, so the original failure is the one the caller sees.
+            $this->dropCacheForErasure($actor);
+
+            throw $failure;
         }
 
         return new ErasureReportDTO($database, $this->dropCacheForErasure($actor), $this->eraseThrottle($actor));

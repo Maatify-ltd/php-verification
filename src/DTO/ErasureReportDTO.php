@@ -12,7 +12,8 @@ use Maatify\Verification\Enum\ErasureStatusEnum;
  *
  * Erasure reaches three components: the library's database tables, the optional read cache and the issuance
  * throttle. Complete erasure is claimed only when every component is clear; the operation is idempotent and a
- * failed component can be retried. Data held outside these components (logs, backups) is outside the library.
+ * `Failed` component can be retried, with no promise that the retry succeeds. `NotErasable` is not changed by a
+ * retry: that throttle's data is the consumer's to erase. Data held outside these components (logs, backups) is outside the library.
  */
 final readonly class ErasureReportDTO implements JsonSerializable
 {

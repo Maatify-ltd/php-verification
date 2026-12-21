@@ -7,6 +7,13 @@ namespace Maatify\Verification\Tests\Integration\Engine;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Adapter\Memory\InMemoryReadCache;
+use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\Enum\ErasureStatusEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\DTO\IssuedDTO;
+use Maatify\Verification\Tests\Support\Policies;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use Maatify\Verification\Service\CoreVerificationService;
 use Maatify\Verification\Enum\ConsumeModeEnum;
 use Maatify\Verification\Enum\IssueModeEnum;
@@ -178,6 +185,87 @@ final class ReadCacheTest extends EngineTestCase
 
         self::assertSame([], $service->inspect($actor, $purpose, ReadConsistencyEnum::Fresh)->liveFlows);
         self::assertSame([], $service->inspect($actor, $purpose, ReadConsistencyEnum::Cached)->liveFlows);
+    }
+
+    /**
+     * A read transaction opened before another connection deletes the actor and drops the cache keeps seeing the
+     * deleted flow in its snapshot. A cached read inside it must not store that snapshot after the drop: once the
+     * read transaction ends, a cached read outside it sees what the database holds, with no manual drop and no
+     * waiting for the lifetime. The consumer's transaction stays the consumer's.
+     */
+    public function testACachedReadInsideAnOldSnapshotCannotRefillTheCacheAfterADeletionAndItsDrop(): void
+    {
+        $cache = new InMemoryReadCache($this->clock);
+        $reader = $this->cached($cache);
+        $writer = $this->build(pdo: IntegrationDatabase::connect(), cache: $cache);
+        $actor = $this->actor();
+        $purpose = $this->email();
+        $writer->issue($actor, $purpose);
+
+        $this->pdo->beginTransaction();
+
+        try {
+            self::assertCount(1, $reader->inspect($actor, $purpose)->liveFlows, 'The snapshot is taken with the flow in it.');
+
+            $erased = $writer->eraseActor($actor);
+            self::assertSame(ErasureStatusEnum::Erased, $erased->database, 'The deletion committed.');
+            self::assertSame(ErasureStatusEnum::Erased, $erased->cache, 'The cache was dropped after it.');
+
+            $inside = $reader->inspect($actor, $purpose, ReadConsistencyEnum::Cached);
+            self::assertCount(1, $inside->liveFlows, 'Inside its snapshot the reader still sees the flow.');
+            self::assertTrue($this->pdo->inTransaction(), 'The library neither ended nor replaced the consumer\'s transaction.');
+        } finally {
+            $this->pdo->commit();
+        }
+
+        self::assertSame([], $reader->inspect($actor, $purpose)->liveFlows);
+        self::assertSame([], $reader->inspect($actor, $purpose, ReadConsistencyEnum::Cached)->liveFlows, 'The snapshot was never published.');
+    }
+
+    /**
+     * A reservation ends before its flow expires (120 s flow, 30 s reservation, 30 s cache lifetime, a cached read
+     * at the 20th second). A cached read before, at and after the end of the reservation shows what a fresh read
+     * shows while a cache entry from the 20th second would still be alive; the view never exposes the reservation.
+     */
+    public function testACachedViewNeverOutlivesAReservation(): void
+    {
+        $policy = new VerificationPolicy(
+            actorType: new ActorType('customer'),
+            purpose: new VerificationPurpose('email_verification'),
+            codeKind: \Maatify\Verification\Enum\CodeKindEnum::Otp,
+            codeLength: 6,
+            ttlSeconds: 120,
+            maxAttempts: 3,
+            verificationFailureBudget: 5,
+            failureBudgetWindowSeconds: 3600,
+            resendCooldownSchedule: [60, 120, 300],
+            resendCooldownWindowSeconds: 3600,
+            maxReleasesPerWindow: 1,
+            issuanceLimits: VerificationPolicy::DEFAULT_ISSUANCE_LIMITS,
+        );
+        $service = $this->build(policies: [$policy, Policies::reset()], cache: new InMemoryReadCache($this->clock), reservationSeconds: 30, readCacheTtl: 30);
+        $actor = $this->actor();
+        $purpose = $this->email();
+        $issued = $service->issue($actor, $purpose);
+        self::assertInstanceOf(IssuedDTO::class, $issued);
+
+        $reservation = $service->verify($actor, $purpose, $issued->code->reveal(), mode: ConsumeModeEnum::TransactionalConsume)->reservation;
+        self::assertNotNull($reservation);
+
+        $this->clock->advance('+20 seconds');
+        $filled = $service->inspect($actor, $purpose, ReadConsistencyEnum::Cached);
+        self::assertCount(1, $filled->liveFlows, 'The reserved flow is shown while its reservation runs.');
+        self::assertEquals($issued->code->expiresAt, $filled->liveFlows[0]->expiresAt, 'The view carries the flow\'s expiry, not the reservation\'s end.');
+
+        foreach (['+9 seconds' => 1, '+1 second' => 0, '+1 seconds' => 0] as $step => $live) {
+            $this->clock->advance($step);
+            $fresh = $service->inspect($actor, $purpose, ReadConsistencyEnum::Fresh);
+            self::assertCount($live, $fresh->liveFlows, $step);
+            self::assertEquals($fresh, $service->inspect($actor, $purpose, ReadConsistencyEnum::Cached), 'Cached equals Fresh ' . $step);
+        }
+
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($issued->code->flowId), 'Reads change nothing in the database.');
+        self::assertFalse($service->releaseConsumption($reservation), 'The decision is the database\'s: the reservation is over.');
     }
 
     public function testAConsumerOwnedStartIsNotDroppedByTheLibrary(): void

@@ -36,8 +36,9 @@ final class ExceptionContractGuardTest extends TestCase
         // follow is final (the actor lookup and the cache drop of `afterFlowWrite`/`dropCache`, the throttle erasure):
         // those log by class (a defect at error level) and never replace a committed result or the primary error; one more is
         // the guarded logger call itself (`log()`, and the same in purge, the read-cache access and the handle): a logger
-        // that throws must not fail the operation it reports on.
-        'Service/CoreVerificationService.php' => 11,
+        // that throws must not fail the operation it reports on. `eraseActor` rethrows the original failure after
+        // dropping the cached views of what was already erased.
+        'Service/CoreVerificationService.php' => 12,
         'Service/PurgeExpiredCodes.php' => 2,
         'Service/ReadCacheAccess.php' => 1,
         'Service/ReservationCacheHandle.php' => 2,

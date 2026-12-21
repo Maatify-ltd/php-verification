@@ -239,7 +239,8 @@ interface VerificationServiceInterface
      *
      * The view is eligibility-neutral: it never reveals whether a code exists or was issued. `Fresh` (default)
      * reads the database; `Cached` is for display only and may lag by the cache TTL. Expiry is judged on the
-     * clock at read time, never taken from the cache.
+     * clock at read time, never taken from the cache. Inside an open transaction on the library's connection a
+     * `Cached` read is the `Fresh` read and stores nothing, and a view showing a reserved flow is never stored.
      *
      * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
      * @param VerificationPurpose $purpose The purpose that, with the actor, identifies the scope.
@@ -311,7 +312,9 @@ interface VerificationServiceInterface
      * rerun after an interruption, and runs only in library-owned transactions (never inside an open one).
      *
      * The report covers the database, the optional read cache and the throttle separately; complete erasure is
-     * claimed only when every component is clear. Erasing removes the actor's protection history, so a later use
+     * claimed only when `isComplete()` is true. A rerun retries `Failed` components and can fail again, so its
+     * report is checked; `NotErasable` is not changed by a rerun. A failure part-way propagates instead of a
+     * report: what was erased stays erased, and the actor's cached views are dropped first. Erasing removes the actor's protection history, so a later use
      * of the same id starts fresh; the consumer decides when to erase, and must stop `startFlow` and `verify`
      * for the id first, because a call during or after erasure creates new state.
      *
