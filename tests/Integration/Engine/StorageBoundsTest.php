@@ -200,8 +200,9 @@ final class StorageBoundsTest extends EngineTestCase
 
     /**
      * The key version is stored with the code in a 16-bit column. 65535 issues and verifies; 65536 is a
-     * configuration fault (not retryable) raised before anything is derived or written: the flow is released with
-     * no code, and the error carries no key material.
+     * configuration fault (not retryable) raised before the key is derived or the code row is written. The flow
+     * was already started and committed by then; `issue` releases it on a best-effort basis, and here that release
+     * succeeds: the flow ends `released` with no code, and the error carries no key material.
      */
     public function testTheLargestStoredKeyVersionIsUsedAndTheNextIsAConfigurationFault(): void
     {
