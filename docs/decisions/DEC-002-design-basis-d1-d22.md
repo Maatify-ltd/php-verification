@@ -9,6 +9,7 @@
 - **Canonical Contract / Current Owner:** [`docs/design.md`](../design.md); [`docs/build-plan.md`](../build-plan.md)
 - **Supersedes:** None
 - **Superseded By:** None
+- **Amended By:** `DEC-004` (adds clause (8) to D17 only)
 
 ---
 
@@ -32,6 +33,12 @@ The design of the library (decisions D1–D22) went through successive external 
 ### Owner Confirmation
 
 The Owner stated this in the working session of 2026-12-17. The same message directed that no further pre-build experiments or parallel prototypes be produced, and that unproven guarantees move into the build and qualification plan.
+
+---
+
+## Rationale
+
+The design had passed successive external reviews, so further pre-build prototypes would only delay the build. Approving the design as the build basis, while keeping publication a separate decision, lets building start without treating unproven guarantees as proven: those are proven on the library code at the gates of the build plan.
 
 ---
 

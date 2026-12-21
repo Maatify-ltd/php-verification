@@ -7,7 +7,7 @@
 - **Decision Authority / Deciders:** Owner (after Lead acceptance R3)
 - **Scope / Concern:** Redis integration packaging (D17 clause 8)
 - **Canonical Contract / Current Owner:** [`docs/design.md`](../design.md) §3.2; [`docs/build-plan.md`](../build-plan.md) P7C
-- **Supersedes:** None (adds clause (8) to D17; clauses (1)–(7) and D10 are unchanged)
+- **Supersedes:** None. It amends the baseline recorded by `DEC-002` by adding clause (8) to D17 (packaging); clauses (1)–(7) of D17 and D10 are unchanged and stay governed by `DEC-002`.
 - **Superseded By:** None
 
 ---
@@ -45,6 +45,12 @@ The Owner's approval was recorded on issue #1 on 2026-12-19 (comment 7866949624)
 
 - The Redis cache and throttle adapters ship in the same package as a dormant optional layer; activation stays the consumer's decision (D17(6)). `composer.json` gains `suggest` entries only; `require` is unchanged.
 - This decision approves the design only. Implementation (stage P7C) is a separate authorized task after these documents are accepted and merged.
+
+---
+
+## Rationale
+
+Shipping the Redis adapters in the same package keeps one verified implementation and one release unit instead of a separate package or per-consumer copies, while dormancy and the `suggest`-only dependency keep the database as the single source of truth and keep Redis the consumer's choice. The Owner's anti-complexity condition limits the layer to one port, two adapters and thin bridges.
 
 ---
 
