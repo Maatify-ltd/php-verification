@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 // M1 feasibility experiments against a real MariaDB. Not production code.
@@ -59,7 +60,8 @@ function tryExec(PDO $c, string $sql): array
 
 // (a1) release blocked while consumer tx is open after finalize
 reset_rows($admin);
-$C = conn(); $L = conn(1);
+$C = conn();
+$L = conn(1);
 $C->beginTransaction();
 $fin = $C->exec(FINALIZE);
 [$k, $v, $dt] = tryExec($L, RELEASE);
@@ -72,7 +74,9 @@ try {
 } catch (PDOException $e) {
     rec('a1n', 'SELECT .. FOR UPDATE NOWAIT refuses immediately (no wait)', true, 'code ' . $e->errorInfo[1]);
 }
-if ($L->inTransaction()) $L->rollBack();
+if ($L->inTransaction()) {
+    $L->rollBack();
+}
 
 // (a2) consumer commits -> release matches 0 rows
 $C->commit();
@@ -81,14 +85,18 @@ rec('a2', 'after consumer COMMIT release affects 0 rows, state=consumed', $k ===
 
 // (a3) consumer rolls back -> release succeeds
 reset_rows($admin);
-$C = conn(); $L = conn(1);
-$C->beginTransaction(); $C->exec(FINALIZE); $C->rollBack();
+$C = conn();
+$L = conn(1);
+$C->beginTransaction();
+$C->exec(FINALIZE);
+$C->rollBack();
 [$k, $v] = tryExec($L, RELEASE);
 rec('a3', 'after consumer ROLLBACK release restores active (1 row)', $k === 'ok' && $v === 1 && state($admin) === 'active', "release=$k/$v state=" . state($admin));
 
 // (a4) release BEFORE finalize: consumer finalize then fails (0 rows) -> double consume impossible
 reset_rows($admin);
-$C = conn(); $L = conn(1);
+$C = conn();
+$L = conn(1);
 $C->beginTransaction();   // consumer started, has not finalized yet
 [$k, $v] = tryExec($L, RELEASE);   // library releases (consumer claimed abort)
 $fin = $C->exec(FINALIZE);          // late finalize must fail
@@ -98,7 +106,9 @@ rec('a4', 'late finalize after release affects 0 rows (token/state guard)', $v =
 // (e) clock: finalize after consume_until
 reset_rows($admin, 'consuming', '2000-01-01 00:00:00');
 $C = conn();
-$C->beginTransaction(); $fin = $C->exec(FINALIZE); $C->rollBack();
+$C->beginTransaction();
+$fin = $C->exec(FINALIZE);
+$C->rollBack();
 rec('e1', 'finalize after consume_until affects 0 rows', $fin === 0 && state($admin) === 'consuming', "finalize=$fin");
 [$k, $v] = tryExec(conn(1), RELEASE);
 rec('e2', 'release after consume_until affects 0 rows (no resurrection)', $v === 0, "release=$k/$v");
@@ -108,8 +118,10 @@ rec('e3', 'expired unconfirmed reservation moved to terminal, not active', state
 
 // (c/ambiguous) killed connection mid-transaction: server rolls back; client cannot know.
 reset_rows($admin);
-$C = conn(); $L = conn(1);
-$C->beginTransaction(); $C->exec(FINALIZE);
+$C = conn();
+$L = conn(1);
+$C->beginTransaction();
+$C->exec(FINALIZE);
 $cid = (int) $C->query('SELECT CONNECTION_ID()')->fetchColumn();
 $admin->exec("KILL CONNECTION $cid");
 usleep(300000);
@@ -140,28 +152,37 @@ rec('d1', 'two concurrent finalizes: exactly one wins', $f1 === 1 && $child === 
 // (d) invalidate vs finalize
 reset_rows($admin);
 $INV = "UPDATE flows SET state='invalidated' WHERE flow_id='F1' AND state IN ('open','active','consuming')";
-$C = conn(); $L = conn(1);
+$C = conn();
+$L = conn(1);
 $L->exec($INV);
-$C->beginTransaction(); $fin = $C->exec(FINALIZE); $C->rollBack();
+$C->beginTransaction();
+$fin = $C->exec(FINALIZE);
+$C->rollBack();
 rec('d2', 'invalidate then finalize: finalize 0 rows, never re-activated', $fin === 0 && state($admin) === 'invalidated', "finalize=$fin state=" . state($admin));
 reset_rows($admin);
-$C = conn(); $L = conn(1);
-$C->beginTransaction(); $C->exec(FINALIZE);
+$C = conn();
+$L = conn(1);
+$C->beginTransaction();
+$C->exec(FINALIZE);
 [$k, $v] = tryExec($L, $INV);
 $C->commit();
 rec('d3', 'invalidate while consumer holds finalized row: blocks (1205); after commit state stays consumed', $k === 'err' && $v === '1205' && state($admin) === 'consumed', "invalidate=$k/$v state=" . state($admin));
 
 // (f) failure writes independent of consumer rollback (different row = scope) ; self-wait if scope locked
 reset_rows($admin);
-$C = conn(); $L = conn(1);
-$C->beginTransaction(); $C->exec(FINALIZE);
+$C = conn();
+$L = conn(1);
+$C->beginTransaction();
+$C->exec(FINALIZE);
 [$k, $v] = tryExec($L, "UPDATE scopes SET failure_count = failure_count + 1 WHERE scope_id='S1'");
 $C->rollBack();
 $fc = (int) $admin->query("SELECT failure_count FROM scopes WHERE scope_id='S1'")->fetchColumn();
 rec('f1', 'failure_count write on scope row commits independently and survives consumer ROLLBACK', $k === 'ok' && $fc === 4, "write=$k/$v failure_count=$fc");
 reset_rows($admin);
-$C = conn(); $L = conn(1);
-$C->beginTransaction(); $C->query("SELECT * FROM scopes WHERE scope_id='S1' FOR UPDATE")->fetchAll();
+$C = conn();
+$L = conn(1);
+$C->beginTransaction();
+$C->query("SELECT * FROM scopes WHERE scope_id='S1' FOR UPDATE")->fetchAll();
 [$k, $v] = tryExec($L, "UPDATE scopes SET failure_count = failure_count + 1 WHERE scope_id='S1'");
 $C->rollBack();
 rec('f2', 'confirms hazard: if consumer tx locked the scope row, independent failure write blocks (1205) => M1 must not lock scope in consumer tx', $k === 'err' && $v === '1205', "write=$k/$v");
@@ -169,11 +190,16 @@ rec('f2', 'confirms hazard: if consumer tx locked the scope row, independent fai
 // budget reset inside finalize reverts with rollback
 reset_rows($admin);
 $C = conn();
-$C->beginTransaction(); $C->exec(FINALIZE); $C->exec("UPDATE scopes SET failure_count = 0 WHERE scope_id='S1'");
+$C->beginTransaction();
+$C->exec(FINALIZE);
+$C->exec("UPDATE scopes SET failure_count = 0 WHERE scope_id='S1'");
 $C->rollBack();
 $fc = (int) $admin->query("SELECT failure_count FROM scopes WHERE scope_id='S1'")->fetchColumn();
 rec('g1', 'budget reset inside finalize reverts on rollback (counter back to 3)', $fc === 3, "failure_count=$fc");
-$C->beginTransaction(); $C->exec(FINALIZE); $C->exec("UPDATE scopes SET failure_count = 0 WHERE scope_id='S1'"); $C->commit();
+$C->beginTransaction();
+$C->exec(FINALIZE);
+$C->exec("UPDATE scopes SET failure_count = 0 WHERE scope_id='S1'");
+$C->commit();
 $fc = (int) $admin->query("SELECT failure_count FROM scopes WHERE scope_id='S1'")->fetchColumn();
 rec('g2', 'budget reset persists on commit', $fc === 0 && state($admin) === 'consumed', "failure_count=$fc");
 
@@ -183,7 +209,7 @@ $H = conn();
 try {
     $H->beginTransaction();
     $att = new PdoOneShotTransactionAttempt();
-    $res = $att->run($H, static fn () => $H->exec(FINALIZE));
+    $res = $att->run($H, static fn() => $H->exec(FINALIZE));
     $s = $att->settlement();
     $own = $s?->ownership->name ?? 'null';
     $op = $s?->operationOutcome->name ?? 'null';
@@ -197,6 +223,6 @@ try {
     rec('b1', 'PdoOneShotTransactionAttempt host savepoint path', false, get_class($e) . ': ' . substr($e->getMessage(), 0, 160));
 }
 
-$fail = array_filter($results, static fn ($r) => $r[2] === 'FAIL');
+$fail = array_filter($results, static fn($r) => $r[2] === 'FAIL');
 printf("\nTOTAL %d, FAIL %d\n", count($results), count($fail));
 file_put_contents(__DIR__ . '/results/exp1.json', json_encode($results, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));

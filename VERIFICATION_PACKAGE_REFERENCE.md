@@ -4,7 +4,7 @@
 
 ## Scope
 
-A reusable PHP library for one-time verification flows built on a generic actor model `(actor_type, actor_id)`. It is a standalone Composer package and has no Host dependency. The approved design baseline is [`docs/design.md`](docs/design.md); it is a design record and not an API reference. This document is the authority for the declared contract.
+A reusable PHP library for one-time verification flows built on a generic actor model `(actor_type, actor_id)`. It is a standalone Composer package and has no Host dependency. The approved design baseline is [`docs/design.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/design.md); it is a design record and not an API reference. This document is the authority for the declared contract.
 
 ## Contract status
 
@@ -50,7 +50,7 @@ A verification flow is the unit managed for one scope `(actor type, actor id, pu
 | `invalidateAllFor(ActorKey, ?VerificationPurpose, TransactionOwnership)` | `InvalidationReport` (flows invalidated, cache cleanup status) | `Library` (default) or `Consumer` | P4 |
 | `eraseActor(ActorKey)` | `ErasureReport` | `Library` only | P4 |
 
-The full semantics (failure model, charging rules, neutrality, ownership) are in the DocBlocks of the interface; the design in [`docs/design.md`](docs/design.md) §3 is the rationale.
+The full semantics (failure model, charging rules, neutrality, ownership) are in the DocBlocks of the interface; the design in [`docs/design.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/design.md) §3 is the rationale.
 
 ### Value types
 
@@ -141,7 +141,7 @@ Nothing requires a cache: without one every `inspect` reads the database. The ca
 
 ## The optional Redis layer
 
-Nothing requires Redis, and nothing in the core knows it exists. The layer is a set of classes under `Maatify\Verification\Redis\` that an application opts into; `composer.json` carries it only as `suggest` (`ext-redis` or `predis/predis`), so installing the package adds no Redis client and loading the core never asks for one. Redis is never a source of truth: every verification decision (the code check, the cooldown ladder, the floor and the guess budget) stays in MariaDB. What Redis adds is display caching and an earlier issuance refusal; the refusals of the Redis throttle are Redis's own decisions, so a flush or restart loses its counts (a weaker limit there, never a stricter one) and the cached views, nothing else.
+Nothing requires Redis, and nothing in the core knows it exists. The layer is a set of classes under `Maatify\Verification\Redis\` that an application opts into; `composer.json` carries it only as `suggest` (`ext-redis` or `predis/predis`), so installing the package adds no Redis client and loading the core never asks for one. The repository's own `require-dev` lists both `predis/predis` and `ext-redis` (pinned to 6.3.0 in CI) so that both bridges are verified; that is a development requirement of this repository and does not make either a requirement of a consumer. Redis is never a source of truth: every verification decision (the code check, the cooldown ladder, the floor and the guess budget) stays in MariaDB. What Redis adds is display caching and an earlier issuance refusal; the refusals of the Redis throttle are Redis's own decisions, so a flush or restart loses its counts (a weaker limit there, never a stricter one) and the cached views, nothing else.
 
 - **What ships.** `ScriptClientInterface` (one method, `eval(string $script, list<string> $keys, list<string|int> $arguments): int|string|list<mixed>|null`), the two adapters `RedisReadCache` (a `VerificationReadCacheInterface`) and `RedisIssuanceThrottle` (an `ErasableIssuanceThrottleInterface`), and two thin bridges, `Client\PhpRedisScriptClient` (`\Redis` from `ext-redis`) and `Client\PredisScriptClient` (`Predis\ClientInterface`). Wiring is the existing optional constructor arguments `cache` and `throttle`; a bridge is built from a client object you create, so the application owns the connection, AUTH, TLS, the database and reconnection.
 - **Prefix and history (mandatory).** Each adapter takes a non-empty `prefix` and a `history` array with no default (omitting the PHP argument is an `ArgumentCountError`; a malformed value is a `LogicException`): `['complete' => bool, 'retired' => list<['prefix' => string, 'purposes' => list<string>, 'maxTtlSeconds' => int]>]`. It declares every earlier prefix and purpose this deployment ever wrote under. A malformed declaration throws `LogicException` at construction. Erasure covers (current and retired prefixes) x (registry purposes, declared purposes and the purposes found in the actor's index), deletes and verifies inside one script, and reports success only when the script confirms every key is gone **and** `complete` is `true`; otherwise `invalidateActor` and `eraseActor` fail (reported as `Failed`, never `Erased`). Rotating a prefix (after a restore, a rollback or a flush of unknown scope) means moving the old prefix into `retired`.

@@ -37,3 +37,10 @@ Staged build. The public contract is declared, the schema DDL is verified on Mar
 - Test stability: the Redis full-server test no longer depends on a 1000-byte margin, throttle and cache timing tests have wide margins and measure from the right instant, lock-wait tests wait for the child to reach its lock request, and a leaked open transaction fails the test that left it.
 - Mutation survivors M11 (the phpredis bridge running a script twice) and M12 (a lost `SKIP LOCKED`, per statement) are now killed by direct tests.
 - Documented: the CI tool installation policy and the procedure for approving a new PHP 8.6 patch (`CONTRIBUTING.md`).
+
+### Packaging
+
+- `composer.json`: one-sentence description that matches what ships, canonical key order, ordered keywords, `support.security`, `ext-redis` as a development requirement (pinned to 6.3.0 in CI), and a bounded `process-timeout` (900 s, documented).
+- Dependency floors lowered to what a full `--prefer-lowest` run proves: `maatify/php-persistence ^1.1` (1.0.0 needs PHP 8.4.27 and cannot resolve on the 8.4.0 platform) and `maatify/exceptions ^1.0`.
+- The distributed archive no longer ships the CI workflows, the design and build-plan documents, the experiment evidence, the tests that govern the excluded assets or the tooling that reads them (the PHP floor guard and the workflow linter, whose `verify:php-floor` and `lint:workflows` Composer aliases are removed; CI and `CONTRIBUTING.md` call the scripts directly). `composer verify:archive` builds the archive, checks its content and that no shipped command or script depends on an excluded asset, then runs the static gate and the Unit suite inside it (it was 1 error and 28 failures before).
+- The formatter now covers every PHP file (the experiment scripts), with the one pinned governance helper as the documented exemption.
