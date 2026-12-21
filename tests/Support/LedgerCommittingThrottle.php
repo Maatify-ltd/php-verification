@@ -9,6 +9,7 @@ use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Repository\Pdo\FlowRepository;
 use Maatify\Verification\Repository\Pdo\ScopeRepository;
+use Maatify\Verification\Repository\Pdo\Timestamp;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\Adapter\Pdo\TableBackedIssuanceThrottle;
 use Maatify\Verification\ValueObject\ActorKey;
@@ -48,7 +49,7 @@ final readonly class LedgerCommittingThrottle implements IssuanceThrottleInterfa
         try {
             $scope = $this->scopes->lock(new ActorKey($actorType, $actorId), $purpose, $now);
             $this->throttle->assertAllowedAt($actorType, $actorId, $purpose, $now);
-            $flowId = $this->flows->insertOpen($scope->id, $now, $now->modify('+' . $policy->ttlSeconds . ' seconds'), $policy->maxAttempts);
+            $flowId = $this->flows->insertOpen($scope->id, $now, Timestamp::shifted($now, $policy->ttlSeconds), $policy->maxAttempts);
             $this->flows->end($flowId, [FlowStateEnum::Open], FlowStateEnum::Superseded, $now);
             $this->pdo->commit();
         } catch (Throwable $exception) {

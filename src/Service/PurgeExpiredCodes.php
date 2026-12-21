@@ -34,10 +34,12 @@ use Throwable;
  *    end becomes `consume_unconfirmed`, per scope under that scope's lock. A scope another transaction holds is
  *    skipped, never waited for, and left for the next run.
  * 2. Ended flows created before `now - retention` are deleted with their stored codes, by primary key, in batches
- *    that lock rows with `SKIP LOCKED`. A `consumed` flow whose budget reset is still pending (its `budget_mark`
- *    is above the scope's `failure_base`) is kept. A live flow is never deleted, a reserved one is never touched
- *    before its end, and a row locked by a consumer is skipped.
- * 3. A scope row is deleted only when no ledger row refers to it and its guess-budget window is over.
+ *    that lock the ledger rows and then their code rows with `SKIP LOCKED`, without the scope lock. A `consumed`
+ *    flow whose budget reset is still pending (its `budget_mark` is above the scope's `failure_base`) is kept. A
+ *    live flow is never deleted, a reserved one is never touched before its end, and a row locked by a consumer
+ *    is skipped.
+ * 3. A scope row is deleted only when no ledger row refers to it and its guess-budget window is over, under its
+ *    own lock taken with `SKIP LOCKED`.
  *
  * The retention must cover the longest counting window of the registered policies (cooldown, guess budget and
  * issuance limits), because those counters read the ledger; a shorter one is refused and nothing is deleted. A

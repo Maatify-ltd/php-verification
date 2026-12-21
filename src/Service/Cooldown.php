@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\DTO\LedgerEntryDTO;
 use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\Repository\Pdo\Timestamp;
 
 /**
  * The resend cooldown: the escalating ladder plus the floor (design 3.6), computed from the ledger alone.
@@ -43,7 +44,7 @@ final class Cooldown
         }
 
         $last = $entries[array_key_last($entries)];
-        $until = $last->createdAt->modify('+' . $policy->cooldownFloorSeconds() . ' seconds');
+        $until = Timestamp::shifted($last->createdAt, $policy->cooldownFloorSeconds());
 
         $skippable = $policy->maxReleasesPerWindow;
         $counted = [];
@@ -61,7 +62,7 @@ final class Cooldown
         if ($counted !== []) {
             $schedule = $policy->resendCooldownSchedule;
             $wait = $schedule[min(count($counted), count($schedule)) - 1];
-            $ladderUntil = $counted[array_key_last($counted)]->createdAt->modify('+' . $wait . ' seconds');
+            $ladderUntil = Timestamp::shifted($counted[array_key_last($counted)]->createdAt, $wait);
 
             if ($ladderUntil > $until) {
                 $until = $ladderUntil;
@@ -73,6 +74,9 @@ final class Cooldown
 
     /**
      * Whole seconds from `$now` until `$until`, rounded up; `0` when it has passed or there is nothing to wait for.
+     *
+     * Counted in integer microseconds, so a remainder of a single microsecond still rounds up at any date of the
+     * storable range (a float of the timestamp has too few digits for that), whatever the two timezones.
      */
     public static function secondsUntil(?DateTimeImmutable $until, DateTimeImmutable $now): int
     {
@@ -80,8 +84,8 @@ final class Cooldown
             return 0;
         }
 
-        $difference = ((float) $until->format('U.u')) - ((float) $now->format('U.u'));
+        $microseconds = ($until->getTimestamp() - $now->getTimestamp()) * 1_000_000 + ((int) $until->format('u') - (int) $now->format('u'));
 
-        return max(1, (int) ceil($difference));
+        return intdiv($microseconds + 999_999, 1_000_000);
     }
 }

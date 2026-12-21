@@ -111,6 +111,58 @@ final class StorageFormatTest extends TestCase
         self::assertSame('9999-12-31 23:59:59.999999', Timestamp::toStorage(Timestamp::after($latest, 2)), 'The greatest storable instant beyond it.');
     }
 
+    public function testWindowStartUsesElapsedSecondsAcrossTheCairoClockChange(): void
+    {
+        $utc = new DateTimeImmutable('2026-04-23 22:15:00.250000', new DateTimeZone('UTC'));
+        $local = $utc->setTimezone(new DateTimeZone('Africa/Cairo'));
+
+        foreach ([$utc, $local] as $now) {
+            $start = Timestamp::windowStart($now, 1800);
+            self::assertNotNull($start);
+            self::assertSame('2026-04-23 21:45:00.250000', Timestamp::toStorage($start), $now->getTimezone()->getName());
+        }
+    }
+
+    /**
+     * One instant, shown in UTC and in zones with a clock change, on the day the clock moves forward, the day it
+     * moves back, and a control day without a change: every bound is the same instant, exactly the elapsed seconds
+     * away, and keeps the caller's timezone.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function clockChanges(): iterable
+    {
+        yield 'Cairo forward' => ['2026-04-23 22:15:00.250000', 'Africa/Cairo'];
+        yield 'Cairo back' => ['2026-10-29 20:59:45.250000', 'Africa/Cairo'];
+        yield 'Cairo control' => ['2026-04-22 22:15:00.250000', 'Africa/Cairo'];
+        yield 'New York forward' => ['2026-03-08 07:15:00.250000', 'America/New_York'];
+        yield 'New York back' => ['2026-11-01 05:59:45.250000', 'America/New_York'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('clockChanges')]
+    public function testEveryBoundIsElapsedTimeWhateverTheCallersTimezone(string $utc, string $zone): void
+    {
+        $instant = new DateTimeImmutable($utc, new DateTimeZone('UTC'));
+        $local = $instant->setTimezone(new DateTimeZone($zone));
+        $elapsed = static fn(DateTimeImmutable $to): float => (float) $to->format('U.u') - (float) $instant->format('U.u');
+
+        foreach ([120, 1800, 3600, 3630, 86400] as $seconds) {
+            foreach ([
+                'windowStart' => [Timestamp::windowStart($instant, $seconds), Timestamp::windowStart($local, $seconds), -$seconds],
+                'before' => [Timestamp::before($instant, $seconds), Timestamp::before($local, $seconds), -$seconds],
+                'after' => [Timestamp::after($instant, $seconds), Timestamp::after($local, $seconds), $seconds],
+            ] as $bound => [$fromUtc, $fromLocal, $expected]) {
+                self::assertNotNull($fromUtc);
+                self::assertNotNull($fromLocal);
+                $label = $bound . ' ' . $seconds . ' s in ' . $zone;
+                self::assertSame(Timestamp::toStorage($fromUtc), Timestamp::toStorage($fromLocal), $label . ': one instant, one bound.');
+                self::assertSame((float) $expected, $elapsed($fromLocal), $label . ': exactly the elapsed seconds.');
+                self::assertSame('250000', $fromLocal->format('u'), $label);
+                self::assertSame($zone, $fromLocal->getTimezone()->getName(), $label . ': the caller keeps its timezone.');
+            }
+        }
+    }
+
     public function testTheClampKeepsTheCallersTimezone(): void
     {
         $riyadh = new DateTimeImmutable('2026-06-01 13:00:00', new DateTimeZone('Asia/Riyadh'));
