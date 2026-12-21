@@ -111,6 +111,18 @@ final class StorageFormatTest extends TestCase
         self::assertSame('9999-12-31 23:59:59.999999', Timestamp::toStorage(Timestamp::after($latest, 2)), 'The greatest storable instant beyond it.');
     }
 
+    public function testWindowStartUsesElapsedSecondsAcrossTheCairoClockChange(): void
+    {
+        $utc = new DateTimeImmutable('2026-04-23 22:15:00.250000', new DateTimeZone('UTC'));
+        $local = $utc->setTimezone(new DateTimeZone('Africa/Cairo'));
+
+        foreach ([$utc, $local] as $now) {
+            $start = Timestamp::windowStart($now, 1800);
+            self::assertNotNull($start);
+            self::assertSame('2026-04-23 21:45:00.250000', Timestamp::toStorage($start), $now->getTimezone()->getName());
+        }
+    }
+
     public function testTheClampKeepsTheCallersTimezone(): void
     {
         $riyadh = new DateTimeImmutable('2026-06-01 13:00:00', new DateTimeZone('Asia/Riyadh'));
