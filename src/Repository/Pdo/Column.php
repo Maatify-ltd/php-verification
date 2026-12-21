@@ -74,17 +74,28 @@ final class Column
     /** @param array<string, mixed> $row */
     public static function int(#[SensitiveParameter] array $row, string $name): int
     {
-        $value = self::value($row, $name);
+        return self::exactInt(self::value($row, $name)) ?? throw self::fault($name);
+    }
 
+    /**
+     * A non-negative integer the database returned, as an `int`, or `null` when it is not one or does not fit.
+     *
+     * Every integer column of the schema is unsigned, so a negative value is refused whether the driver returns it
+     * as an `int` or as a string; `0` and `PHP_INT_MAX` are kept. Drivers may return integers as strings. A cast would turn an unsigned value above `PHP_INT_MAX` into
+     * `PHP_INT_MAX` itself, so one stored id would stand for another; only a string that converts back to itself
+     * is accepted.
+     */
+    public static function exactInt(mixed $value): ?int
+    {
         if (is_int($value)) {
-            return $value;
+            return $value >= 0 ? $value : null;
         }
 
         if (is_string($value) && preg_match('/\A(?:0|[1-9]\d{0,18})\z/', $value) === 1 && (string) (int) $value === $value) {
             return (int) $value;
         }
 
-        throw self::fault($name);
+        return null;
     }
 
     /** @param array<string, mixed> $row */

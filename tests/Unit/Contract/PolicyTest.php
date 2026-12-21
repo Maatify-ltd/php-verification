@@ -111,6 +111,8 @@ final class PolicyTest extends TestCase
     public function testBudgetAndAttemptRules(): void
     {
         $this->assertRefused(['maxAttempts' => 0]);
+        $this->assertRefused(['maxAttempts' => 65536, 'verificationFailureBudget' => 65536]);
+        self::assertSame(65535, self::policy(['maxAttempts' => 65535, 'verificationFailureBudget' => 65535])->maxAttempts, 'The largest stored attempt limit.');
         $this->assertRefused(['maxAttempts' => 5, 'verificationFailureBudget' => 4]);
         $this->assertRefused(['failureBudgetWindowSeconds' => 0]);
         $this->assertRefused(['failureBudgetWindowSeconds' => 86401]);

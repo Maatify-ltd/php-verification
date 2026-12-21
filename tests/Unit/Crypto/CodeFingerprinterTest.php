@@ -161,11 +161,16 @@ final class CodeFingerprinterTest extends TestCase
 
     public function testAnInvalidCurrentVersionIsRefused(): void
     {
-        try {
-            (new CodeFingerprinter(new StaticKeys([1 => str_repeat('k', 32)], 0)))->currentKeyVersion();
-            self::fail('An invalid current version must be refused.');
-        } catch (VerificationKeyUnavailableException $exception) {
-            self::assertFalse($exception->isRetryable());
+        foreach ([0, -1, 65536, PHP_INT_MAX] as $version) {
+            try {
+                (new CodeFingerprinter(new StaticKeys([$version => str_repeat('k', 32)], $version)))->currentKeyVersion();
+                self::fail('An invalid current version must be refused: ' . $version);
+            } catch (VerificationKeyUnavailableException $exception) {
+                self::assertFalse($exception->isRetryable(), 'A configuration fault, not a temporary one: ' . $version);
+                self::assertStringNotContainsString('kkkk', $exception->getMessage());
+            }
         }
+
+        self::assertSame(65535, (new CodeFingerprinter(new StaticKeys([65535 => str_repeat('k', 32)], 65535)))->currentKeyVersion(), 'The largest stored version.');
     }
 }

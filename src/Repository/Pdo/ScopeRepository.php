@@ -65,7 +65,7 @@ final readonly class ScopeRepository
         $ids = [];
 
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new VerificationInternalException('The scopes table returned an unexpected id.');
+            $ids[] = Column::exactInt($id) ?? throw new VerificationInternalException('The scopes table returned an unexpected id.');
         }
 
         return $ids;
@@ -105,7 +105,7 @@ final readonly class ScopeRepository
         $ids = [];
 
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new VerificationInternalException('The scopes table returned an unexpected id.');
+            $ids[] = Column::exactInt($id) ?? throw new VerificationInternalException('The scopes table returned an unexpected id.');
         }
 
         return $ids;

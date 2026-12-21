@@ -9,10 +9,57 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Maatify\Verification\Repository\Pdo\Column;
 use Maatify\Verification\Repository\Pdo\Timestamp;
+use Maatify\Verification\Repository\Pdo\ScopeRepository;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use PDO;
+use PDOStatement;
 use PHPUnit\Framework\TestCase;
 
 final class StorageFormatTest extends TestCase
 {
+    public function testScopeIdsOutsideTheIntegerRangeAreRejectedInsteadOfAliasingAnotherScope(): void
+    {
+        $statement = $this->createStub(PDOStatement::class);
+        $statement->method('execute')->willReturn(true);
+        $statement->method('fetchAll')->willReturn(['9223372036854775807'], ['9223372036854775808']);
+
+        $pdo = $this->createStub(PDO::class);
+        $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
+        $pdo->method('prepare')->willReturn($statement);
+        $scopes = new ScopeRepository($pdo);
+        $type = new ActorType('user');
+
+        self::assertSame([PHP_INT_MAX], $scopes->idsOf(new ActorKey($type, 'first')));
+
+        $this->expectException(VerificationInternalException::class);
+        $scopes->idsOf(new ActorKey($type, 'second'));
+    }
+
+    public function testAnIdIsConvertedExactlyOrNotAtAll(): void
+    {
+        self::assertSame(0, Column::exactInt('0'));
+        self::assertSame(200, Column::exactInt('200'));
+        self::assertSame(200, Column::exactInt(200));
+        self::assertSame(PHP_INT_MAX, Column::exactInt('9223372036854775807'), 'The greatest int is kept.');
+        self::assertSame(PHP_INT_MAX, Column::exactInt(PHP_INT_MAX));
+        self::assertSame(0, Column::exactInt(0));
+
+        foreach ([-1, PHP_INT_MIN] as $value) {
+            self::assertNull(Column::exactInt($value), 'A negative int is refused like a negative string: ' . $value);
+        }
+
+        self::assertTrue(self::faults(static fn() => Column::int(['n' => -1], 'n')), 'Column::int refuses it as a storage fault.');
+
+        foreach (['9223372036854775808', '18446744073709551615', '99999999999999999999', '007', '-1', '1.0', ' 1', '', '1e3'] as $value) {
+            self::assertNull(Column::exactInt($value), 'Never another id: ' . $value);
+        }
+
+        foreach ([null, false, 1.0, []] as $value) {
+            self::assertNull(Column::exactInt($value));
+        }
+    }
+
     public function testTimestampsAreWrittenAsUtcWithMicrosecondsAndReadBackAsUtc(): void
     {
         $local = new DateTimeImmutable('2026-05-06 12:00:00.250000', new DateTimeZone('Asia/Riyadh'));
