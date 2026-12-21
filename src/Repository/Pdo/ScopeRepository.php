@@ -52,6 +52,8 @@ final readonly class ScopeRepository
      * The ids of every scope of the actor, whatever the purpose, in the fixed order of their ids. Plain read.
      *
      * @return list<int>
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
     public function idsOf(ActorKey $actor): array
     {
@@ -87,6 +89,8 @@ final readonly class ScopeRepository
      * window that started before `$windowStartedBefore`.
      *
      * @return list<int>
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
     public function lockPurgeable(DateTimeImmutable $windowStartedBefore, int $limit): array
     {
@@ -202,7 +206,7 @@ final readonly class ScopeRepository
         return $statement->rowCount() === 1;
     }
 
-    /** @param array<mixed>|null $row */
+    /** @param array<string, mixed>|null $row */
     private function hydrate(#[SensitiveParameter] ?array $row): ?ScopeRowDTO
     {
         if ($row === null) {

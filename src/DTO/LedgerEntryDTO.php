@@ -9,7 +9,8 @@ use DateTimeImmutable;
 use Maatify\Verification\Enum\FlowStateEnum;
 
 /**
- * What the cooldown ladder needs of one ledger row: when the flow was created and how it stands.
+ * What the cooldown ladder and the throttle windows need of one ledger row: its id, when the flow was created
+ * (UTC) and the state it stands in. It carries no secret.
  *
  * @internal
  */

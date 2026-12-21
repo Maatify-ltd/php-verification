@@ -8,7 +8,10 @@ use JsonSerializable;
 use DateTimeImmutable;
 
 /**
- * One `verification_scopes` row.
+ * One `verification_scopes` row: the lock row and the guess-budget counters of one `(actor type, actor id,
+ * purpose)`. The effective failure count is `failureTotal - failureBase`; `failureWindowStartedAt` is `null` until a
+ * failure opens the window. `actorId` identifies a person and is not part of the JSON, which shows `id`,
+ * `actorType`, `purpose`, `latestFlowId` and `createdAt`.
  *
  * @internal
  */

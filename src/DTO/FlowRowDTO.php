@@ -9,7 +9,13 @@ use DateTimeImmutable;
 use Maatify\Verification\Enum\FlowStateEnum;
 
 /**
- * One `verification_issuance_ledger` row.
+ * One `verification_issuance_ledger` row (one per flow), as the repositories read it.
+ *
+ * Fields map to columns by snake_case (`scopeId` is `scope_id`). `consumeToken` is the reservation proof and a
+ * secret: it never leaves this object in JSON, `var_dump` or logs. `activeSlot` is 1 while the flow is live and
+ * `null` otherwise; `endedAt`, `codeId`, `consumeUntil` and `budgetMark` are `null` until the flow reaches the state
+ * that sets them (the database CHECK constraints keep the group consistent). The JSON shows every field except
+ * `consumeToken`.
  *
  * @internal
  */

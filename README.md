@@ -135,7 +135,13 @@ PHPStan level max on the resolved dependency graph, PER-CS formatting, Unit and 
 
 ## License
 
-Proprietary. See [LICENSE](LICENSE).
+This package is proprietary. Under the terms on this branch, obtain written
+authorization from Maatify Ltd. before use, subject to the exceptions in
+[LICENSE](LICENSE). Request a free written license from [support@maatify.dev](mailto:support@maatify.dev).
+Include your organization name, if applicable, and an email address for
+security advisories and critical update notices. Maatify Ltd. uses these details
+to administer licenses and send those notices. Published versions carry their
+own license file.
 
 ## Author
 

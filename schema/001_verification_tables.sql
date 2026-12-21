@@ -1,7 +1,7 @@
 -- maatify/php-verification — schema 001: the three tables of the verification library.
 --
--- Target: MariaDB 11.4 (the only engine this stage verifies; CHECK behavior on other
--- engines and versions is qualified in the qualification stage and is not claimed here).
+-- Target: MariaDB 11.4 (the only engine verified; CHECK behavior on other
+-- engines and versions is not claimed).
 -- Engine: InnoDB. Apply once, outside any consumer transaction: MySQL/MariaDB DDL commits
 -- implicitly. The package ships no migration runner; the host applies this file with its
 -- own install tooling.

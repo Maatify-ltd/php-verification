@@ -30,6 +30,9 @@ final class Timestamp
         return $instant->setTimezone(new DateTimeZone('UTC'))->format(self::FORMAT);
     }
 
+    /**
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
+     */
     public static function fromStorage(string $value): DateTimeImmutable
     {
         $instant = DateTimeImmutable::createFromFormat('!' . self::FORMAT, $value, new DateTimeZone('UTC'));
