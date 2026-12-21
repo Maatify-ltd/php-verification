@@ -9,6 +9,7 @@ use Maatify\Verification\Exception\InvalidValueException;
 use DateTimeImmutable;
 use DateTimeZone;
 use JsonException;
+use stdClass;
 use Maatify\Verification\ValueObject\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
@@ -204,21 +205,25 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
     }
 
     /**
-     * The whole stored schema, strictly: exactly the keys `g` (non-empty string), `l` (list of `[flow id, UTC time,
-     * attempts]`), `x` (bool) and `n` (null or UTC time), every time in the exact format `encode` writes (so an
-     * invalid calendar date that a parser would normalize is refused). A valid entry of another generation is a miss
+     * The whole stored schema, strictly: a JSON object with exactly the keys `g` (non-empty string), `l` (a JSON
+     * array of `[flow id, UTC time, attempts]` arrays), `x` (bool) and `n` (null or UTC time), every time in the
+     * exact format `encode` writes (so an invalid calendar date that a parser would normalize is refused). The JSON
+     * is decoded to objects, so a JSON object is never taken for an array: `{}` is not the empty list `[]`, and a
+     * row or a list written as an object with numeric keys is refused. A valid entry of another generation is a miss
      * (`null`, decided after the payload is validated); anything that is not exactly what `encode` writes is corrupt.
      */
     private static function decode(string $raw, string $generation): ?FlowViewDTO
     {
         try {
-            $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+            $object = json_decode($raw, false, 8, JSON_THROW_ON_ERROR);
         } catch (JsonException $exception) {
             throw VerificationInfrastructureException::permanent(self::CORRUPT, previous: $exception);
         }
 
+        $data = $object instanceof stdClass ? get_object_vars($object) : null;
+
         if (
-            !is_array($data)
+            $data === null
             || array_keys($data) !== ['g', 'l', 'x', 'n']
             || !is_string($data['g']) || $data['g'] === ''
             || !is_array($data['l']) || !array_is_list($data['l'])
@@ -251,9 +256,17 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         }
     }
 
-    /** A UTC time in exactly the format `encode` writes; a string that only parses after normalization is refused. */
+    /**
+     * A UTC time in exactly the format `encode` writes; a string that only parses after normalization is refused.
+     * The shape is checked before parsing, so a text the parser itself rejects (a null byte raises a `ValueError`)
+     * is reported as a corrupt entry like any other.
+     */
     private static function time(string $text): DateTimeImmutable
     {
+        if (preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\z/', $text) !== 1) {
+            throw VerificationInfrastructureException::permanent(self::CORRUPT);
+        }
+
         $time = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s.u', $text, new DateTimeZone('UTC'));
 
         if ($time === false || $time->format('Y-m-d\TH:i:s.u') !== $text) {

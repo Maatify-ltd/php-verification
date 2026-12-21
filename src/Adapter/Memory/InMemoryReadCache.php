@@ -22,6 +22,10 @@ use Maatify\Verification\ValueObject\VerificationPurpose;
  * are tracked a read forgets those of actors that hold no live entry. Forgetting a generation is always safe:
  * generations never repeat, so a token observed before it can never match the next one; the only cost is that a
  * `put` still holding such a token is refused and the next read stores normally.
+ *
+ * Every method reads the clock first and then checks and changes its state with no call out in between. The clock is
+ * the one collaborator, and one that yields (a fiber, an event loop) could otherwise let an invalidation or another
+ * `put` run between the generation check and the write, and an old view would be stored after the invalidation.
  */
 final class InMemoryReadCache implements VerificationReadCacheInterface
 {
@@ -40,11 +44,12 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
 
     public function beginRead(ActorKey $actor): ReadToken
     {
+        $now = $this->clock->now()->getTimestamp();
         $key = $actor->canonical();
         $token = new ReadToken($actor, $this->generationOf($key));
 
         if (count($this->generations) > self::PRUNE_THRESHOLD) {
-            $this->forgetIdleGenerations($key);
+            $this->forgetIdleGenerations($key, $now);
         }
 
         return $token;
@@ -52,6 +57,7 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
 
     public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowViewDTO
     {
+        $now = $this->clock->now()->getTimestamp();
         $key = $actor->canonical();
         $entry = $this->entries[$key][$purpose->value] ?? null;
 
@@ -59,7 +65,7 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
             return null;
         }
 
-        if ($entry[1] <= $this->clock->now()->getTimestamp()) {
+        if ($entry[1] <= $now) {
             unset($this->entries[$key][$purpose->value]);
 
             return null;
@@ -70,14 +76,19 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
 
     public function put(ReadToken $token, VerificationPurpose $purpose, FlowViewDTO $view, int $ttlSeconds): bool
     {
-        $key = $token->actor->canonical();
-
-        // A missing generation means the token was invalidated or forgotten: refuse, and register nothing.
-        if ($ttlSeconds < 1 || ($this->generations[$key] ?? null) !== $token->generation) {
+        if ($ttlSeconds < 1) {
             return false;
         }
 
+        // The clock is read before the generation is checked, so nothing can run between the check and the write.
         $now = $this->clock->now()->getTimestamp();
+        $key = $token->actor->canonical();
+
+        // A missing generation means the token was invalidated or forgotten: refuse, and register nothing.
+        if (($this->generations[$key] ?? null) !== $token->generation) {
+            return false;
+        }
+
         $this->sweep($now);
         $this->entries[$key][$purpose->value] = [$view, $now + $ttlSeconds];
 
@@ -112,9 +123,9 @@ final class InMemoryReadCache implements VerificationReadCacheInterface
     }
 
     /** Forgets the generation of every actor without a live entry, except the one being read. */
-    private function forgetIdleGenerations(string $keep): void
+    private function forgetIdleGenerations(string $keep, int $now): void
     {
-        $this->sweep($this->clock->now()->getTimestamp());
+        $this->sweep($now);
 
         foreach (array_keys($this->generations) as $key) {
             if ($key !== $keep && !isset($this->entries[$key])) {

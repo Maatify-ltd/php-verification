@@ -125,6 +125,84 @@ final class RedisReadCacheTest extends TestCase
         $cache->get($actor, $purpose);
     }
 
+    /**
+     * Writes `$payload` (encoded as JSON unless it is a string already) as the entry of customer 42 / email, under
+     * the current generation unless another is given.
+     *
+     * @param array<mixed>|string $payload
+     *
+     * @return array{RedisReadCache, ActorKey, VerificationPurpose}
+     */
+    private function stored(array|string $payload, ?string $generation = null): array
+    {
+        $prefix = $this->prefix();
+        $cache = Fixtures::cache($this->client, $prefix);
+        $actor = new ActorKey(new ActorType('customer'), '42');
+        $purpose = new VerificationPurpose('email_verification');
+        $current = $cache->beginRead($actor)->generation;
+        $json = is_string($payload) ? $payload : json_encode(['g' => $generation ?? $current] + $payload, JSON_THROW_ON_ERROR);
+        $this->client->command('SET', $prefix . 'e:' . $actor->canonical() . ':' . $purpose->value, $json, 'EX', 60);
+
+        return [$cache, $actor, $purpose];
+    }
+
+    /** @param array<mixed>|string $payload */
+    private function corrupt(array|string $payload, ?string $generation = null): \Maatify\Verification\Exception\VerificationInfrastructureException
+    {
+        [$cache, $actor, $purpose] = $this->stored($payload, $generation);
+
+        try {
+            $cache->get($actor, $purpose);
+        } catch (\Maatify\Verification\Exception\VerificationInfrastructureException $exception) {
+            self::assertFalse($exception->isRetryable(), 'A corrupt entry is not an outage to retry.');
+            self::assertSame('The Redis cache returned a corrupt entry.', $exception->getMessage());
+
+            return $exception;
+        }
+
+        self::fail('The entry was served instead of being reported corrupt.');
+    }
+
+    public function testANullByteInACachedFlowTimeIsACorruptEntry(): void
+    {
+        $this->corrupt(['l' => [[1, "2026-06-01T10:00:00.000000\0", 3]], 'x' => false, 'n' => null]);
+        $this->corrupt(['l' => [], 'x' => false, 'n' => "2026-06-01T10:00:00.000000\0"]);
+    }
+
+    public function testAnEntryThatIsNotJsonKeepsTheParserErrorAsItsCause(): void
+    {
+        self::assertInstanceOf(\JsonException::class, $this->corrupt('{"g":')->getPrevious());
+    }
+
+    public function testAnEmptyObjectIsNotTheEmptyListOfFlows(): void
+    {
+        $this->corrupt(['l' => new \stdClass(), 'x' => false, 'n' => null]);
+
+        [$cache, $actor, $purpose] = $this->stored(['l' => [], 'x' => false, 'n' => null]);
+        self::assertEquals(new \Maatify\Verification\DTO\FlowViewDTO([], false, null), $cache->get($actor, $purpose), 'The empty list is a valid entry.');
+    }
+
+    public function testRowsAndListsWrittenAsObjectsWithNumericKeysAreCorrupt(): void
+    {
+        $this->corrupt(['l' => [(object) ['0' => 1, '1' => '2026-06-01T10:00:00.000000', '2' => 3]], 'x' => false, 'n' => null]);
+        $this->corrupt(['l' => (object) ['0' => [1, '2026-06-01T10:00:00.000000', 3]], 'x' => false, 'n' => null]);
+        $this->corrupt('["g","l","x","n"]');
+    }
+
+    public function testAValidRowIsServedAndAnotherGenerationIsAMissOnlyWhenTheEntryIsValid(): void
+    {
+        [$cache, $actor, $purpose] = $this->stored(['l' => [[9, '2026-06-01T10:00:00.000000', 2]], 'x' => true, 'n' => null]);
+        $view = $cache->get($actor, $purpose);
+        self::assertNotNull($view);
+        self::assertSame(9, $view->liveFlows[0]->flowId->value);
+        self::assertSame(2, $view->liveFlows[0]->flowAttemptsRemaining);
+        self::assertTrue($view->exhausted);
+
+        [$cache, $actor, $purpose] = $this->stored(['l' => [[9, '2026-06-01T10:00:00.000000', 2]], 'x' => false, 'n' => null], 'another');
+        self::assertNull($cache->get($actor, $purpose), 'A valid entry of another generation is a miss.');
+        $this->corrupt(['l' => new \stdClass(), 'x' => false, 'n' => null], 'another');
+    }
+
     public function testAnEntryLifetimeIsBoundedAndTheGenerationAndIndexOutliveIt(): void
     {
         $prefix = $this->prefix();
