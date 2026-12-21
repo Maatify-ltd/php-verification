@@ -45,13 +45,13 @@ The style baseline is PER Coding Style 3.0 through PHP-CS-Fixer (`composer forma
 
 ## CI tooling installation policy
 
-The CI workflow standard (§12) allows a downloaded CI validator when the repository documents an integrity-verifiable installation policy. This repository has exactly one such download, `scripts/lint-workflows.sh` (`composer lint:workflows`):
+The CI workflow standard (§12) allows a downloaded CI validator when the repository documents an integrity-verifiable installation policy. This repository has exactly one such download, `scripts/lint-workflows.sh` (run as `scripts/lint-workflows.sh .github/workflows`; it is development tooling and is not shipped in the distributed archive):
 
 - it installs **actionlint at one pinned version** (the `version` variable of the script) from the project's GitHub release, never a floating one;
 - the archive is checked against a **pinned SHA-256 per platform** (Linux and macOS, amd64 and arm64) before anything is extracted, and the script fails if the checksum differs or the platform has no pinned build;
 - it runs in a temporary directory that is removed on exit, so nothing is installed into the repository or the host, and it never edits a workflow.
 
-It downloads on each run on purpose: the validator is small, a cache would add state that the integrity check already makes unnecessary, and the gate stays reproducible on a clean machine. To move to a newer actionlint, change `version` and all four SHA-256 values together from the release's published checksums, and run `composer lint:workflows` on Linux and macOS in the same change.
+It downloads on each run on purpose: the validator is small, a cache would add state that the integrity check already makes unnecessary, and the gate stays reproducible on a clean machine. To move to a newer actionlint, change `version` and all four SHA-256 values together from the release's published checksums, and run `scripts/lint-workflows.sh .github/workflows` on Linux and macOS in the same change.
 
 ## Approving a new PHP 8.6 patch release
 
