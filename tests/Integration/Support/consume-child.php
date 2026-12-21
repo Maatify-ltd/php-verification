@@ -10,6 +10,7 @@ namespace Maatify\Verification\Tests\Integration\Support;
 //   php consume-child.php '<json>'   with { port, flow, token, until, clock }
 
 use DateTimeImmutable;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Service\CoreVerificationService;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\ValueObject\ConsumeReservation;
@@ -41,7 +42,7 @@ $pdo = new PDO($proxied, (string) getenv('VERIFICATION_INTEGRATION_DB_USER'), (s
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
 ]);
 
-$service = new CoreVerificationService(
+$service = VerificationFactory::fromPdo(
     $pdo,
     new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
     StaticKeys::single(),

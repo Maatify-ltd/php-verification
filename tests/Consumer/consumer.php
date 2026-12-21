@@ -16,6 +16,7 @@ declare(strict_types=1);
 // a forged token), invalidation, the read cache, erasure, purge and a real two-process race on one code.
 
 use Composer\InstalledVersions;
+use Maatify\Verification\Factory\VerificationFactory;
 
 /** The pipe opened by proc_open at an index, or null; the pipe array's type differs between analyser versions. */
 function pipeAt(mixed $pipes, int $index): mixed
@@ -289,7 +290,7 @@ try {
             $this->lines[] = (is_scalar($level) ? (string) $level : 'unknown') . ': ' . $message;
         }
     };
-    $service = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('Africa/Cairo')), null, $logger);
+    $service = VerificationFactory::fromPdo($pdo, $registry, $keys, new SystemClock(new DateTimeZone('Africa/Cairo')), null, $logger);
 
     $first = $service->issue($actor, $purpose);
     // The clock is not UTC: instants are stored as UTC and compared as instants, so the zone must not matter.
@@ -331,7 +332,7 @@ try {
     check($logger->lines === [], 'no warning was logged on the normal path');
 
     // ---- Reservation consumption, invalidation, read cache, erasure, purge and a real race (P3-P7) -----
-    $reserveService = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), logger: $logger);
+    $reserveService = VerificationFactory::fromPdo($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), logger: $logger);
     $states = static function () use ($pdo): array {
         $statement = $pdo->query('SELECT `state` FROM `maa_verification_issuance_ledger` ORDER BY `id`');
 
@@ -433,7 +434,7 @@ try {
             $this->inner->invalidateActor($actor);
         }
     };
-    $cachedService = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), cache: $cache, logger: $logger);
+    $cachedService = VerificationFactory::fromPdo($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), cache: $cache, logger: $logger);
     $cached = new ActorKey(new ActorType('customer'), 'cached');
     $cachedService->issue($cached, $purpose);
     $fresh = $cachedService->inspect($cached, $purpose, ReadConsistencyEnum::Fresh);
@@ -525,7 +526,7 @@ try {
             return new DateTimeZone('UTC');
         }
     };
-    $purge = new PurgeExpiredCodes($pdo, $registry, $future, $logger);
+    $purge = VerificationFactory::purgeFromPdo($pdo, $registry, $future, $logger);
     $report = $purge->run($purge->minimumRetentionSeconds());
     check($report->flowsDeleted >= 4 && $report->codesDeleted >= 4, 'purge deletes the ended flows and their stored codes');
     $remaining = $pdo->query('SELECT COUNT(*) FROM `maa_verification_issuance_ledger`');

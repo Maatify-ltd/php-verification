@@ -10,6 +10,7 @@ declare(strict_types=1);
 // The examples create the three tables if they are missing and use a random actor id, so they can be re-run.
 
 use Maatify\SharedCommon\Infrastructure\SystemClock;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Service\CoreVerificationService;
 use Maatify\Verification\Enum\CodeKindEnum;
@@ -73,7 +74,7 @@ function examplePdo(): PDO
 /** @param list<VerificationPolicy> $policies */
 function exampleService(PDO $pdo, array $policies, ?\Maatify\Verification\Contract\VerificationReadCacheInterface $cache = null, ?\Maatify\Verification\Contract\IssuanceThrottleInterface $throttle = null): CoreVerificationService
 {
-    return new CoreVerificationService(
+    return VerificationFactory::fromPdo(
         $pdo,
         new VerificationPolicyRegistry($policies),
         new ExampleKeys(),

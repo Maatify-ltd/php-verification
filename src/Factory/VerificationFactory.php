@@ -1,0 +1,116 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\Verification\Factory;
+
+use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
+use Maatify\SharedCommon\Contracts\ClockInterface;
+use Maatify\Verification\Adapter\Pdo\TableBackedIssuanceThrottle;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\Contract\HashKeyProviderInterface;
+use Maatify\Verification\Contract\IssuanceThrottleInterface;
+use Maatify\Verification\Contract\VerificationReadCacheInterface;
+use Maatify\Verification\Exception\InvalidValueException;
+use Maatify\Verification\Repository\Pdo\CodeRepository;
+use Maatify\Verification\Repository\Pdo\Connection;
+use Maatify\Verification\Repository\Pdo\FlowRepository;
+use Maatify\Verification\Repository\Pdo\ScopeRepository;
+use Maatify\Verification\Service\CodeFingerprinter;
+use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Service\PurgeExpiredCodes;
+use Maatify\Verification\Service\ReadCacheAccess;
+use PDO;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+
+/**
+ * The supported way to create the services from one PDO connection.
+ *
+ * It builds every repository, the transaction runner and the default throttle on the SAME connection, so the
+ * transaction the library opens (or the consumer's open one) is the one every statement and the throttle read run in.
+ * It is plain construction: it holds no state, locates nothing and decides nothing.
+ */
+final class VerificationFactory
+{
+    /**
+     * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`. Repositories, runner and the default
+     *                 throttle all use it.
+     * @param IssuanceThrottleInterface|null $throttle `null` selects the built-in table-backed throttle on `$pdo`.
+     * @param VerificationReadCacheInterface|null $cache The optional read cache.
+     * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3.
+     * @param int $consumeReservationSeconds 1 to {@see CoreVerificationService::MAX_RESERVATION_SECONDS}.
+     * @param int $readCacheTtlSeconds 1 to {@see CoreVerificationService::MAX_READ_CACHE_TTL_SECONDS}; unused without a cache.
+     *
+     * @throws InvalidValueException When `$pdo` is not in exception error mode or a length is out of range.
+     */
+    public static function fromPdo(
+        PDO $pdo,
+        VerificationPolicyRegistry $policies,
+        HashKeyProviderInterface $keys,
+        ClockInterface $clock,
+        ?IssuanceThrottleInterface $throttle = null,
+        ?LoggerInterface $logger = null,
+        int $maxDeadlockRetries = 2,
+        ?VerificationReadCacheInterface $cache = null,
+        int $consumeReservationSeconds = 30,
+        int $readCacheTtlSeconds = 30,
+    ): CoreVerificationService {
+        Connection::requireExceptionMode($pdo);
+
+        if ($readCacheTtlSeconds < 1 || $readCacheTtlSeconds > CoreVerificationService::MAX_READ_CACHE_TTL_SECONDS) {
+            throw new InvalidValueException('The read cache lifetime must be between 1 and ' . CoreVerificationService::MAX_READ_CACHE_TTL_SECONDS . ' seconds.');
+        }
+
+        $logger ??= new NullLogger();
+        $flows = new FlowRepository($pdo);
+
+        return new CoreVerificationService(
+            $pdo,
+            $policies,
+            $clock,
+            new ScopeRepository($pdo),
+            $flows,
+            new CodeRepository($pdo),
+            new PdoTransactionRunner($pdo, $maxDeadlockRetries),
+            new CodeFingerprinter($keys),
+            $throttle ?? new TableBackedIssuanceThrottle($pdo, $clock, $policies, $flows),
+            $cache === null ? null : new ReadCacheAccess($cache, $logger, $readCacheTtlSeconds),
+            $cache,
+            $consumeReservationSeconds,
+            $logger,
+        );
+    }
+
+    /**
+     * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`.
+     * @param int $batchSize Rows locked per batch, 1 to 1000.
+     * @param int $maxBatches Batches per phase in one run, at least 1.
+     * @param int $maxDeadlockRetries Deadlock replays of a transaction, 0 to 3.
+     *
+     * @throws InvalidValueException When `$pdo` is not in exception error mode, or a size is out of range.
+     */
+    public static function purgeFromPdo(
+        PDO $pdo,
+        VerificationPolicyRegistry $policies,
+        ClockInterface $clock,
+        ?LoggerInterface $logger = null,
+        int $batchSize = 200,
+        int $maxBatches = 50,
+        int $maxDeadlockRetries = 2,
+    ): PurgeExpiredCodes {
+        Connection::requireExceptionMode($pdo);
+
+        return new PurgeExpiredCodes(
+            $pdo,
+            $policies,
+            $clock,
+            new ScopeRepository($pdo),
+            new FlowRepository($pdo),
+            new PdoTransactionRunner($pdo, $maxDeadlockRetries),
+            $logger ?? new NullLogger(),
+            $batchSize,
+            $maxBatches,
+        );
+    }
+}

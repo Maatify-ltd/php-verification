@@ -8,6 +8,8 @@ use Maatify\Verification\DTO\FlowRowDTO;
 use Maatify\Verification\DTO\LedgerEntryDTO;
 use Maatify\Verification\Exception\VerificationInternalException;
 use DateTimeImmutable;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use Maatify\Verification\Enum\FlowStateEnum;
 use PDO;
 use SensitiveParameter;
@@ -557,6 +559,47 @@ final readonly class FlowRepository
         }
 
         return $entries;
+    }
+
+    /**
+     * The creation instants of the ledger entries of one actor and purpose, oldest first (ties by id), after `$since`
+     * when given. The issuance throttle reads its windows from this; it runs on this repository's connection, so it
+     * sees the transaction the caller is in.
+     *
+     * @return list<DateTimeImmutable>
+     */
+    public function issuanceTimes(ActorType $actorType, string $actorId, VerificationPurpose $purpose, ?DateTimeImmutable $since): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT l.`created_at` FROM `' . Tables::LEDGER . '` l '
+            . 'JOIN `' . Tables::SCOPES . '` s ON s.`id` = l.`scope_id` '
+            . 'WHERE s.`actor_type` = :actor_type AND s.`actor_id` = :actor_id AND s.`purpose` = :purpose '
+            . ($since === null ? '' : 'AND l.`created_at` > :since ')
+            . 'ORDER BY l.`created_at` ASC, l.`id` ASC',
+        );
+        $parameters = [
+            'actor_type' => $actorType->value,
+            'actor_id' => $actorId,
+            'purpose' => $purpose->value,
+        ];
+
+        if ($since !== null) {
+            $parameters['since'] = Timestamp::toStorage($since);
+        }
+
+        $statement->execute($parameters);
+
+        $created = [];
+
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (!is_array($row)) {
+                throw new VerificationInternalException('The ledger returned a row of an unexpected shape.');
+            }
+
+            $created[] = Column::time($row, 'created_at');
+        }
+
+        return $created;
     }
 
     /**

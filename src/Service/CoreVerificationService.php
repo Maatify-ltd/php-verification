@@ -116,63 +116,40 @@ final class CoreVerificationService implements VerificationServiceInterface
     /** Consecutive batches that deleted nothing because the rows were locked elsewhere, before erasure reports `Failed`. */
     private const int ERASE_STALLS = 3;
 
-    private readonly ScopeRepository $scopes;
-    private readonly FlowRepository $flows;
-    private readonly CodeRepository $codes;
-    private readonly PdoTransactionRunner $runner;
-    private readonly CodeFingerprinter $fingerprinter;
-    private readonly IssuanceThrottleInterface $throttle;
-    private readonly LoggerInterface $logger;
-    private readonly ?ReadCacheAccess $readCache;
-
     /**
-     * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`.
-     * @param HashKeyProviderInterface $keys Source of the fingerprint keys.
-     * @param IssuanceThrottleInterface|null $throttle `null` selects the built-in table-backed throttle.
-     * @param VerificationReadCacheInterface|null $cache The optional read cache; dropped after a commit that changes what
-     *                                                   `inspect` would show, and after erasure.
-     * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3; the replay itself is done
-     *                                by `php-persistence`, and a value outside the range is refused by it.
+     * Takes already-built collaborators and orchestrates them; building them on one connection is the job of
+     * {@see VerificationFactory::fromPdo()}, which is the supported way to create the service.
+     *
+     * @param PDO $pdo The one connection the repositories, the transaction runner and the throttle were built on; in
+     *                 `PDO::ERRMODE_EXCEPTION`. The service only asks it whether a transaction is open.
+     * @param IssuanceThrottleInterface $throttle The throttle; the table-backed one is evaluated inside the transaction.
+     * @param ReadCacheAccess|null $readCache The guarded door to the optional read cache; dropped after a commit that
+     *                                       changes what `inspect` would show, and after erasure.
      * @param int $consumeReservationSeconds How long a `TransactionalConsume` reservation lasts, 1 to
      *                                       {@see self::MAX_RESERVATION_SECONDS}; never beyond the flow's own expiry.
-     * @param int $readCacheTtlSeconds The ceiling on how long a cached `inspect` view may be served, 1 to
-     *                                 {@see self::MAX_READ_CACHE_TTL_SECONDS}; a flow that expired or a start time that
-     *                                 passed in the meantime is read against the clock, not from the entry. Unused
-     *                                 without a cache.
      *
      * @throws InvalidValueException When `$pdo` is not in `PDO::ERRMODE_EXCEPTION` or the reservation length is out of range.
-     * @throws InvalidTransactionConfigurationException When `$maxDeadlockRetries` is outside 0 to 3.
      */
     public function __construct(
         private readonly PDO $pdo,
         private readonly VerificationPolicyRegistry $policies,
-        HashKeyProviderInterface $keys,
         private readonly ClockInterface $clock,
-        ?IssuanceThrottleInterface $throttle = null,
-        ?LoggerInterface $logger = null,
-        int $maxDeadlockRetries = 2,
+        private readonly ScopeRepository $scopes,
+        private readonly FlowRepository $flows,
+        private readonly CodeRepository $codes,
+        private readonly PdoTransactionRunner $runner,
+        private readonly CodeFingerprinter $fingerprinter,
+        private readonly IssuanceThrottleInterface $throttle,
+        private readonly ?ReadCacheAccess $readCache = null,
         private readonly ?VerificationReadCacheInterface $cache = null,
         private readonly int $consumeReservationSeconds = 30,
-        int $readCacheTtlSeconds = 30,
+        private readonly LoggerInterface $logger = new NullLogger(),
     ) {
         Connection::requireExceptionMode($pdo);
 
         if ($consumeReservationSeconds < 1 || $consumeReservationSeconds > self::MAX_RESERVATION_SECONDS) {
             throw new InvalidValueException('The reservation length must be between 1 and ' . self::MAX_RESERVATION_SECONDS . ' seconds.');
         }
-
-        if ($readCacheTtlSeconds < 1 || $readCacheTtlSeconds > self::MAX_READ_CACHE_TTL_SECONDS) {
-            throw new InvalidValueException('The read cache lifetime must be between 1 and ' . self::MAX_READ_CACHE_TTL_SECONDS . ' seconds.');
-        }
-
-        $this->scopes = new ScopeRepository($pdo);
-        $this->flows = new FlowRepository($pdo);
-        $this->codes = new CodeRepository($pdo);
-        $this->runner = new PdoTransactionRunner($pdo, $maxDeadlockRetries);
-        $this->fingerprinter = new CodeFingerprinter($keys);
-        $this->throttle = $throttle ?? new TableBackedIssuanceThrottle($pdo, $clock, $policies);
-        $this->logger = $logger ?? new NullLogger();
-        $this->readCache = $cache === null ? null : new ReadCacheAccess($cache, $this->logger, $readCacheTtlSeconds);
     }
 
     /**

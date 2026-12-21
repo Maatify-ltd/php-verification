@@ -84,4 +84,4 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 
 Decisions taken in this stage that go beyond the design text, for review: the physical table prefix; no foreign keys (the design's concurrency evidence used none, and a foreign key adds parent-row locks that evidence does not cover); `DATETIME(6)` UTC columns written from the library's clock; `consume_token` as `VARCHAR(64)`; the fingerprint as a raw 32-byte `VARBINARY(32)` (HMAC-SHA256); and the `ended_at`, `code_link` and `reservation` invariants above.
 
-The state transitions themselves are statements of the repositories (`src/Persistence/`, internal): each is a conditional `UPDATE` naming the state it leaves, and the constraints above make a half-done transition impossible. Reservation transitions are added with the transactional-consume stage.
+The state transitions themselves are statements of the repositories (`src/Repository/Pdo/`, internal): each is a conditional `UPDATE` naming the state it leaves, and the constraints above make a half-done transition impossible. Reservation transitions are added with the transactional-consume stage.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Service\CoreVerificationService;
 use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Enum\IssueModeEnum;
@@ -138,13 +139,13 @@ final class StartFlowTest extends EngineTestCase
     public function testTheDeadlockReplayAllowanceIsPassedOnAndItsBoundsAreEnforced(): void
     {
         foreach ([0, 2, 3] as $allowed) {
-            new CoreVerificationService($this->pdo, new VerificationPolicyRegistry([Policies::email()]), StaticKeys::single(), $this->clock, null, null, $allowed);
+            VerificationFactory::fromPdo($this->pdo, new VerificationPolicyRegistry([Policies::email()]), StaticKeys::single(), $this->clock, null, null, $allowed);
         }
 
         foreach ([-1, 4] as $refused) {
             self::assertSame(
                 InvalidTransactionConfigurationException::class,
-                $this->thrown(fn() => new CoreVerificationService($this->pdo, new VerificationPolicyRegistry([Policies::email()]), StaticKeys::single(), $this->clock, null, null, $refused)),
+                $this->thrown(fn() => VerificationFactory::fromPdo($this->pdo, new VerificationPolicyRegistry([Policies::email()]), StaticKeys::single(), $this->clock, null, null, $refused)),
                 'An allowance outside 0 to 3 must be refused when the service is built.',
             );
         }

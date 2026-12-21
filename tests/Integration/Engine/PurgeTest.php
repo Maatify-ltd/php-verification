@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Exception\InvalidValueException;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Service\PurgeExpiredCodes;
 use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Exception\ActiveTransactionException;
@@ -24,7 +25,7 @@ final class PurgeTest extends EngineTestCase
 
     private function purge(int $batch = 200): PurgeExpiredCodes
     {
-        return new PurgeExpiredCodes(
+        return VerificationFactory::purgeFromPdo(
             $this->pdo,
             new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
             $this->clock,
@@ -403,7 +404,7 @@ final class PurgeTest extends EngineTestCase
         }
 
         $this->clock->advance('+11 minutes');
-        $capped = new PurgeExpiredCodes(
+        $capped = VerificationFactory::purgeFromPdo(
             $this->pdo,
             new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
             $this->clock,

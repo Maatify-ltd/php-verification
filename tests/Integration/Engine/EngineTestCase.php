@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\HashKeyProviderInterface;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Service\CoreVerificationService;
@@ -77,7 +78,7 @@ abstract class EngineTestCase extends TestCase
         int $readCacheTtl = 30,
         ?\Psr\Log\LoggerInterface $logger = null,
     ): CoreVerificationService {
-        return new CoreVerificationService(
+        return VerificationFactory::fromPdo(
             $pdo ?? $this->pdo,
             new VerificationPolicyRegistry($policies ?? [Policies::email(), Policies::reset()]),
             $keys ?? StaticKeys::single(),

@@ -9,6 +9,7 @@ declare(strict_types=1);
 //   php verify-child.php <ready-file> <go-file> <purpose> <actor-id> <code>
 
 use Maatify\SharedCommon\Infrastructure\SystemClock;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Service\CoreVerificationService;
 use Maatify\Verification\Enum\CodeKindEnum;
@@ -60,7 +61,7 @@ $policy = new VerificationPolicy(
     resendCooldownSchedule: [60, 120, 300],
     resendCooldownWindowSeconds: 3600,
 );
-$service = new CoreVerificationService($pdo, new VerificationPolicyRegistry([$policy]), $keys, new SystemClock(new DateTimeZone('UTC')));
+$service = VerificationFactory::fromPdo($pdo, new VerificationPolicyRegistry([$policy]), $keys, new SystemClock(new DateTimeZone('UTC')));
 
 file_put_contents($ready, '1');
 $deadline = microtime(true) + 30.0;

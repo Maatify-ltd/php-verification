@@ -47,16 +47,13 @@ use Throwable;
  */
 final class PurgeExpiredCodes
 {
-    private readonly ScopeRepository $scopes;
-    private readonly FlowRepository $flows;
-    private readonly PdoTransactionRunner $runner;
-    private readonly LoggerInterface $logger;
-
     /**
-     * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`.
+     * Takes already-built collaborators; {@see VerificationFactory::purgeFromPdo()} builds them on one connection.
+     *
+     * @param PDO $pdo The one connection the repositories and the transaction runner were built on; in
+     *                 `PDO::ERRMODE_EXCEPTION`.
      * @param int $batchSize Rows locked per batch, 1 to 1000.
      * @param int $maxBatches Batches per phase in one run, at least 1; a run that reaches it leaves the rest for the next.
-     * @param int $maxDeadlockRetries Deadlock replays of a transaction, 0 to 3.
      *
      * @throws InvalidValueException When `$pdo` is not in `PDO::ERRMODE_EXCEPTION`, or a size is out of range.
      */
@@ -64,21 +61,18 @@ final class PurgeExpiredCodes
         private readonly PDO $pdo,
         private readonly VerificationPolicyRegistry $policies,
         private readonly ClockInterface $clock,
-        ?LoggerInterface $logger = null,
+        private readonly ScopeRepository $scopes,
+        private readonly FlowRepository $flows,
+        private readonly PdoTransactionRunner $runner,
+        private readonly LoggerInterface $logger = new NullLogger(),
         private readonly int $batchSize = 200,
         private readonly int $maxBatches = 50,
-        int $maxDeadlockRetries = 2,
     ) {
         Connection::requireExceptionMode($pdo);
 
         if ($batchSize < 1 || $batchSize > 1000 || $maxBatches < 1) {
             throw new InvalidValueException('The batch size is 1 to 1000 and at least one batch is allowed.');
         }
-
-        $this->scopes = new ScopeRepository($pdo);
-        $this->flows = new FlowRepository($pdo);
-        $this->runner = new PdoTransactionRunner($pdo, $maxDeadlockRetries);
-        $this->logger = $logger ?? new NullLogger();
     }
 
     /**

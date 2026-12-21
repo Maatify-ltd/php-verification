@@ -12,6 +12,7 @@ namespace Maatify\Verification\Tests\Integration\Support;
 //   php engine-child.php '<json>'   with { op, clock, actor, gate?, code?, flow?, fingerprint? }
 
 use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Enum\CodeKindEnum;
 use Maatify\Verification\Enum\ConsumeModeEnum;
 use Maatify\Verification\Enum\IssueModeEnum;
@@ -55,7 +56,7 @@ $payload = $decoded;
 $pdo = IntegrationDatabase::connect();
 $pdo->exec('SET SESSION innodb_lock_wait_timeout = 20');
 
-$service = new CoreVerificationService(
+$service = VerificationFactory::fromPdo(
     $pdo,
     new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
     StaticKeys::single(),
@@ -157,7 +158,7 @@ try {
             return ['result' => $report->isComplete() ? 'erased' : 'incomplete'];
         })(),
         'purge' => (static function () use ($pdo, $payload): array {
-            $report = (new \Maatify\Verification\Service\PurgeExpiredCodes(
+            $report = (VerificationFactory::purgeFromPdo(
                 $pdo,
                 new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
                 MutableClock::at(field($payload, 'clock')),

@@ -27,7 +27,7 @@ PHP `^8.4` with `ext-pdo` and `ext-pdo_mysql`; **MariaDB 11.4** (the only qualif
 ## Setup once
 
 ```php
-$service = new CoreVerificationService(
+$service = VerificationFactory::fromPdo(
     $pdo,                                   // PDO, ERRMODE_EXCEPTION
     new VerificationPolicyRegistry([$policy]),
     $keys,                                  // your HashKeyProviderInterface

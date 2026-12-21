@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Service\PurgeExpiredCodes;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Enum\IssueModeEnum;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
 use Maatify\Verification\Repository\Pdo\Tables;
@@ -90,7 +91,7 @@ final class ExtremePolicyValuesTest extends EngineTestCase
         $before = $this->countRows(Tables::LEDGER);
         self::assertSame(1, $before);
 
-        $purge = new PurgeExpiredCodes($this->pdo, new VerificationPolicyRegistry([$policy]), $this->clock);
+        $purge = VerificationFactory::purgeFromPdo($this->pdo, new VerificationPolicyRegistry([$policy]), $this->clock);
         $report = $purge->run(self::HUGE);
 
         self::assertSame(0, $report->flowsDeleted, 'A retention longer than the date range keeps everything.');

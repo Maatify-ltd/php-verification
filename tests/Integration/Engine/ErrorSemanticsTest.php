@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\HashKeyProviderInterface;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Service\PurgeExpiredCodes;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Repository\Pdo\Tables;
@@ -104,7 +105,7 @@ final class ErrorSemanticsTest extends EngineTestCase
 
     public function testAnUnclassifiedStorageErrorDuringThePurgePropagatesUnchanged(): void
     {
-        $purge = new PurgeExpiredCodes($this->pdo, new VerificationPolicyRegistry([Policies::email()]), $this->clock);
+        $purge = VerificationFactory::purgeFromPdo($this->pdo, new VerificationPolicyRegistry([Policies::email()]), $this->clock);
 
         $thrown = $this->withoutLedger(fn() => $purge->run(86400));
 

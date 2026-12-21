@@ -16,6 +16,7 @@ use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
 use Maatify\Verification\Repository\Pdo\Column;
 use Maatify\Verification\Repository\Pdo\Connection;
+use Maatify\Verification\Repository\Pdo\FlowRepository;
 use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\Repository\Pdo\Timestamp;
 use Maatify\Verification\Repository\Pdo\TransientFailure;
@@ -48,6 +49,7 @@ final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInte
         private PDO $pdo,
         private ClockInterface $clock,
         private VerificationPolicyRegistry $policies,
+        private FlowRepository $flows,
     ) {
         Connection::requireExceptionMode($pdo);
     }
@@ -90,34 +92,7 @@ final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInte
         $widest = max(0, ...array_keys($policy->issuanceLimits));
 
         $since = Timestamp::windowStart($now, $widest);
-        $statement = $this->pdo->prepare(
-            'SELECT l.`created_at` FROM `' . Tables::LEDGER . '` l '
-            . 'JOIN `' . Tables::SCOPES . '` s ON s.`id` = l.`scope_id` '
-            . 'WHERE s.`actor_type` = :actor_type AND s.`actor_id` = :actor_id AND s.`purpose` = :purpose '
-            . ($since === null ? '' : 'AND l.`created_at` > :since ')
-            . 'ORDER BY l.`created_at` ASC, l.`id` ASC',
-        );
-        $parameters = [
-            'actor_type' => $actorType->value,
-            'actor_id' => $actorId,
-            'purpose' => $purpose->value,
-        ];
-
-        if ($since !== null) {
-            $parameters['since'] = Timestamp::toStorage($since);
-        }
-
-        $statement->execute($parameters);
-
-        $created = [];
-
-        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            if (!is_array($row)) {
-                throw new VerificationInternalException('The ledger returned a row of an unexpected shape.');
-            }
-
-            $created[] = Column::time($row, 'created_at');
-        }
+        $created = $this->flows->issuanceTimes($actorType, $actorId, $purpose, $since);
 
         $retryAfter = 0;
 

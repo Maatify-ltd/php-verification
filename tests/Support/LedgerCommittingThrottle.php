@@ -34,9 +34,9 @@ final readonly class LedgerCommittingThrottle implements IssuanceThrottleInterfa
 
     public function __construct(private PDO $pdo, private ClockInterface $clock, private VerificationPolicyRegistry $policies)
     {
-        $this->throttle = new TableBackedIssuanceThrottle($pdo, $clock, $policies);
         $this->scopes = new ScopeRepository($pdo);
         $this->flows = new FlowRepository($pdo);
+        $this->throttle = new TableBackedIssuanceThrottle($pdo, $clock, $policies, $this->flows);
     }
 
     public function assertAllowed(ActorType $actorType, string $actorId, VerificationPurpose $purpose): void
