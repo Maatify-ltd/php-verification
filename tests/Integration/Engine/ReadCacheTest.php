@@ -159,6 +159,27 @@ final class ReadCacheTest extends EngineTestCase
         self::assertSame([$this->actor()->canonical(), $this->actor()->canonical()], $recording->dropped, 'start and materialize.');
     }
 
+    public function testACachedReadCannotPublishAFlowThatTheConsumerRollsBack(): void
+    {
+        $service = $this->cached(new InMemoryReadCache($this->clock));
+        $actor = $this->actor();
+        $purpose = $this->email();
+
+        $this->pdo->beginTransaction();
+
+        try {
+            $started = $service->startFlow($actor, $purpose, IssueModeEnum::ReplaceActive, TransactionOwnershipEnum::Consumer);
+            self::assertInstanceOf(StartedDTO::class, $started);
+            self::assertCount(1, $service->inspect($actor, $purpose, ReadConsistencyEnum::Fresh)->liveFlows);
+            $service->inspect($actor, $purpose, ReadConsistencyEnum::Cached);
+        } finally {
+            $this->pdo->rollBack();
+        }
+
+        self::assertSame([], $service->inspect($actor, $purpose, ReadConsistencyEnum::Fresh)->liveFlows);
+        self::assertSame([], $service->inspect($actor, $purpose, ReadConsistencyEnum::Cached)->liveFlows);
+    }
+
     public function testAConsumerOwnedStartIsNotDroppedByTheLibrary(): void
     {
         $recording = new RecordingCache();
