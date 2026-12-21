@@ -16,6 +16,6 @@ For a consumer of the library: the supported contract is what the Package Refere
 - [Changelog](CHANGELOG.md): what changed, by release.
 - [Security policy](SECURITY.md): supported versions and how to report a vulnerability.
 
-## Optional
+## Contributing
 
-- [Contributing](CONTRIBUTING.md): only if you intend to contribute to the package itself.
+- [Contributing](CONTRIBUTING.md): how to contribute, local verification and the package boundary; relevant only if you change the package itself, not if you only use it.

@@ -18,7 +18,7 @@ use Maatify\Verification\Adapter\Redis\ScriptClientInterface;
  * derive keys inside, so a prefix would split them), a serializer or compression, and unlimited (non-positive)
  * connect or read timeouts. A script that changes state may already have run when a call ends ambiguously and must
  * never run twice: the integration tests prove that this client, with its default retry option, does not re-run it
- * (design 3.2 ب), so the option is accepted within the tested range 0..{@see self::MAX_RETRIES} and refused beyond it.
+ * (design 3.2, bridges), so the option is accepted within the tested range 0..{@see self::MAX_RETRIES} and refused beyond it.
  * The configuration is read once, at construction: changing the client's options while it is wired is outside what
  * the bridge can see and is not supported. What the client does not report stays a documented precondition.
  */

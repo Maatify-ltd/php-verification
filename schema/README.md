@@ -1,10 +1,10 @@
 # Schema
 
-Install assets for `maatify/php-verification`. [`001_verification_tables.sql`](001_verification_tables.sql) creates the three tables on **MariaDB 11.4** (the only engine verified so far; other engines and versions are qualified in a later stage). The package ships no migration runner: the host applies the file with its own install tooling, once, outside any consumer transaction (MySQL/MariaDB DDL commits implicitly). Every constraint below has a RED/GREEN integration test (`tests/Integration/SchemaConstraintsTest.php`).
+Install assets for `maatify/php-verification`. [`001_verification_tables.sql`](001_verification_tables.sql) creates the three tables on **MariaDB 11.4** (the only engine verified; other engines and versions are not claimed until they have their own qualification). The package ships no migration runner: the host applies the file with its own install tooling, once, outside any consumer transaction (MySQL/MariaDB DDL commits implicitly). Every constraint below has a RED/GREEN integration test (`tests/Integration/SchemaConstraintsTest.php`).
 
 The three tables are fixed by the approved design: `verification_codes`, `verification_scopes` and `verification_issuance_ledger`. The physical names carry the standard's `maa_verification_` prefix (`maa_verification_codes`, `maa_verification_scopes`, `maa_verification_issuance_ledger`); the logical names below are the unprefixed ones. There is no fourth table and no relation to any host table.
 
-## Logical names (reconciled in the public-contract stage)
+## Logical names
 
 One name per concept, used by the design, the code and the DDL. A column listed here may only change through a documented contract change.
 
@@ -82,6 +82,6 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 | A code is a 32-byte fingerprint of a known kind and key version, expiring after issue | `chk_maa_verification_codes_fingerprint`, `_kind`, `_key_version`, `_expiry` |
 | One code per flow, and one flow per code | `uq_maa_verification_codes_flow`, `uq_maa_verification_ledger_code` |
 
-Decisions taken in this stage that go beyond the design text, for review: the physical table prefix; no foreign keys (the design's concurrency evidence used none, and a foreign key adds parent-row locks that evidence does not cover); `DATETIME(6)` UTC columns written from the library's clock; `consume_token` as `VARCHAR(64)`; the fingerprint as a raw 32-byte `VARBINARY(32)` (HMAC-SHA256); and the `ended_at`, `code_link` and `reservation` invariants above.
+Decisions that go beyond the design text: the physical table prefix; no foreign keys (the design's concurrency evidence used none, and a foreign key adds parent-row locks that evidence does not cover); `DATETIME(6)` UTC columns written from the library's clock; `consume_token` as `VARCHAR(64)`; the fingerprint as a raw 32-byte `VARBINARY(32)` (HMAC-SHA256); and the `ended_at`, `code_link` and `reservation` invariants above.
 
-The state transitions themselves are statements of the repositories (`src/Repository/Pdo/`, internal): each is a conditional `UPDATE` naming the state it leaves, and the constraints above make a half-done transition impossible. Reservation transitions are added with the transactional-consume stage.
+The state transitions themselves are statements of the repositories (`src/Repository/Pdo/`, internal): each is a conditional `UPDATE` naming the state it leaves, and the constraints above make a half-done transition impossible.

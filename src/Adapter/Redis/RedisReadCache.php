@@ -30,7 +30,7 @@ use Maatify\Verification\ValueObject\VerificationPurpose;
  * outlives its generation. Every key has a lifetime: an entry at most {@see self::MAX_ENTRY_SECONDS}, the
  * generation and the index {@see self::KEY_SECONDS}.
  *
- * Replies are validated here (design 3.2 ج): a miss is `null`, a refused compare-and-set is `false`, and anything
+ * Replies are validated here (design 3.2, replies): a miss is `null`, a refused compare-and-set is `false`, and anything
  * the script should not return is a {@see VerificationInfrastructureException}, which the engine logs and survives.
  * `invalidateActor` removes the actor's keys of the declared history (see {@see ErasureScope}) and fails unless
  * that history is attested complete, so an incomplete erasure is never reported as done.

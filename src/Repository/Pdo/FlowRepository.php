@@ -19,8 +19,8 @@ use SensitiveParameter;
  *
  * Every transition is a conditional `UPDATE` whose `WHERE` names the state it moves from, so a stale caller
  * changes nothing and learns that from the `false` return; the database CHECK constraints then guarantee that
- * the state, the live slot and the end time move together. Reservation transitions (`consuming`) belong to the
- * transactional-consume stage and are deliberately absent here. Storage failures propagate as the original
+ * the state, the live slot and the end time move together. Reservation transitions are here too (`reserve`,
+ * `finalize`, `restore`, `endDueReservations`, `markUnconfirmed`), each conditional on the state it leaves. Storage failures propagate as the original
  * `PDOException`; transactions belong to the caller.
  *
  * @internal

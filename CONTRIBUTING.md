@@ -1,6 +1,16 @@
 # Contributing to maatify/php-verification
 
-`maatify/php-verification` is a reusable PHP library for one-time verification flows, built on a generic actor model. It is in foundation (P0): the public API is not fixed yet. The design baseline is [`docs/design.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/design.md) and the staged plan is [`docs/build-plan.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/build-plan.md).
+`maatify/php-verification` is a reusable PHP library for one-time verification flows, built on a generic actor model. It is unreleased: the public contract is declared and provisional, with no supported release and no compatibility commitment. The design record is [`docs/design.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/design.md) and the original staged plan is [`docs/build-plan.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/build-plan.md) (both historical); the contract is [`VERIFICATION_PACKAGE_REFERENCE.md`](VERIFICATION_PACKAGE_REFERENCE.md).
+
+## Ways to contribute
+
+- Report a defect or a documentation mismatch with the exact version, PHP and MariaDB versions and a minimal reproduction; a behavioral defect is proven by a failing test first.
+- Propose a change to behavior, the public contract, the schema or a boundary in an issue before writing code.
+- Send documentation, test and tooling improvements as a pull request (see below).
+
+## What belongs to this package
+
+It issues and verifies one-time codes, enforces attempts, cooldowns and the guess budget, and owns the persisted verification state. It does not deliver codes, decide whether an account exists, depend on any Host code, configuration or data, or ship a framework integration, an HTTP layer or a migration runner. Host-specific seeds, wiring and migrations belong to the consuming Host.
 
 Discuss changes to architecture, public contracts, schema guarantees or package boundaries before implementation, and follow the decision process in [AGENTS.md](https://github.com/Maatify-ltd/php-verification/blob/main/AGENTS.md).
 
@@ -21,7 +31,7 @@ composer verify:examples
 composer verify:archive
 ```
 
-The README ["Development"](README.md#development) section lists each command and its CI mapping. Integration and the Consumer Verification Harness use a disposable MariaDB 11.4 through Docker Compose (`compose.integration.yaml`, started and removed by `scripts/with-integration-db.sh`). The public-API workflow and example execution are added with the contract and engine they verify.
+The README ["Development and Testing"](README.md#development-and-testing) section lists each command and its CI mapping. `composer test:integration`, `composer verify:consumer` and `composer verify:examples` need Docker with the Compose plugin and `openssl`, and start a disposable MariaDB 11.4 **and Redis 7.4** through `compose.integration.yaml` (started and removed by `scripts/with-integration-db.sh`); the Redis layer's tests therefore also need `ext-redis`. CI additionally runs `composer audit`, `composer check-platform-reqs`, the lowest-dependency resolution (`composer update --prefer-lowest --prefer-stable`), `composer analyse`, the workflow lint and the PHP 8.4, 8.5 and 8.6 matrix; run `composer check:static` plus the commands above before opening a pull request, and the lowest resolution when you touch a type or a `@throws`.
 
 Do not commit `composer.lock`. CI validates both the latest compatible and the lowest supported dependency resolutions.
 

@@ -18,6 +18,8 @@ final readonly class PurgeReportDTO implements JsonSerializable
      * @param int $flowsDeleted Ended flows deleted from the ledger.
      * @param int $codesDeleted Stored code fingerprints deleted with them.
      * @param int $scopesDeleted Scope rows deleted once nothing referred to them and their budget window was over.
+     *
+     * @throws InvalidValueException When any count is negative.
      */
     public function __construct(
         public int $flowsExpired,

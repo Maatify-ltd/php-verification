@@ -80,8 +80,8 @@ interface VerificationServiceInterface
      * The flow expires `ttlSeconds` after it starts. A replacement throttle is called once before the transaction
      * and its consumed attempt is not refunded, even if the cooldown then refuses.
      *
-     * @param ActorKey $actor The actor.
-     * @param VerificationPurpose $purpose The purpose.
+     * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
+     * @param VerificationPurpose $purpose The purpose that, with the actor, identifies the scope.
      * @param IssueModeEnum $mode What to do when a live flow exists.
      * @param TransactionOwnershipEnum $ownership `Library` (default) or `Consumer`; with `Consumer` the flow and its
      *                                        ledger entry commit or roll back with the consumer's transaction.
@@ -131,8 +131,8 @@ interface VerificationServiceInterface
      * library); if that is impossible it stays `open` until it expires and still counts toward the ladder and the
      * floor.
      *
-     * @param ActorKey $actor The actor.
-     * @param VerificationPurpose $purpose The purpose.
+     * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
+     * @param VerificationPurpose $purpose The purpose that, with the actor, identifies the scope.
      * @param IssueModeEnum $mode What to do when a live flow exists.
      *
      * @return IssueOutcomeInterface `IssuedDTO`, `CooldownActiveDTO` or `AlreadyActiveDTO`.
@@ -164,8 +164,8 @@ interface VerificationServiceInterface
      * the consumer must finalize inside its own transaction or release after a confirmed rollback. Failed
      * attempts and the budget are never rolled back with the consumer in either mode.
      *
-     * @param ActorKey $actor The actor.
-     * @param VerificationPurpose $purpose The purpose.
+     * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
+     * @param VerificationPurpose $purpose The purpose that, with the actor, identifies the scope.
      * @param string $code The submitted code; kept out of stack traces.
      * @param FlowId|null $flowId A specific flow to verify, or `null` for the scope's only live flow. A flow that
      *                            is terminal, or reserved for consumption, is refused and the refusal is charged
@@ -241,8 +241,8 @@ interface VerificationServiceInterface
      * reads the database; `Cached` is for display only and may lag by the cache TTL. Expiry is judged on the
      * clock at read time, never taken from the cache.
      *
-     * @param ActorKey $actor The actor.
-     * @param VerificationPurpose $purpose The purpose.
+     * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
+     * @param VerificationPurpose $purpose The purpose that, with the actor, identifies the scope.
      * @param ReadConsistencyEnum $consistency `Fresh` (default) or `Cached`.
      *
      * @throws PolicyNotRegisteredException When no policy exists for the pair.
@@ -289,7 +289,7 @@ interface VerificationServiceInterface
      * not invalidated. A consumer that needs a stronger guarantee blocks `startFlow` and `verify` for the account
      * first, then calls this. The library never invalidates on its own initiative.
      *
-     * @param ActorKey $actor The actor.
+     * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
      * @param VerificationPurpose|null $purpose One purpose, or `null` for all of the actor's purposes.
      * @param TransactionOwnershipEnum $ownership `Library` (default) or `Consumer`.
      *
@@ -315,7 +315,7 @@ interface VerificationServiceInterface
      * of the same id starts fresh; the consumer decides when to erase, and must stop `startFlow` and `verify`
      * for the id first, because a call during or after erasure creates new state.
      *
-     * @param ActorKey $actor The actor.
+     * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
      *
      * @throws ActiveTransactionException Inside an open transaction.
      */

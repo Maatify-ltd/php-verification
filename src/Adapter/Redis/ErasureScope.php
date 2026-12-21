@@ -10,7 +10,7 @@ use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\ValueObject\ActorKey;
 
 /**
- * The operator's attestation of where an adapter may have written (design 3.2 هـ), and the one erasure script both
+ * The operator's attestation of where an adapter may have written (design 3.2, erasure), and the one erasure script both
  * adapters run. `Erased` is reported only when the script verified an empty scope AND the history is attested
  * complete; otherwise the call fails, so a result never claims more than was established.
  *

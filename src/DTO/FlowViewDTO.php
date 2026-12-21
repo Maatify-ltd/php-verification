@@ -32,6 +32,8 @@ final readonly class FlowViewDTO implements IteratorAggregate, JsonSerializable
      * @param bool $exhausted Whether the scope's shared guess budget is currently exhausted.
      * @param DateTimeImmutable|null $nextStartAllowedAt Earliest time a new flow can start, or `null` when one can
      *                                                   start now.
+     *
+     * @throws InvalidValueException When `$liveFlows` is not a dense list or holds anything other than `LiveFlowDTO` values.
      */
     public function __construct(
         array $liveFlows,

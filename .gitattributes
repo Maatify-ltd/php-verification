@@ -20,6 +20,5 @@
 # Tests that verify the excluded development assets (Standards pin, Manifest, Decision Index, design and build-plan
 # documents, the PHP floor evidence) exist only to govern this repository and have nothing to read in an archive.
 /tests/Unit/Docs/StandardsAdoptionTest.php export-ignore
-/tests/Unit/Docs/ReferenceStageAccountingTest.php export-ignore
 /tests/Unit/Docs/DefaultActorTypeAuthorityTest.php export-ignore
 /tests/Unit/Tooling/PhpSecurityFloorGuardTest.php export-ignore
