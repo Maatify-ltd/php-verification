@@ -43,7 +43,7 @@ A fixed vendor, package name and namespace let the new package replace earlier v
 ## Consequences
 
 - The repository is `Maatify-ltd/php-verification` (public) and the Composer name is `maatify/php-verification`.
-- If a consumer holds an older package or module with the same namespace, both are never installed together and the consumer swaps in one change (design D5). `composer.json` declares no `conflict` entry today: the Composer name of the older package is not recorded in this repository, so none can be named without a new Owner decision. Declaring it is open and tracked in the remediation record for B7 (#22).
+- The library is pre-release and has no earlier consumer or contract, so no older package is assumed and `composer.json` declares no `conflict` entry.
 
 ---
 

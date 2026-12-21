@@ -4,6 +4,10 @@
 
 This index is the current discovery surface for durable engineering decisions of this package. Local Owner decisions `DEC-001` to `DEC-005` are recorded and indexed with status `ACTIVE`. The design decisions D1–D22 are recorded in `docs/design.md` (see `DEC-002`).
 
+## Coverage of Decisions Not Recorded Individually
+
+`DEC-002` is the approval reference for the design decisions D1–D22, whose text lives in `docs/design.md`; `DEC-005` records the license under remediation decision D8. Per Decision Governance §2, a choice already represented by an existing canonical contract has no separate record: public surfaces and options (`ReadToken`, `ReadCache::get`, `consumeReservationSeconds`, `readCacheTtlSeconds`, `CodeKind`, `codeLength`, `issuanceLimits`) are owned by `VERIFICATION_PACKAGE_REFERENCE.md` and `docs/design.md`; the PHP matrix and dependency floors by `composer.json` and the CI workflow; and the persistence contract by `schema/`. A new Material Decision gets a new record.
+
 ## Identifier Namespace
 
 `DEC-###` identifiers in this repository are **local** to it and are unrelated to any `DEC-###` of the central `php-engineering-standards` repository; a reference to a central decision names that repository explicitly. The pinned Standards text may carry the label `Mutable Candidate Version` for its own version history; that is an upstream matter reported upstream and not edited here.

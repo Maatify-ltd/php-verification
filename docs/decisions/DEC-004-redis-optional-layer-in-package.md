@@ -43,6 +43,8 @@ The Owner's approval was recorded on issue #1 on 2026-12-19 (comment 7866949624)
 
 ### Effect
 
+- `ErasureScope` is an internal (`@internal`) class of the Redis layer, not a public surface: it carries the operator's attestation of where the adapters may have written and the one erasure script both adapters run, which is how the mandatory history attestation stays simple (the Lead's constraint above).
+
 - The Redis cache and throttle adapters ship in the same package as a dormant optional layer; activation stays the consumer's decision (D17(6)). `composer.json` gains `suggest` entries only; `require` is unchanged.
 - This decision approves the design only. Implementation (stage P7C) is a separate authorized task after these documents are accepted and merged.
 
