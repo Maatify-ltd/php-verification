@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Contract;
 
-use Maatify\Verification\Enum\CodeKind;
+use Maatify\Verification\Enum\CodeKindEnum;
 use Maatify\Verification\Exception\InvalidPolicyException;
 use Maatify\Verification\Exception\PolicyNotRegisteredException;
 use Maatify\Verification\Exception\UnsupportedPolicyException;
-use Maatify\Verification\Policy\VerificationPolicy;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -27,7 +27,7 @@ final class PolicyTest extends TestCase
         $arguments = array_merge([
             'actorType' => new ActorType('customer'),
             'purpose' => new VerificationPurpose('email_verification'),
-            'codeKind' => CodeKind::Otp,
+            'codeKind' => CodeKindEnum::Otp,
             'codeLength' => 6,
             'ttlSeconds' => 600,
             'maxAttempts' => 5,
@@ -90,7 +90,7 @@ final class PolicyTest extends TestCase
         self::assertSame([60, 60, 60], self::policy(['resendCooldownSchedule' => [60, 60, 60]])->resendCooldownSchedule);
         self::assertSame(
             16,
-            self::policy(['codeKind' => CodeKind::Token, 'codeLength' => 16])->codeLength,
+            self::policy(['codeKind' => CodeKindEnum::Token, 'codeLength' => 16])->codeLength,
         );
     }
 
@@ -122,8 +122,8 @@ final class PolicyTest extends TestCase
     {
         $this->assertRefused(['codeLength' => 3]);
         $this->assertRefused(['codeLength' => 11]);
-        $this->assertRefused(['codeKind' => CodeKind::Token, 'codeLength' => 15]);
-        $this->assertRefused(['codeKind' => CodeKind::Token, 'codeLength' => 65]);
+        $this->assertRefused(['codeKind' => CodeKindEnum::Token, 'codeLength' => 15]);
+        $this->assertRefused(['codeKind' => CodeKindEnum::Token, 'codeLength' => 65]);
         self::assertSame(4, self::policy(['codeLength' => 4])->codeLength);
         self::assertSame(10, self::policy(['codeLength' => 10])->codeLength);
     }

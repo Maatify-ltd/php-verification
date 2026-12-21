@@ -56,19 +56,26 @@ Not published yet, so there is no install command to run. Once a release exists 
 ## Quick Usage
 
 ```php
-$service = new CoreVerificationService($pdo, new VerificationPolicyRegistry([$policy]), $keys, $clock);
+$service = VerificationFactory::fromPdo($pdo, new VerificationPolicyRegistry([$policy]), $keys, $clock);
 
-$outcome = $service->issue($actor, $purpose);   // Issued (carries the code once) or CooldownActive
-// deliver $outcome->code->reveal() yourself
+$outcome = $service->issue($actor, $purpose);   // IssuedDTO, CooldownActiveDTO or AlreadyActiveDTO
 
-$service->verify($actor, $purpose, $typedCode); // VerificationSuccess, or a library exception on any failure
+if ($outcome instanceof IssuedDTO) {
+    // deliver $outcome->code->reveal() yourself (the code is carried once)
+} elseif ($outcome instanceof CooldownActiveDTO) {
+    // too soon: retry after $outcome->retryAfterSeconds
+} else {
+    // AlreadyActiveDTO: a live flow exists, nothing new was issued
+}
+
+$service->verify($actor, $purpose, $typedCode); // VerificationSuccessDTO, or a library exception on any failure
 ```
 
 The [Usage Guide](docs/guides/USAGE_GUIDE.md) walks through each capability, and every walkthrough has a runnable file in [`examples/`](examples/).
 
 ## Public Runtime API
 
-`Maatify\Verification\`: the service contract `VerificationServiceInterface` and its implementation `Engine\CoreVerificationService` (ten operations: `startFlow`, `materialize`, `issue`, `verify`, `finalizeConsumption`, `releaseConsumption`, `inspect`, `releaseIssuance`, `invalidateAllFor`, `eraseActor`); `Engine\PurgeExpiredCodes`; the value types (`ActorKey`, `ActorType`, `VerificationPurpose`, `FlowId`), `Policy\VerificationPolicy` and its registry; the results (`Issued`, `Started`, `CooldownActive`, `AlreadyActive`, `VerificationSuccess`, `ConsumeReservation`, `FlowView`, the reports); the extension points (`IssuanceThrottleInterface`, `ErasableIssuanceThrottleInterface`, `HashKeyProviderInterface`, `VerificationReadCacheInterface`, `CacheInvalidationHandle`); `Cache\InMemoryReadCache` and `Testing\ReadCacheConformance`; and the exception family under `maatify/exceptions`. The complete inventory and the contract are in the [Package Reference](VERIFICATION_PACKAGE_REFERENCE.md).
+`Maatify\Verification\`: the service contract `VerificationServiceInterface` and its implementation `Service\CoreVerificationService`, created through `Factory\VerificationFactory::fromPdo()` (ten operations: `startFlow`, `materialize`, `issue`, `verify`, `finalizeConsumption`, `releaseConsumption`, `inspect`, `releaseIssuance`, `invalidateAllFor`, `eraseActor`); `Service\PurgeExpiredCodes` (`VerificationFactory::purgeFromPdo()`); the value types (`ActorKey`, `ActorType`, `VerificationPurpose`, `FlowId`), `Config\VerificationPolicy` and its registry; the results (`IssuedDTO`, `StartedDTO`, `CooldownActiveDTO`, `AlreadyActiveDTO`, `VerificationSuccessDTO`, `ConsumeReservation`, `FlowViewDTO`, the reports); the extension points (`IssuanceThrottleInterface`, `ErasableIssuanceThrottleInterface`, `HashKeyProviderInterface`, `VerificationReadCacheInterface`, `CacheInvalidationHandleInterface`); `Adapter\Memory\InMemoryReadCache` and `Contract\Conformance\ReadCacheConformance`; and the exception family under `maatify/exceptions`. The complete inventory and the contract are in the [Package Reference](VERIFICATION_PACKAGE_REFERENCE.md).
 
 ## Critical Runtime Behavior
 

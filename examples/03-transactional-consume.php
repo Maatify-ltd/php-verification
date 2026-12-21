@@ -5,17 +5,17 @@ declare(strict_types=1);
 // Example 3: consume the code in the SAME database transaction as your own effect (TransactionalConsume).
 //
 //   Input        the code, and your own work to do atomically with consuming it
-//   Public call  verify(..., ConsumeMode::TransactionalConsume), then finalizeConsumption() inside your transaction
+//   Public call  verify(..., ConsumeModeEnum::TransactionalConsume), then finalizeConsumption() inside your transaction
 //   Result       a ConsumeReservation, then a CacheInvalidationHandle after your commit
 //   Boundary     your transaction, your effect, and calling releaseConsumption() only after a CONFIRMED rollback
 //
 // The "effect" here is a row in a temporary table on the same connection (a stand-in for your own write, for
 // example setting a password), so the example can show that the effect and the consumption commit or roll back together.
 
-use Maatify\Verification\Enum\ConsumeMode;
-use Maatify\Verification\Result\Issued;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Enum\ConsumeModeEnum;
+use Maatify\Verification\DTO\IssuedDTO;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 require __DIR__ . '/bootstrap.php';
 
@@ -34,8 +34,8 @@ $effects = static function () use ($pdo): int {
 $reserve = static function () use ($service, $purpose): array {
     $actor = exampleActor();
     $issued = $service->issue($actor, $purpose);
-    $code = $issued instanceof Issued ? $issued->code->reveal() : '';
-    $reserved = $service->verify($actor, $purpose, $code, mode: ConsumeMode::TransactionalConsume);
+    $code = $issued instanceof IssuedDTO ? $issued->code->reveal() : '';
+    $reserved = $service->verify($actor, $purpose, $code, mode: ConsumeModeEnum::TransactionalConsume);
 
     return [$actor, $code, $reserved->reservation ?? throw new LogicException('No reservation.')];
 };

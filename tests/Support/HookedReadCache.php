@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Support;
 
 use Closure;
-use Maatify\Verification\Contract\ReadToken;
+use Maatify\Verification\ValueObject\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
-use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
  * Delegates to a real cache and runs a hook at chosen points, so a test can place a write exactly between the
@@ -37,12 +37,12 @@ final class HookedReadCache implements VerificationReadCacheInterface
         return $this->inner->beginRead($actor);
     }
 
-    public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView
+    public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowViewDTO
     {
         return $this->inner->get($actor, $purpose);
     }
 
-    public function put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool
+    public function put(ReadToken $token, VerificationPurpose $purpose, FlowViewDTO $view, int $ttlSeconds): bool
     {
         if ($this->beforePut !== null) {
             ($this->beforePut)();

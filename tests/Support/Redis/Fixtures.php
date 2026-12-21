@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support\Redis;
 
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Redis\RedisIssuanceThrottle;
-use Maatify\Verification\Redis\RedisReadCache;
-use Maatify\Verification\Redis\ScriptClientInterface;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\Adapter\Redis\RedisIssuanceThrottle;
+use Maatify\Verification\Adapter\Redis\RedisReadCache;
+use Maatify\Verification\Adapter\Redis\ScriptClientInterface;
 use Maatify\Verification\Tests\Support\Policies;
 
 /** Builders the Redis tests share: a registry, the complete empty history, and the two adapters. */

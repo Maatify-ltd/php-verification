@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Docs;
 
-use Maatify\Verification\Enum\CodeKind;
-use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Enum\CodeKindEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -23,7 +23,7 @@ final class SchemaNamingDocTest extends TestCase
     {
         $readme = self::readme();
 
-        foreach (FlowState::cases() as $state) {
+        foreach (FlowStateEnum::cases() as $state) {
             self::assertStringContainsString('| `' . $state->value . '` |', $readme, $state->value);
         }
     }
@@ -32,10 +32,10 @@ final class SchemaNamingDocTest extends TestCase
     {
         $rows = [];
         preg_match_all('/^\| `([a-z_]+)` \| (yes|no) \| (yes|no) \| (yes|no) \|/m', self::readme(), $rows, PREG_SET_ORDER);
-        self::assertCount(count(FlowState::cases()), $rows);
+        self::assertCount(count(FlowStateEnum::cases()), $rows);
 
         foreach ($rows as [, $value, $live, $slot, $terminal]) {
-            $state = FlowState::from($value);
+            $state = FlowStateEnum::from($value);
             self::assertSame($state->isLive(), $live === 'yes', $value . ' live');
             self::assertSame($state->holdsActiveSlot(), $slot === 'yes', $value . ' slot');
             self::assertSame($state->isTerminal(), $terminal === 'yes', $value . ' terminal');
@@ -44,7 +44,7 @@ final class SchemaNamingDocTest extends TestCase
 
     public function testCodeKindsAreDocumented(): void
     {
-        foreach (CodeKind::cases() as $kind) {
+        foreach (CodeKindEnum::cases() as $kind) {
             self::assertStringContainsString('`' . $kind->value . '`', self::readme());
         }
     }
@@ -76,7 +76,7 @@ final class SchemaNamingDocTest extends TestCase
         }
 
         foreach (array_keys($columns) as $column) {
-            if (in_array($column, ['otp', 'token'], true) || FlowState::tryFrom($column) !== null) {
+            if (in_array($column, ['otp', 'token'], true) || FlowStateEnum::tryFrom($column) !== null) {
                 continue;
             }
 
@@ -92,10 +92,10 @@ final class SchemaNamingDocTest extends TestCase
     {
         $sql = self::ddl();
 
-        $expected = array_map(static fn(FlowState $s): string => $s->value, FlowState::cases());
+        $expected = array_map(static fn(FlowStateEnum $s): string => $s->value, FlowStateEnum::cases());
         $liveExpected = array_values(array_map(
-            static fn(FlowState $s): string => $s->value,
-            array_filter(FlowState::cases(), static fn(FlowState $s): bool => $s->isLive()),
+            static fn(FlowStateEnum $s): string => $s->value,
+            array_filter(FlowStateEnum::cases(), static fn(FlowStateEnum $s): bool => $s->isLive()),
         ));
         sort($expected);
         sort($liveExpected);

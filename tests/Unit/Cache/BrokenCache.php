@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Cache;
 
-use Maatify\Verification\Contract\ReadToken;
+use Maatify\Verification\ValueObject\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
-use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Result\LiveFlow;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\DTO\LiveFlowDTO;
 use Maatify\Verification\Tests\Support\MutableClock;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\FlowId;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\FlowId;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /** A cache that breaks exactly one rule of the contract, to prove the conformance suite notices. */
 final class BrokenCache implements VerificationReadCacheInterface
@@ -19,7 +19,7 @@ final class BrokenCache implements VerificationReadCacheInterface
     /** @var array<string, string> */
     private array $generations = [];
 
-    /** @var array<string, array{FlowView, int}> */
+    /** @var array<string, array{FlowViewDTO, int}> */
     private array $entries = [];
 
     private int $counter = 0;
@@ -51,7 +51,7 @@ final class BrokenCache implements VerificationReadCacheInterface
         return new ReadToken($actor, $this->generations[$this->actorKey($actor)] ??= '1');
     }
 
-    public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView
+    public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowViewDTO
     {
         $entry = $this->entries[$this->entryKey($actor, $purpose)] ?? null;
 
@@ -61,10 +61,10 @@ final class BrokenCache implements VerificationReadCacheInterface
 
         $view = $entry[0];
 
-        return $this->corruptViews ? new FlowView([new LiveFlow(new FlowId(99), $this->clock->now(), 0)], false, null) : $view;
+        return $this->corruptViews ? new FlowViewDTO([new LiveFlowDTO(new FlowId(99), $this->clock->now(), 0)], false, null) : $view;
     }
 
-    public function put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool
+    public function put(ReadToken $token, VerificationPurpose $purpose, FlowViewDTO $view, int $ttlSeconds): bool
     {
         $key = $this->actorKey($token->actor);
 

@@ -6,13 +6,14 @@ namespace Maatify\Verification\Tests\Unit\Throttle;
 
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Persistence\Timestamp;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
+use Maatify\Verification\Repository\Pdo\Timestamp;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\Tests\Support\MutableClock;
 use Maatify\Verification\Tests\Support\Policies;
-use Maatify\Verification\Throttle\TableBackedIssuanceThrottle;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Adapter\Pdo\TableBackedIssuanceThrottle;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
+use Maatify\Verification\Repository\Pdo\FlowRepository;
 use PDO;
 use PDOException;
 use PDOStatement;
@@ -37,6 +38,7 @@ final class TableBackedStorageFailureTest extends TestCase
             $pdo,
             MutableClock::at('2026-01-01 00:00:00'),
             new VerificationPolicyRegistry([Policies::email()]),
+            new FlowRepository($pdo),
         );
     }
 
@@ -112,7 +114,7 @@ final class TableBackedStorageFailureTest extends TestCase
         $pdo = self::createStub(PDO::class);
         $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
         $pdo->method('prepare')->willReturn($statement);
-        $throttle = new TableBackedIssuanceThrottle($pdo, $clock, new VerificationPolicyRegistry([Policies::email(limits: [3600 => 1])]));
+        $throttle = new TableBackedIssuanceThrottle($pdo, $clock, new VerificationPolicyRegistry([Policies::email(limits: [3600 => 1])]), new FlowRepository($pdo));
 
         $this->expectException(VerificationRateLimitedException::class);
 

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Exception\ActiveTransactionException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Exception\PolicyNotRegisteredException;
@@ -13,10 +13,10 @@ use Maatify\Verification\Exception\VerificationBudgetExhaustedException;
 use Maatify\Verification\Exception\VerificationCodeExpiredException;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationKeyUnavailableException;
-use Maatify\Verification\Persistence\Tables;
+use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\Tests\Support\StaticKeys;
-use Maatify\Verification\Value\FlowId;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\FlowId;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
  * `verify` in `ImmediateConsume` mode: one transaction under the scope lock, the guess budget, and the
@@ -57,7 +57,7 @@ final class VerifyTest extends EngineTestCase
         self::assertSame(1, $this->intCol($this->scopeRow(), 'failure_total'));
         self::assertSame(0, $this->intCol($this->scopeRow(), 'failure_base'));
         self::assertSame('2026-06-01 10:00:00.000000', $this->scopeRow()['failure_window_started_at'], 'A failure starts the window.');
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId), 'One failure does not end the flow.');
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId), 'One failure does not end the flow.');
     }
 
     public function testASuccessAfterFailuresResetsTheBudgetAndConsumesTheFlow(): void
@@ -72,7 +72,7 @@ final class VerifyTest extends EngineTestCase
         self::assertSame(0, $this->failures(), 'The success reset the budget.');
         self::assertSame($this->intCol($this->scopeRow(), 'failure_total'), $this->intCol($this->scopeRow(), 'failure_base'));
         self::assertNull($this->scopeRow()['failure_window_started_at'], 'A success does not leave a window running.');
-        self::assertSame(FlowState::Consumed, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($issued->flowId));
     }
 
     public function testACodeCannotBeUsedTwice(): void
@@ -96,7 +96,7 @@ final class VerifyTest extends EngineTestCase
             self::assertSame(InvalidVerificationCodeException::class, $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), $wrong)));
         }
 
-        self::assertSame(FlowState::Exhausted, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Exhausted, $this->stateOf($issued->flowId));
         self::assertNull($this->flowRow($issued->flowId)['active_slot']);
         self::assertSame(3, $this->intCol($this->flowRow($issued->flowId), 'flow_attempts'));
 
@@ -138,7 +138,7 @@ final class VerifyTest extends EngineTestCase
 
         self::assertSame(5, $this->failures(), 'A budget refusal charges nothing.');
         self::assertSame($attemptsBefore, $this->intCol($this->flowRow($second->flowId), 'flow_attempts'));
-        self::assertSame(FlowState::Exhausted, $this->stateOf($second->flowId), 'The flow had already used its three attempts.');
+        self::assertSame(FlowStateEnum::Exhausted, $this->stateOf($second->flowId), 'The flow had already used its three attempts.');
     }
 
     public function testTheBudgetWindowEndsAndThenTheCountStartsAgain(): void
@@ -172,7 +172,7 @@ final class VerifyTest extends EngineTestCase
             $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), $issued->reveal())),
         );
 
-        self::assertSame(FlowState::Expired, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($issued->flowId));
         self::assertSame(1, $this->failures());
     }
 
@@ -196,7 +196,7 @@ final class VerifyTest extends EngineTestCase
         self::assertSame(InvalidVerificationCodeException::class, $class, 'Same refusal as a wrong code.');
         self::assertSame(1, $this->intCol($this->flowRow($flow), 'flow_attempts'), 'Same attempt charge as a wrong code.');
         self::assertSame(1, $this->failures());
-        self::assertSame(FlowState::Open, $this->stateOf($flow));
+        self::assertSame(FlowStateEnum::Open, $this->stateOf($flow));
     }
 
     public function testNamingAFlowOfAnotherScopeOrAnEndedFlowIsRefusedAsInvalid(): void
@@ -208,7 +208,7 @@ final class VerifyTest extends EngineTestCase
             InvalidVerificationCodeException::class,
             $this->thrown(fn() => $this->service->verify($this->actor('1'), $this->email(), $other->reveal(), $other->flowId)),
         );
-        self::assertSame(FlowState::Active, $this->stateOf($other->flowId), 'Another scope\'s flow is untouched.');
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($other->flowId), 'Another scope\'s flow is untouched.');
 
         $this->service->verify($this->actor('1'), $this->email(), $mine->reveal());
         self::assertSame(
@@ -268,7 +268,7 @@ final class VerifyTest extends EngineTestCase
     {
         $keys = new StaticKeys([1 => str_repeat('a', 32), 2 => str_repeat('b', 32)], 1);
         $issued = $this->build(keys: $keys)->issue($this->actor(), $this->email());
-        self::assertInstanceOf(\Maatify\Verification\Result\Issued::class, $issued);
+        self::assertInstanceOf(\Maatify\Verification\DTO\IssuedDTO::class, $issued);
         $raw = $issued->code->reveal();
 
         $rotated = $this->build(keys: $keys->withCurrent(2));
@@ -280,7 +280,7 @@ final class VerifyTest extends EngineTestCase
         );
         self::assertSame(0, $this->intCol($this->scopeRow(), 'failure_total'), 'A missing key charges nothing.');
         self::assertSame(0, $this->intCol($this->flowRow($issued->code->flowId), 'flow_attempts'));
-        self::assertSame(FlowState::Active, $this->stateOf($issued->code->flowId), 'The flow is not consumed or ended.');
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->code->flowId), 'The flow is not consumed or ended.');
 
         self::assertSame($issued->code->flowId->value, $rotated->verify($this->actor(), $this->email(), $raw)->flowId->value);
     }
@@ -306,7 +306,7 @@ final class VerifyTest extends EngineTestCase
             $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), $issued->reveal())),
         );
 
-        self::assertSame(FlowState::Consuming, $this->stateOf($issued->flowId), 'A reserved flow is never consumed a second time.');
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($issued->flowId), 'A reserved flow is never consumed a second time.');
         self::assertSame(1, $this->failures());
     }
 
@@ -322,7 +322,7 @@ final class VerifyTest extends EngineTestCase
             PolicyNotRegisteredException::class,
             $this->thrown(fn() => $this->service->verify($this->actor(), new VerificationPurpose('nope'), '123456')),
         );
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId));
         self::assertSame(0, $this->failures());
     }
 

@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Exception\FlowInvalidatedException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
-use Maatify\Verification\Persistence\Tables;
+use Maatify\Verification\Repository\Pdo\Tables;
 
 /**
  * The concurrency pairs of design 3.8 that involve invalidation, erasure or the purge, with real connections.
@@ -39,7 +39,7 @@ final class MaintenanceConcurrencyTest extends RaceTestCase
             ]);
 
             self::assertSame('invalidated', $verdicts[1]['result']);
-            self::assertSame(FlowState::Invalidated, $this->stateOf($flow), 'The invalidation always wins in the end (round ' . $round . ').');
+            self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($flow), 'The invalidation always wins in the end (round ' . $round . ').');
             self::assertNull($this->flowRow($flow)['active_slot']);
 
             if ($verdicts[0]['result'] === 'materialized') {
@@ -69,7 +69,7 @@ final class MaintenanceConcurrencyTest extends RaceTestCase
             $verified = $verdicts[0]['result'] === 'verified';
 
             self::assertSame($verified ? 0 : 1, $verdicts[1]['count'], 'Invalidation counts a flow only if verification did not consume it first (round ' . $round . ').');
-            self::assertSame($verified ? FlowState::Consumed : FlowState::Invalidated, $this->stateOf($issued->flowId));
+            self::assertSame($verified ? FlowStateEnum::Consumed : FlowStateEnum::Invalidated, $this->stateOf($issued->flowId));
 
             if (!$verified) {
                 self::assertSame(InvalidVerificationCodeException::class, $verdicts[0]['class'] ?? null);
@@ -89,16 +89,16 @@ final class MaintenanceConcurrencyTest extends RaceTestCase
             ]);
 
             self::assertSame('started', $verdicts[0]['result'], 'The cooldown had passed (round ' . $round . ').');
-            self::assertSame(FlowState::Invalidated, $this->stateOfEither($old->flowId->value), 'The old flow is gone either way.');
+            self::assertSame(FlowStateEnum::Invalidated, $this->stateOfEither($old->flowId->value), 'The old flow is gone either way.');
             self::assertLessThanOrEqual(1, count($this->rows('SELECT `id` FROM `' . Tables::LEDGER . "` WHERE `active_slot` IS NOT NULL AND `scope_id` = " . $this->intCol($this->scopeRow($id), 'id'))));
         }
     }
 
-    private function stateOfEither(int $flowId): FlowState
+    private function stateOfEither(int $flowId): FlowStateEnum
     {
         $state = $this->stateOf($flowId);
 
-        return $state === FlowState::Superseded ? FlowState::Invalidated : $state;
+        return $state === FlowStateEnum::Superseded ? FlowStateEnum::Invalidated : $state;
     }
 
     /** Erase x Start / Materialize / Verify: the erasure always completes and no half-erased row is left. */
@@ -185,7 +185,7 @@ final class MaintenanceConcurrencyTest extends RaceTestCase
             ]);
 
             self::assertSame('verified', $verdicts[1]['result'], 'Round ' . $round);
-            self::assertSame(FlowState::Consumed, $this->stateOf($issued->flowId));
+            self::assertSame(FlowStateEnum::Consumed, $this->stateOf($issued->flowId));
             self::assertSame(0, $verdicts[0]['flows']);
         }
     }

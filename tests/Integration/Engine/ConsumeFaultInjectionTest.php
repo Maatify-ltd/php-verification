@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use Maatify\Verification\Enum\ConsumeMode;
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Result\ConsumeReservation;
+use Maatify\Verification\Enum\ConsumeModeEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\ValueObject\ConsumeReservation;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use PDO;
 use RuntimeException;
@@ -49,7 +49,7 @@ final class ConsumeFaultInjectionTest extends EngineTestCase
     private function reservation(): ConsumeReservation
     {
         $issued = $this->issued();
-        $success = $this->service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume);
+        $success = $this->service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume);
         self::assertInstanceOf(ConsumeReservation::class, $success->reservation);
 
         return $success->reservation;
@@ -147,10 +147,10 @@ final class ConsumeFaultInjectionTest extends EngineTestCase
 
         self::assertTrue($verdict['finalized']);
         self::assertSame('error', $verdict['commit'], 'The consumer saw its connection fail.');
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId), 'The server rolled the finalize back.');
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId), 'The server rolled the finalize back.');
 
         self::assertTrue($this->build(pdo: $this->libraryConnection())->releaseConsumption($reservation));
-        self::assertSame(FlowState::Active, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($reservation->flowId));
     }
 
     public function testACommitTheServerExecutedButWhoseAnswerWasLostIsNeverRestored(): void
@@ -162,10 +162,10 @@ final class ConsumeFaultInjectionTest extends EngineTestCase
 
         self::assertTrue($verdict['finalized']);
         self::assertSame('error', $verdict['commit'], 'The consumer does not know the outcome.');
-        self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId), 'The server committed.');
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($reservation->flowId), 'The server committed.');
 
         self::assertFalse($this->build(pdo: $this->libraryConnection())->releaseConsumption($reservation));
-        self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($reservation->flowId));
     }
 
     public function testACommitHeldOnTheWireBlocksNoOneAndTheFlowIsNeverRestoredAroundIt(): void
@@ -183,13 +183,13 @@ final class ConsumeFaultInjectionTest extends EngineTestCase
         $started = microtime(true);
         self::assertFalse($library->releaseConsumption($reservation), 'The consumer holds the row: not restorable now.');
         self::assertLessThan(2.0, microtime(true) - $started, 'Without waiting.');
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId));
 
         file_put_contents($this->directory . '/proceed', '1');
         $verdict = $this->verdict($stdout);
 
         self::assertSame('ok', $verdict['commit']);
-        self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($reservation->flowId));
         self::assertFalse($library->releaseConsumption($reservation));
     }
 }

@@ -10,9 +10,9 @@ declare(strict_types=1);
 //   Boundary     delivering the code (email/SMS) and acting on the success are yours
 
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
-use Maatify\Verification\Result\CooldownActive;
-use Maatify\Verification\Result\Issued;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\DTO\CooldownActiveDTO;
+use Maatify\Verification\DTO\IssuedDTO;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 require __DIR__ . '/bootstrap.php';
 
@@ -22,11 +22,11 @@ $purpose = new VerificationPurpose('email_verification');
 
 exampleStep('1. issue a code');
 $outcome = $service->issue($actor, $purpose);
-exampleExpect($outcome instanceof Issued, 'a code was issued; deliver $outcome->code->reveal() yourself');
-$code = $outcome instanceof Issued ? $outcome->code->reveal() : '';
+exampleExpect($outcome instanceof IssuedDTO, 'a code was issued; deliver $outcome->code->reveal() yourself');
+$code = $outcome instanceof IssuedDTO ? $outcome->code->reveal() : '';
 
 exampleStep('2. asking again too soon is a result, not an error');
-exampleExpect($service->issue($actor, $purpose) instanceof CooldownActive, 'CooldownActive carries retryAfterSeconds');
+exampleExpect($service->issue($actor, $purpose) instanceof CooldownActiveDTO, 'CooldownActive carries retryAfterSeconds');
 
 exampleStep('3. inspect for display');
 $view = $service->inspect($actor, $purpose);

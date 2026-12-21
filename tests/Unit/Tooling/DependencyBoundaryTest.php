@@ -29,8 +29,8 @@ final class DependencyBoundaryTest extends TestCase
 
     /** The only files allowed to name a Redis client library, and the pattern of the one library each may name. */
     private const array BRIDGES = [
-        'Redis/Client/PhpRedisScriptClient.php' => '~(?<![\w\\\\])\\\\Redis\b~',
-        'Redis/Client/PredisScriptClient.php' => '~\bPredis\\\\~',
+        'Adapter/Redis/Client/PhpRedisScriptClient.php' => '~(?<![\w\\\\])\\\\Redis\b~',
+        'Adapter/Redis/Client/PredisScriptClient.php' => '~\bPredis\\\\~',
     ];
 
     /** A client import by `use`, or a client built by `new`, which no shipped file may contain outside its bridge. */
@@ -184,8 +184,8 @@ final class DependencyBoundaryTest extends TestCase
         self::assertSame(1, preg_match(self::CLIENT_CONSTRUCTION, 'return new Predis\\Client();'));
         self::assertSame(1, preg_match(self::EXTENSION_PROBE, "if (!extension_loaded('redis')) {"));
         self::assertSame(0, preg_match(self::CLIENT_CONSTRUCTION, "if (!extension_loaded('redis')) {"));
-        self::assertSame(0, preg_match(self::CLIENT_IMPORT, "use Maatify\\Verification\\Redis\\RedisReadCache;\n"));
-        self::assertSame(1, preg_match(self::BRIDGES['Redis/Client/PhpRedisScriptClient.php'], 'private \\Redis $redis'));
-        self::assertSame(0, preg_match(self::BRIDGES['Redis/Client/PhpRedisScriptClient.php'], 'use Maatify\\Verification\\Redis\\ScriptClientInterface;'));
+        self::assertSame(0, preg_match(self::CLIENT_IMPORT, "use Maatify\\Verification\\Adapter\\Redis\\RedisReadCache;\n"));
+        self::assertSame(1, preg_match(self::BRIDGES['Adapter/Redis/Client/PhpRedisScriptClient.php'], 'private \\Redis $redis'));
+        self::assertSame(0, preg_match(self::BRIDGES['Adapter/Redis/Client/PhpRedisScriptClient.php'], 'use Maatify\\Verification\\Adapter\\Redis\\ScriptClientInterface;'));
     }
 }

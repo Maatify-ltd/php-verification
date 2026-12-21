@@ -6,17 +6,17 @@ namespace Maatify\Verification\Tests\Integration;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use Maatify\Verification\Enum\CodeKind;
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Persistence\CodeRepository;
-use Maatify\Verification\Persistence\FlowRepository;
-use Maatify\Verification\Persistence\ScopeRepository;
-use Maatify\Verification\Persistence\Tables;
+use Maatify\Verification\Enum\CodeKindEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\Repository\Pdo\CodeRepository;
+use Maatify\Verification\Repository\Pdo\FlowRepository;
+use Maatify\Verification\Repository\Pdo\ScopeRepository;
+use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Integration\Support\SchemaFixture;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use Maatify\Verification\Tests\Support\TransactionLeak;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -82,7 +82,7 @@ final class SkipLockedRepositoriesTest extends TestCase
     private function endedFlow(int $scope): int
     {
         $flow = $this->flows->insertOpen($scope, $this->now->modify('-10 days'), $this->now->modify('-9 days'), 5);
-        self::assertTrue($this->flows->end($flow, [FlowState::Open], FlowState::Expired, $this->now->modify('-9 days')));
+        self::assertTrue($this->flows->end($flow, [FlowStateEnum::Open], FlowStateEnum::Expired, $this->now->modify('-9 days')));
 
         return $flow;
     }
@@ -164,7 +164,7 @@ final class SkipLockedRepositoriesTest extends TestCase
     public function testAFlowWhoseCodeRowIsHeldIsDeferredWholeByDeleteWithCodes(): void
     {
         $flow = $this->endedFlow($this->scope());
-        $this->codes->insert($flow, random_bytes(32), CodeKind::Token, 1, $this->now, $this->now->modify('+10 minutes'));
+        $this->codes->insert($flow, random_bytes(32), CodeKindEnum::Token, 1, $this->now, $this->now->modify('+10 minutes'));
         $this->hold(Tables::CODES, '`flow_id` = ?', $flow);
 
         $this->pdo->beginTransaction();

@@ -35,7 +35,7 @@ use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationInternalException;
 use Maatify\Verification\Exception\VerificationKeyUnavailableException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Persistence\ScopeVanishedException;
+use Maatify\Verification\Exception\ScopeVanishedException;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -113,6 +113,7 @@ final class ExceptionsTest extends TestCase
                 VerificationRateLimitedException::class,
                 VerificationBudgetExhaustedException::class,
                 VerificationExceptionInterface::class,
+                ScopeVanishedException::class,
             ],
         );
 

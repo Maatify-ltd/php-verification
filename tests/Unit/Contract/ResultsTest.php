@@ -8,22 +8,22 @@ use Maatify\Verification\Exception\VerificationExceptionInterface;
 use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Exception\UnsupportedOperationException;
 use DateTimeImmutable;
-use Maatify\Verification\Enum\CodeKind;
-use Maatify\Verification\Enum\ErasureStatus;
-use Maatify\Verification\Result\AlreadyActive;
-use Maatify\Verification\Result\ConsumeReservation;
-use Maatify\Verification\Result\CooldownActive;
-use Maatify\Verification\Result\ErasureReport;
-use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Result\Issued;
-use Maatify\Verification\Result\IssuedCode;
-use Maatify\Verification\Result\InvalidationReport;
-use Maatify\Verification\Result\IssueOutcome;
-use Maatify\Verification\Result\LiveFlow;
-use Maatify\Verification\Result\Started;
-use Maatify\Verification\Result\StartOutcome;
-use Maatify\Verification\Result\VerificationSuccess;
-use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\Enum\CodeKindEnum;
+use Maatify\Verification\Enum\ErasureStatusEnum;
+use Maatify\Verification\DTO\AlreadyActiveDTO;
+use Maatify\Verification\ValueObject\ConsumeReservation;
+use Maatify\Verification\DTO\CooldownActiveDTO;
+use Maatify\Verification\DTO\ErasureReportDTO;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\DTO\IssuedDTO;
+use Maatify\Verification\ValueObject\IssuedCode;
+use Maatify\Verification\DTO\InvalidationReportDTO;
+use Maatify\Verification\DTO\IssueOutcomeInterface;
+use Maatify\Verification\DTO\LiveFlowDTO;
+use Maatify\Verification\DTO\StartedDTO;
+use Maatify\Verification\DTO\StartOutcomeInterface;
+use Maatify\Verification\DTO\VerificationSuccessDTO;
+use Maatify\Verification\ValueObject\FlowId;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
@@ -48,7 +48,7 @@ final class ResultsTest extends TestCase
         return new IssuedCode(
             new FlowId(9),
             self::SECRET,
-            CodeKind::Otp,
+            CodeKindEnum::Otp,
             new DateTimeImmutable('2026-12-18T10:00:00+00:00'),
             'fp-abc123',
         );
@@ -90,7 +90,7 @@ final class ResultsTest extends TestCase
     {
         foreach ([['', 'fp'], ['code', '']] as [$code, $fingerprint]) {
             self::assertTrue(
-                self::refuses(static fn() => new IssuedCode(new FlowId(1), $code, CodeKind::Otp, new DateTimeImmutable(), $fingerprint)),
+                self::refuses(static fn() => new IssuedCode(new FlowId(1), $code, CodeKindEnum::Otp, new DateTimeImmutable(), $fingerprint)),
                 'An incomplete issued code was accepted.',
             );
         }
@@ -123,45 +123,45 @@ final class ResultsTest extends TestCase
     {
         $reservation = new ConsumeReservation(new FlowId(3), self::TOKEN, new DateTimeImmutable());
 
-        self::assertFalse((new VerificationSuccess(new FlowId(3)))->isReserved());
-        self::assertTrue((new VerificationSuccess(new FlowId(3), $reservation))->isReserved());
+        self::assertFalse((new VerificationSuccessDTO(new FlowId(3)))->isReserved());
+        self::assertTrue((new VerificationSuccessDTO(new FlowId(3), $reservation))->isReserved());
     }
 
     public function testStartAndIssueOutcomesAreClosedSetsSharingTheRefusals(): void
     {
-        $started = new Started(new FlowId(1), new DateTimeImmutable());
-        $issued = new Issued(self::issued());
-        $cooldown = new CooldownActive(30);
-        $already = new AlreadyActive();
+        $started = new StartedDTO(new FlowId(1), new DateTimeImmutable());
+        $issued = new IssuedDTO(self::issued());
+        $cooldown = new CooldownActiveDTO(30);
+        $already = new AlreadyActiveDTO();
 
-        self::assertInstanceOf(StartOutcome::class, $started);
-        self::assertArrayNotHasKey(IssueOutcome::class, class_implements($started));
-        self::assertInstanceOf(IssueOutcome::class, $issued);
-        self::assertArrayNotHasKey(StartOutcome::class, class_implements($issued));
+        self::assertInstanceOf(StartOutcomeInterface::class, $started);
+        self::assertArrayNotHasKey(IssueOutcomeInterface::class, class_implements($started));
+        self::assertInstanceOf(IssueOutcomeInterface::class, $issued);
+        self::assertArrayNotHasKey(StartOutcomeInterface::class, class_implements($issued));
         foreach ([$cooldown, $already] as $refusal) {
-            self::assertInstanceOf(StartOutcome::class, $refusal);
-            self::assertInstanceOf(IssueOutcome::class, $refusal);
+            self::assertInstanceOf(StartOutcomeInterface::class, $refusal);
+            self::assertInstanceOf(IssueOutcomeInterface::class, $refusal);
         }
     }
 
     public function testCooldownNeverReportsANegativeWait(): void
     {
-        self::assertSame(0, (new CooldownActive(-5))->retryAfterSeconds);
-        self::assertSame(42, (new CooldownActive(42))->retryAfterSeconds);
+        self::assertSame(0, (new CooldownActiveDTO(-5))->retryAfterSeconds);
+        self::assertSame(42, (new CooldownActiveDTO(42))->retryAfterSeconds);
     }
 
     public function testFlowViewIsEligibilityNeutralByShape(): void
     {
-        $class = new ReflectionClass(FlowView::class);
+        $class = new ReflectionClass(FlowViewDTO::class);
         $properties = array_map(static fn(\ReflectionProperty $property): string => $property->getName(), $class->getProperties());
         $methods = array_map(static fn(\ReflectionMethod $method): string => $method->getName(), $class->getMethods());
         $liveFlow = array_map(
             static fn(\ReflectionProperty $property): string => $property->getName(),
-            (new ReflectionClass(LiveFlow::class))->getProperties(),
+            (new ReflectionClass(LiveFlowDTO::class))->getProperties(),
         );
 
         self::assertSame(['liveFlows', 'exhausted', 'nextStartAllowedAt'], $properties);
-        self::assertSame(['__construct', 'isLive'], $methods);
+        self::assertSame(['__construct', 'isLive', 'getIterator', 'jsonSerialize'], $methods, 'Only the iteration over the live flows and the JSON of the same public data were added.');
         self::assertSame(['flowId', 'expiresAt', 'flowAttemptsRemaining'], $liveFlow);
         self::assertSame([], $class->getConstants(), 'FlowView and LiveFlow must not gain anything that reveals a code.');
     }
@@ -169,33 +169,33 @@ final class ResultsTest extends TestCase
     public function testFlowViewHoldsTheLiveFlowsAsAListOfAtMostOne(): void
     {
         $now = new DateTimeImmutable();
-        $flow = new LiveFlow(new FlowId(2), $now, 4);
+        $flow = new LiveFlowDTO(new FlowId(2), $now, 4);
 
-        self::assertFalse((new FlowView([], false, $now))->isLive());
-        self::assertTrue((new FlowView([$flow], false, null))->isLive());
-        self::assertTrue(self::refuses(static fn() => new FlowView([$flow, $flow], false, null)));
-        self::assertTrue(self::refuses(static fn() => new FlowView(['not-a-live-flow'], false, null)));
-        self::assertTrue(self::refuses(static fn() => new FlowView([new \stdClass()], false, null)));
-        self::assertTrue(self::refuses(static fn() => new FlowView([7 => $flow], false, null)));
-        self::assertTrue(self::refuses(static fn() => new FlowView(['a' => $flow], false, null)));
-        self::assertSame([$flow], (new FlowView([$flow], false, null))->liveFlows);
-        self::assertTrue(self::refuses(static fn() => new LiveFlow(new FlowId(2), $now, -1)));
+        self::assertFalse((new FlowViewDTO([], false, $now))->isLive());
+        self::assertTrue((new FlowViewDTO([$flow], false, null))->isLive());
+        self::assertTrue(self::refuses(static fn() => new FlowViewDTO([$flow, $flow], false, null)));
+        self::assertTrue(self::refuses(static fn() => new FlowViewDTO(['not-a-live-flow'], false, null)));
+        self::assertTrue(self::refuses(static fn() => new FlowViewDTO([new \stdClass()], false, null)));
+        self::assertTrue(self::refuses(static fn() => new FlowViewDTO([7 => $flow], false, null)));
+        self::assertTrue(self::refuses(static fn() => new FlowViewDTO(['a' => $flow], false, null)));
+        self::assertSame([$flow], (new FlowViewDTO([$flow], false, null))->liveFlows);
+        self::assertTrue(self::refuses(static fn() => new LiveFlowDTO(new FlowId(2), $now, -1)));
     }
 
     public function testInvalidationReport(): void
     {
-        self::assertSame(2, (new InvalidationReport(2))->flowsInvalidated);
-        self::assertFalse((new InvalidationReport(0))->cacheCleanupFailed);
-        self::assertTrue((new InvalidationReport(1, true))->cacheCleanupFailed);
-        self::assertTrue(self::refuses(static fn() => new InvalidationReport(-1)));
+        self::assertSame(2, (new InvalidationReportDTO(2))->flowsInvalidated);
+        self::assertFalse((new InvalidationReportDTO(0))->cacheCleanupFailed);
+        self::assertTrue((new InvalidationReportDTO(1, true))->cacheCleanupFailed);
+        self::assertTrue(self::refuses(static fn() => new InvalidationReportDTO(-1)));
     }
 
     public function testRefusalsMayNameTheCurrentFlow(): void
     {
-        self::assertNull((new AlreadyActive())->currentFlowId);
-        self::assertSame(5, (new AlreadyActive(new FlowId(5)))->currentFlowId?->value);
-        self::assertSame(5, (new CooldownActive(10, new FlowId(5)))->currentFlowId?->value);
-        self::assertNull((new CooldownActive(10))->currentFlowId);
+        self::assertNull((new AlreadyActiveDTO())->currentFlowId);
+        self::assertSame(5, (new AlreadyActiveDTO(new FlowId(5)))->currentFlowId?->value);
+        self::assertSame(5, (new CooldownActiveDTO(10, new FlowId(5)))->currentFlowId?->value);
+        self::assertNull((new CooldownActiveDTO(10))->currentFlowId);
     }
 
     public function testSecretCarryingConstructorsMarkTheirSecretsSensitive(): void
@@ -214,21 +214,21 @@ final class ResultsTest extends TestCase
 
     public function testErasureIsCompleteOnlyWhenEveryComponentIsClear(): void
     {
-        $clear = [ErasureStatus::Erased, ErasureStatus::NotApplicable];
-        $unclear = [ErasureStatus::NotErasable, ErasureStatus::Failed];
+        $clear = [ErasureStatusEnum::Erased, ErasureStatusEnum::NotApplicable];
+        $unclear = [ErasureStatusEnum::NotErasable, ErasureStatusEnum::Failed];
 
         foreach ($clear as $database) {
             foreach ($clear as $cache) {
                 foreach ($clear as $throttle) {
-                    self::assertTrue((new ErasureReport($database, $cache, $throttle))->isComplete());
+                    self::assertTrue((new ErasureReportDTO($database, $cache, $throttle))->isComplete());
                 }
             }
         }
 
         foreach ($unclear as $bad) {
-            self::assertFalse((new ErasureReport($bad, ErasureStatus::Erased, ErasureStatus::Erased))->isComplete());
-            self::assertFalse((new ErasureReport(ErasureStatus::Erased, $bad, ErasureStatus::Erased))->isComplete());
-            self::assertFalse((new ErasureReport(ErasureStatus::Erased, ErasureStatus::Erased, $bad))->isComplete());
+            self::assertFalse((new ErasureReportDTO($bad, ErasureStatusEnum::Erased, ErasureStatusEnum::Erased))->isComplete());
+            self::assertFalse((new ErasureReportDTO(ErasureStatusEnum::Erased, $bad, ErasureStatusEnum::Erased))->isComplete());
+            self::assertFalse((new ErasureReportDTO(ErasureStatusEnum::Erased, ErasureStatusEnum::Erased, $bad))->isComplete());
         }
     }
 }

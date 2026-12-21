@@ -6,8 +6,8 @@ namespace Maatify\Verification\Tests\Support;
 
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
  * A replacement throttle that allows everything, holds actor data and can erase it (or fail to).

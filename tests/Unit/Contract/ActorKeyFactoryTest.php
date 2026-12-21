@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Contract;
 
-use Maatify\Verification\Enum\CodeKind;
+use Maatify\Verification\Enum\CodeKindEnum;
 use Maatify\Verification\Exception\ActorTypeRequiredException;
 use Maatify\Verification\Exception\InvalidIdentifierException;
 use Maatify\Verification\Exception\InvalidPolicyException;
-use Maatify\Verification\Policy\VerificationPolicy;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Value\ActorKeyFactory;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\Factory\ActorKeyFactory;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -26,7 +26,7 @@ final class ActorKeyFactoryTest extends TestCase
         return new VerificationPolicyRegistry([new VerificationPolicy(
             new ActorType($type),
             new VerificationPurpose('email_verification'),
-            CodeKind::Otp,
+            CodeKindEnum::Otp,
             6,
             600,
             5,
@@ -82,7 +82,7 @@ final class ActorKeyFactoryTest extends TestCase
 
     public function testTheFactoryIsAPureResolverAndDoesNotTouchStorage(): void
     {
-        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/src/Value/ActorKeyFactory.php');
+        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/src/Factory/ActorKeyFactory.php');
 
         self::assertDoesNotMatchRegularExpression('/\bPDO\b|->query\(|->exec\(|->prepare\(/', $source);
     }

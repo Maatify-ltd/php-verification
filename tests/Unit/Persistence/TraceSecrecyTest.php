@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Unit\Persistence;
 
 use Closure;
-use Maatify\Verification\Engine\CoreVerificationService;
-use Maatify\Verification\Persistence\Column;
-use Maatify\Verification\Persistence\FlowRepository;
+use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Repository\Pdo\Column;
+use Maatify\Verification\Repository\Pdo\FlowRepository;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use SensitiveParameter;

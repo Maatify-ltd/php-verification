@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\HashKeyProviderInterface;
-use Maatify\Verification\Enum\ErasureStatus;
+use Maatify\Verification\Enum\ErasureStatusEnum;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Exception\VerificationKeyUnavailableException;
-use Maatify\Verification\Result\VerificationSuccess;
+use Maatify\Verification\DTO\VerificationSuccessDTO;
 use Maatify\Verification\Tests\Support\CollectingLogger;
 use Maatify\Verification\Tests\Support\DefectiveReadCache;
 use Maatify\Verification\Tests\Support\ThrowingLogger;
@@ -25,11 +25,11 @@ final class CacheCleanupIsolationTest extends EngineTestCase
         $logger = new CollectingLogger();
         $service = $this->build(cache: new DefectiveReadCache(), logger: $logger);
         $outcome = $service->issue($this->actor(), $this->email());
-        self::assertInstanceOf(\Maatify\Verification\Result\Issued::class, $outcome);
+        self::assertInstanceOf(\Maatify\Verification\DTO\IssuedDTO::class, $outcome);
 
         $success = $service->verify($this->actor(), $this->email(), $outcome->code->reveal());
 
-        self::assertInstanceOf(VerificationSuccess::class, $success, 'The code was consumed; the cache cannot take that result away.');
+        self::assertInstanceOf(VerificationSuccessDTO::class, $success, 'The code was consumed; the cache cannot take that result away.');
         self::assertContains('error: Could not drop the cached views of an actor; the cache lifetime bounds the staleness.', $logger->lines);
     }
 
@@ -37,7 +37,7 @@ final class CacheCleanupIsolationTest extends EngineTestCase
     {
         $service = $this->build(cache: new DefectiveReadCache());
         $outcome = $service->issue($this->actor(), $this->email());
-        self::assertInstanceOf(\Maatify\Verification\Result\Issued::class, $outcome);
+        self::assertInstanceOf(\Maatify\Verification\DTO\IssuedDTO::class, $outcome);
         $wrong = $outcome->code->reveal() === '000000' ? '000001' : '000000';
 
         $thrown = $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $wrong));
@@ -74,7 +74,7 @@ final class CacheCleanupIsolationTest extends EngineTestCase
         self::assertTrue($report->cacheCleanupFailed);
 
         $erased = $service->eraseActor($this->actor());
-        self::assertSame(ErasureStatus::Failed, $erased->cache);
+        self::assertSame(ErasureStatusEnum::Failed, $erased->cache);
     }
 
     public function testAnOutageIsStillOnlyAWarning(): void
@@ -93,12 +93,12 @@ final class CacheCleanupIsolationTest extends EngineTestCase
         $logger = new ThrowingLogger();
         $service = $this->build(cache: new DefectiveReadCache(), logger: $logger);
         $outcome = $service->issue($this->actor(), $this->email());
-        self::assertInstanceOf(\Maatify\Verification\Result\Issued::class, $outcome);
+        self::assertInstanceOf(\Maatify\Verification\DTO\IssuedDTO::class, $outcome);
         $code = $outcome->code->reveal();
         $wrong = $code === '000000' ? '000001' : '000000';
 
         self::assertSame(InvalidVerificationCodeException::class, $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $wrong)));
-        self::assertInstanceOf(VerificationSuccess::class, $service->verify($this->actor(), $this->email(), $code));
+        self::assertInstanceOf(VerificationSuccessDTO::class, $service->verify($this->actor(), $this->email(), $code));
         self::assertGreaterThan(0, $logger->calls, 'The logger was really reached and really threw.');
     }
 

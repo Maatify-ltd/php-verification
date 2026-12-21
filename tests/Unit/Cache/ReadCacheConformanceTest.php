@@ -5,15 +5,15 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Unit\Cache;
 
 use Closure;
-use Maatify\Verification\Cache\InMemoryReadCache;
-use Maatify\Verification\Contract\ReadToken;
+use Maatify\Verification\Adapter\Memory\InMemoryReadCache;
+use Maatify\Verification\ValueObject\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
-use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Testing\ReadCacheConformance;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\Contract\Conformance\ReadCacheConformance;
 use Maatify\Verification\Tests\Support\MutableClock;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -41,7 +41,7 @@ final class ReadCacheConformanceTest extends TestCase
     {
         $clock = MutableClock::at('2026-06-01 10:00:00');
         $cache = new InMemoryReadCache($clock);
-        $view = new FlowView([], false, null);
+        $view = new FlowViewDTO([], false, null);
         $purpose = new VerificationPurpose('email_verification');
 
         for ($i = 1; $i <= 200; ++$i) {
@@ -80,7 +80,7 @@ final class ReadCacheConformanceTest extends TestCase
     {
         $clock = MutableClock::at('2026-06-01 10:00:00');
         $cache = new InMemoryReadCache($clock);
-        $view = new FlowView([], false, null);
+        $view = new FlowViewDTO([], false, null);
         $purpose = new VerificationPurpose('email_verification');
         $first = new ActorKey(new ActorType('customer'), 'first');
         $old = $cache->beginRead($first);
@@ -98,7 +98,7 @@ final class ReadCacheConformanceTest extends TestCase
     {
         $cache = new InMemoryReadCache(MutableClock::at('2026-06-01 10:00:00'));
         $tracked = new \ReflectionProperty($cache, 'generations');
-        $view = new FlowView([], false, null);
+        $view = new FlowViewDTO([], false, null);
         $purpose = new VerificationPurpose('email_verification');
         $actor = new ActorKey(new ActorType('customer'), 'a');
         $old = $cache->beginRead($actor);
@@ -147,12 +147,12 @@ final class ReadCacheConformanceTest extends TestCase
                 throw new \RuntimeException('down');
             }
 
-            public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView
+            public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowViewDTO
             {
                 throw new \RuntimeException('down');
             }
 
-            public function put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool
+            public function put(ReadToken $token, VerificationPurpose $purpose, FlowViewDTO $view, int $ttlSeconds): bool
             {
                 throw new \RuntimeException('down');
             }

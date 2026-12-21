@@ -6,11 +6,11 @@ namespace Maatify\Verification\Tests\Integration\Redis;
 
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
-use Maatify\Verification\Enum\ErasureStatus;
-use Maatify\Verification\Enum\ReadConsistency;
+use Maatify\Verification\Enum\ErasureStatusEnum;
+use Maatify\Verification\Enum\ReadConsistencyEnum;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
-use Maatify\Verification\Result\CooldownActive;
-use Maatify\Verification\Result\Started;
+use Maatify\Verification\DTO\CooldownActiveDTO;
+use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\Tests\Integration\Engine\EngineTestCase;
 use Maatify\Verification\Tests\Support\Redis\Endpoint;
 use Maatify\Verification\Tests\Support\Redis\Fixtures;
@@ -69,10 +69,10 @@ final class RedisLayerEngineTest extends EngineTestCase
                     continue;
                 }
 
-                self::assertInstanceOf(Started::class, $service->startFlow($actor, $this->email()), $label . ': the cache never changes a decision');
-                $fresh = $service->inspect($actor, $this->email(), ReadConsistency::Fresh);
-                $first = $service->inspect($actor, $this->email(), ReadConsistency::Cached);
-                $second = $service->inspect($actor, $this->email(), ReadConsistency::Cached);
+                self::assertInstanceOf(StartedDTO::class, $service->startFlow($actor, $this->email()), $label . ': the cache never changes a decision');
+                $fresh = $service->inspect($actor, $this->email(), ReadConsistencyEnum::Fresh);
+                $first = $service->inspect($actor, $this->email(), ReadConsistencyEnum::Cached);
+                $second = $service->inspect($actor, $this->email(), ReadConsistencyEnum::Cached);
 
                 self::assertEquals($fresh, $first, $label . ': a Cached read equals a Fresh read');
                 self::assertEquals($fresh, $second, $label);
@@ -85,12 +85,12 @@ final class RedisLayerEngineTest extends EngineTestCase
         $complete = $this->build(throttle: Fixtures::throttle($this->redis, $this->prefix . 't:'), cache: Fixtures::cache($this->redis, $this->prefix . 'c:'));
         $actor = $this->actor('201');
         $complete->startFlow($actor, $this->email());
-        $complete->inspect($actor, $this->email(), ReadConsistency::Cached);
+        $complete->inspect($actor, $this->email(), ReadConsistencyEnum::Cached);
 
         $report = $complete->eraseActor($actor);
 
-        self::assertSame(ErasureStatus::Erased, $report->cache);
-        self::assertSame(ErasureStatus::Erased, $report->throttle);
+        self::assertSame(ErasureStatusEnum::Erased, $report->cache);
+        self::assertSame(ErasureStatusEnum::Erased, $report->throttle);
         self::assertTrue($report->isComplete());
         self::assertSame([], $this->redis->command('KEYS', $this->prefix . '*'));
 
@@ -101,8 +101,8 @@ final class RedisLayerEngineTest extends EngineTestCase
 
         $unproven = $partial->eraseActor($other);
 
-        self::assertSame(ErasureStatus::Failed, $unproven->cache, 'A history that is not attested complete is never reported as erased.');
-        self::assertSame(ErasureStatus::Failed, $unproven->throttle);
+        self::assertSame(ErasureStatusEnum::Failed, $unproven->cache, 'A history that is not attested complete is never reported as erased.');
+        self::assertSame(ErasureStatusEnum::Failed, $unproven->throttle);
         self::assertFalse($unproven->isComplete());
     }
 
@@ -132,8 +132,8 @@ final class RedisLayerEngineTest extends EngineTestCase
         $service = $this->build(cache: $cache, logger: $logger);
         $actor = $this->actor('501');
         $service->startFlow($actor, $this->email());
-        $fresh = $service->inspect($actor, $this->email(), ReadConsistency::Fresh);
-        $service->inspect($actor, $this->email(), ReadConsistency::Cached);
+        $fresh = $service->inspect($actor, $this->email(), ReadConsistencyEnum::Fresh);
+        $service->inspect($actor, $this->email(), ReadConsistencyEnum::Cached);
 
         $keys = $this->redis->command('KEYS', $this->prefix . 'c:e:*');
         self::assertIsArray($keys);
@@ -147,7 +147,7 @@ final class RedisLayerEngineTest extends EngineTestCase
             $this->redis->command('SET', $key, $otherGeneration ? (string) preg_replace('/"g":"[^"]*"/', '"g":"a-different-generation"', $corrupt, 1) : $corrupt, 'EX', 60);
         }
 
-        $served = $service->inspect($actor, $this->email(), ReadConsistency::Cached);
+        $served = $service->inspect($actor, $this->email(), ReadConsistencyEnum::Cached);
 
         self::assertEquals($fresh, $served, 'The view comes from the database, equal to the fresh one.');
         self::assertNotSame([], $logger->warnings, 'The corrupt entry was logged as a cache failure, not served and not silently missed.');
@@ -157,13 +157,13 @@ final class RedisLayerEngineTest extends EngineTestCase
     {
         $service = $this->build(throttle: Fixtures::throttle($this->redis, $this->prefix . 't:'), cache: Fixtures::cache($this->redis, $this->prefix . 'c:'));
         $actor = $this->actor('301');
-        self::assertInstanceOf(Started::class, $service->startFlow($actor, $this->email()));
+        self::assertInstanceOf(StartedDTO::class, $service->startFlow($actor, $this->email()));
         $service->invalidateAllFor($actor, $this->email());
 
         $this->redis->flushAll();
 
         $again = $service->startFlow($actor, $this->email());
-        self::assertInstanceOf(CooldownActive::class, $again, 'The cooldown ladder lives in the database and survives a Redis flush.');
+        self::assertInstanceOf(CooldownActiveDTO::class, $again, 'The cooldown ladder lives in the database and survives a Redis flush.');
         self::assertSame(60, $again->retryAfterSeconds);
     }
 
@@ -172,12 +172,12 @@ final class RedisLayerEngineTest extends EngineTestCase
         $service = $this->build(throttle: Fixtures::throttle($this->redis, $this->prefix . 't:'), cache: Fixtures::cache($this->redis, $this->prefix . 'c:'));
         $actor = $this->actor('401');
         $issued = $service->issue($actor, $this->email());
-        $service->inspect($actor, $this->email(), ReadConsistency::Cached);
+        $service->inspect($actor, $this->email(), ReadConsistencyEnum::Cached);
 
         $dump = $this->dump();
 
         self::assertNotSame('', $dump, 'Redis really held data.');
-        self::assertInstanceOf(\Maatify\Verification\Result\Issued::class, $issued);
+        self::assertInstanceOf(\Maatify\Verification\DTO\IssuedDTO::class, $issued);
         // The code is six random digits, and the dump holds random hex (generations, run prefix): a bare substring match
         // would fail by chance (it did, in CI). A stored code would stand alone as a key segment or a value, so it is
         // looked for as a token bounded by anything that is not a letter or digit.

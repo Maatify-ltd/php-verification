@@ -29,6 +29,6 @@ final class DefaultActorTypeAuthorityTest extends TestCase
 
         self::assertStringContainsString('ActorKeyFactory::make', $reference);
         self::assertStringContainsString('ActorTypeRequiredException', $reference);
-        self::assertStringNotContainsString('?ActorType', (string) file_get_contents($root . '/src/VerificationServiceInterface.php'));
+        self::assertStringNotContainsString('?ActorType', (string) file_get_contents($root . '/src/Service/VerificationServiceInterface.php'));
     }
 }

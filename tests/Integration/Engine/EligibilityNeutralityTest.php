@@ -5,14 +5,14 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use DateTimeImmutable;
-use Maatify\Verification\Cache\InMemoryReadCache;
-use Maatify\Verification\Enum\ReadConsistency;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Result\StartOutcome;
-use Maatify\Verification\Result\Started;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\Adapter\Memory\InMemoryReadCache;
+use Maatify\Verification\Enum\ReadConsistencyEnum;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\DTO\StartOutcomeInterface;
+use Maatify\Verification\DTO\StartedDTO;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\FlowId;
 use Throwable;
 
 /**
@@ -63,7 +63,7 @@ final class EligibilityNeutralityTest extends EngineTestCase
         // 1. Start the flow for both. Neither has a code.
         $each('start', function (ActorKey $actor, string $who) use ($service, $purpose, &$flows): string {
             $outcome = $service->startFlow($actor, $purpose);
-            $flows[(int) $who] = $outcome instanceof Started ? $outcome->flowId : null;
+            $flows[(int) $who] = $outcome instanceof StartedDTO ? $outcome->flowId : null;
 
             return $this->describeStart($outcome);
         });
@@ -73,8 +73,8 @@ final class EligibilityNeutralityTest extends EngineTestCase
         $secret = $issued->reveal();
 
         $views = function (string $step) use ($each, $service, $purpose): void {
-            $each($step . ' inspect fresh', fn(ActorKey $a): string => $this->describeView($service->inspect($a, $purpose, ReadConsistency::Fresh)));
-            $each($step . ' inspect cached', fn(ActorKey $a): string => $this->describeView($service->inspect($a, $purpose, ReadConsistency::Cached)));
+            $each($step . ' inspect fresh', fn(ActorKey $a): string => $this->describeView($service->inspect($a, $purpose, ReadConsistencyEnum::Fresh)));
+            $each($step . ' inspect cached', fn(ActorKey $a): string => $this->describeView($service->inspect($a, $purpose, ReadConsistencyEnum::Cached)));
             $each($step . ' counters', fn(ActorKey $a, string $who): string => $this->counters($who));
         };
 
@@ -94,7 +94,7 @@ final class EligibilityNeutralityTest extends EngineTestCase
         $views('after 61 s');
         $each('start after cooldown', function (ActorKey $a, string $who) use ($service, $purpose, &$flows): string {
             $outcome = $service->startFlow($a, $purpose);
-            $flows[(int) $who] = $outcome instanceof Started ? $outcome->flowId : $flows[(int) $who];
+            $flows[(int) $who] = $outcome instanceof StartedDTO ? $outcome->flowId : $flows[(int) $who];
 
             return $this->describeStart($outcome);
         });
@@ -161,27 +161,27 @@ final class EligibilityNeutralityTest extends EngineTestCase
         }
     }
 
-    private function failure(callable $verify, ActorKey $actor, \Maatify\Verification\Value\VerificationPurpose $purpose, string $code, ?FlowId $flow): string
+    private function failure(callable $verify, ActorKey $actor, \Maatify\Verification\ValueObject\VerificationPurpose $purpose, string $code, ?FlowId $flow): string
     {
         $verify($actor, $purpose, $code, $flow);
 
         return 'unexpected success';
     }
 
-    private function describeStart(StartOutcome $outcome): string
+    private function describeStart(StartOutcomeInterface $outcome): string
     {
         return match (true) {
-            $outcome instanceof Started => 'Started expires=+' . $this->offset($outcome->expiresAt),
-            $outcome instanceof \Maatify\Verification\Result\CooldownActive => 'CooldownActive retryAfter=' . $outcome->retryAfterSeconds,
-            $outcome instanceof \Maatify\Verification\Result\AlreadyActive => 'AlreadyActive',
+            $outcome instanceof StartedDTO => 'Started expires=+' . $this->offset($outcome->expiresAt),
+            $outcome instanceof \Maatify\Verification\DTO\CooldownActiveDTO => 'CooldownActive retryAfter=' . $outcome->retryAfterSeconds,
+            $outcome instanceof \Maatify\Verification\DTO\AlreadyActiveDTO => 'AlreadyActive',
             default => $outcome::class,
         };
     }
 
-    private function describeView(FlowView $view): string
+    private function describeView(FlowViewDTO $view): string
     {
         $flows = array_map(
-            fn(\Maatify\Verification\Result\LiveFlow $flow): string => 'live(expires=+' . $this->offset($flow->expiresAt) . ',attempts=' . $flow->flowAttemptsRemaining . ')',
+            fn(\Maatify\Verification\DTO\LiveFlowDTO $flow): string => 'live(expires=+' . $this->offset($flow->expiresAt) . ',attempts=' . $flow->flowAttemptsRemaining . ')',
             $view->liveFlows,
         );
 

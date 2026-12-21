@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use Maatify\Verification\Enum\ErasureStatus;
-use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Enum\ErasureStatusEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Exception\ActiveTransactionException;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Result\Issued;
-use Maatify\Verification\Result\Started;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\DTO\IssuedDTO;
+use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\Tests\Support\ErasableThrottle;
 use Maatify\Verification\Tests\Support\RecordingCache;
-use Maatify\Verification\Throttle\NullThrottle;
+use Maatify\Verification\Adapter\NullThrottle;
 
 /**
  * `eraseActor` (design 3.8, D16): every row that carries the actor is deleted, per scope under its lock, in
@@ -45,9 +45,9 @@ final class EraseTest extends EngineTestCase
 
         $report = $this->service->eraseActor($this->actor());
 
-        self::assertSame(ErasureStatus::Erased, $report->database);
-        self::assertSame(ErasureStatus::NotApplicable, $report->cache);
-        self::assertSame(ErasureStatus::NotApplicable, $report->throttle);
+        self::assertSame(ErasureStatusEnum::Erased, $report->database);
+        self::assertSame(ErasureStatusEnum::NotApplicable, $report->cache);
+        self::assertSame(ErasureStatusEnum::NotApplicable, $report->throttle);
         self::assertTrue($report->isComplete());
         self::assertSame(0, $this->rowsOf('42'));
         self::assertSame(0, count($this->rows('SELECT `id` FROM `' . Tables::SCOPES . "` WHERE `actor_id` = '42'")));
@@ -71,7 +71,7 @@ final class EraseTest extends EngineTestCase
         $this->issued();
         $this->service->eraseActor($this->actor());
 
-        self::assertInstanceOf(Started::class, $this->service->startFlow($this->actor(), $this->email()), 'No cooldown or budget survives the erasure.');
+        self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor(), $this->email()), 'No cooldown or budget survives the erasure.');
     }
 
     public function testItRefusesToRunInsideAnOpenTransaction(): void
@@ -118,10 +118,10 @@ final class EraseTest extends EngineTestCase
 
         $report = $this->service->eraseActor($this->actor());
 
-        self::assertSame(ErasureStatus::Failed, $report->database);
+        self::assertSame(ErasureStatusEnum::Failed, $report->database);
         self::assertFalse($report->isComplete());
         self::assertSame(1, $this->rowsOf('42'), 'Only the locked flow is left.');
-        self::assertSame(FlowState::Superseded, $this->stateOf($locked->flowId));
+        self::assertSame(FlowStateEnum::Superseded, $this->stateOf($locked->flowId));
         self::assertSame(0, count($this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $newer->flowId->value)));
 
         $consumer->rollBack();
@@ -147,7 +147,7 @@ final class EraseTest extends EngineTestCase
         $report = $this->service->eraseActor($this->actor());
 
         self::assertLessThan(2.0, microtime(true) - $started, 'No wait on a locked code row.');
-        self::assertSame(ErasureStatus::Failed, $report->database);
+        self::assertSame(ErasureStatusEnum::Failed, $report->database);
         self::assertFalse($report->isComplete());
         self::assertSame(1, $this->rowsOf('42'), 'Only the deferred flow is left.');
         self::assertCount(1, $this->rows('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ' . $locked->flowId->value), 'Its code stays with it.');
@@ -196,7 +196,7 @@ final class EraseTest extends EngineTestCase
         $report = $this->service->eraseActor($this->actor());
 
         self::assertLessThan(2.0, microtime(true) - $started, 'No wait on a locked code row.');
-        self::assertSame(ErasureStatus::Failed, $report->database, 'Deferred rows remain, so the erasure is not claimed.');
+        self::assertSame(ErasureStatusEnum::Failed, $report->database, 'Deferred rows remain, so the erasure is not claimed.');
         self::assertSame(
             $lockedIds,
             array_map(
@@ -223,14 +223,14 @@ final class EraseTest extends EngineTestCase
 
         $report = $service->eraseActor($this->actor());
 
-        self::assertSame(ErasureStatus::Erased, $report->cache);
+        self::assertSame(ErasureStatusEnum::Erased, $report->cache);
         self::assertSame([$this->actor()->canonical()], $cache->dropped);
         self::assertTrue($report->isComplete());
 
         $broken = $this->build(cache: new RecordingCache(failing: true))->eraseActor($this->actor());
 
-        self::assertSame(ErasureStatus::Failed, $broken->cache);
-        self::assertSame(ErasureStatus::Erased, $broken->database);
+        self::assertSame(ErasureStatusEnum::Failed, $broken->cache);
+        self::assertSame(ErasureStatusEnum::Erased, $broken->database);
         self::assertFalse($broken->isComplete());
     }
 
@@ -239,25 +239,25 @@ final class EraseTest extends EngineTestCase
         $throttle = new ErasableThrottle();
         $report = $this->build(throttle: $throttle)->eraseActor($this->actor());
 
-        self::assertSame(ErasureStatus::Erased, $report->throttle);
+        self::assertSame(ErasureStatusEnum::Erased, $report->throttle);
         self::assertSame(['customer:42'], $throttle->erased);
 
         $failing = $this->build(throttle: new ErasableThrottle(failing: true))->eraseActor($this->actor());
 
-        self::assertSame(ErasureStatus::Failed, $failing->throttle);
+        self::assertSame(ErasureStatusEnum::Failed, $failing->throttle);
         self::assertFalse($failing->isComplete());
     }
 
     public function testAReplacementThrottleThatCannotEraseIsReportedAsNotErasable(): void
     {
         $plain = new class implements \Maatify\Verification\Contract\IssuanceThrottleInterface {
-            public function assertAllowed(\Maatify\Verification\Value\ActorType $actorType, string $actorId, \Maatify\Verification\Value\VerificationPurpose $purpose): void {}
+            public function assertAllowed(\Maatify\Verification\ValueObject\ActorType $actorType, string $actorId, \Maatify\Verification\ValueObject\VerificationPurpose $purpose): void {}
         };
 
         $report = $this->build(throttle: $plain)->eraseActor($this->actor());
 
-        self::assertSame(ErasureStatus::NotErasable, $report->throttle);
+        self::assertSame(ErasureStatusEnum::NotErasable, $report->throttle);
         self::assertFalse($report->isComplete(), 'Complete erasure is never claimed while actor data may remain outside the tables.');
-        self::assertSame(ErasureStatus::NotApplicable, $this->build(throttle: new NullThrottle())->eraseActor($this->actor())->throttle);
+        self::assertSame(ErasureStatusEnum::NotApplicable, $this->build(throttle: new NullThrottle())->eraseActor($this->actor())->throttle);
     }
 }

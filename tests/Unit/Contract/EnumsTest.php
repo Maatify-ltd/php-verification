@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Contract;
 
-use Maatify\Verification\Enum\ConsumeMode;
-use Maatify\Verification\Enum\ErasureStatus;
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Enum\IssueMode;
-use Maatify\Verification\Enum\TransactionOwnership;
+use Maatify\Verification\Enum\ConsumeModeEnum;
+use Maatify\Verification\Enum\ErasureStatusEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\Enum\IssueModeEnum;
+use Maatify\Verification\Enum\TransactionOwnershipEnum;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -18,7 +18,7 @@ final class EnumsTest extends TestCase
 {
     public function testFlowStateHasExactlyTheTenDesignedStatesWithStorageSpelling(): void
     {
-        $values = array_map(static fn(FlowState $state): string => $state->value, FlowState::cases());
+        $values = array_map(static fn(FlowStateEnum $state): string => $state->value, FlowStateEnum::cases());
 
         self::assertSame([
             'open', 'active', 'consuming', 'consumed', 'expired',
@@ -29,8 +29,8 @@ final class EnumsTest extends TestCase
     public function testLiveStatesAreOpenActiveAndConsumingOnly(): void
     {
         $live = array_values(array_map(
-            static fn(FlowState $state): string => $state->value,
-            array_filter(FlowState::cases(), static fn(FlowState $state): bool => $state->isLive()),
+            static fn(FlowStateEnum $state): string => $state->value,
+            array_filter(FlowStateEnum::cases(), static fn(FlowStateEnum $state): bool => $state->isLive()),
         ));
 
         self::assertSame(['open', 'active', 'consuming'], $live);
@@ -38,33 +38,33 @@ final class EnumsTest extends TestCase
 
     public function testTerminalIsTheExactComplementOfLive(): void
     {
-        foreach (FlowState::cases() as $state) {
+        foreach (FlowStateEnum::cases() as $state) {
             self::assertNotSame($state->isLive(), $state->isTerminal(), $state->value);
         }
 
-        self::assertTrue(FlowState::ConsumeUnconfirmed->isTerminal());
-        self::assertTrue(FlowState::Released->isTerminal());
+        self::assertTrue(FlowStateEnum::ConsumeUnconfirmed->isTerminal());
+        self::assertTrue(FlowStateEnum::Released->isTerminal());
     }
 
     public function testSlotHolderEqualsLiveAsTheDatabaseInvariantRequires(): void
     {
-        foreach (FlowState::cases() as $state) {
+        foreach (FlowStateEnum::cases() as $state) {
             self::assertSame($state->isLive(), $state->holdsActiveSlot(), $state->value);
         }
     }
 
     public function testErasureStatusClearness(): void
     {
-        self::assertTrue(ErasureStatus::Erased->isClear());
-        self::assertTrue(ErasureStatus::NotApplicable->isClear());
-        self::assertFalse(ErasureStatus::NotErasable->isClear());
-        self::assertFalse(ErasureStatus::Failed->isClear());
+        self::assertTrue(ErasureStatusEnum::Erased->isClear());
+        self::assertTrue(ErasureStatusEnum::NotApplicable->isClear());
+        self::assertFalse(ErasureStatusEnum::NotErasable->isClear());
+        self::assertFalse(ErasureStatusEnum::Failed->isClear());
     }
 
     public function testModeEnumsExposeOnlyTheDesignedChoices(): void
     {
-        self::assertSame(['immediate_consume', 'transactional_consume'], array_column(ConsumeMode::cases(), 'value'));
-        self::assertSame(['library', 'consumer'], array_column(TransactionOwnership::cases(), 'value'));
-        self::assertSame(['replace_active', 'only_if_no_active'], array_column(IssueMode::cases(), 'value'));
+        self::assertSame(['immediate_consume', 'transactional_consume'], array_column(ConsumeModeEnum::cases(), 'value'));
+        self::assertSame(['library', 'consumer'], array_column(TransactionOwnershipEnum::cases(), 'value'));
+        self::assertSame(['replace_active', 'only_if_no_active'], array_column(IssueModeEnum::cases(), 'value'));
     }
 }

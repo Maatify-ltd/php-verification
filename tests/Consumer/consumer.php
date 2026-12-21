@@ -16,6 +16,7 @@ declare(strict_types=1);
 // a forged token), invalidation, the read cache, erasure, purge and a real two-process race on one code.
 
 use Composer\InstalledVersions;
+use Maatify\Verification\Factory\VerificationFactory;
 
 /** The pipe opened by proc_open at an index, or null; the pipe array's type differs between analyser versions. */
 function pipeAt(mixed $pipes, int $index): mixed
@@ -94,39 +95,39 @@ check(str_starts_with($version, '11.4.'), 'real database boundary reachable: Mar
 
 use Maatify\SharedCommon\Infrastructure\SystemClock;
 use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
-use Maatify\Verification\Engine\CoreVerificationService;
+use Maatify\Verification\Service\CoreVerificationService;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
-use Maatify\Verification\Result\CooldownActive;
-use Maatify\Verification\Result\Issued;
+use Maatify\Verification\DTO\CooldownActiveDTO;
+use Maatify\Verification\DTO\IssuedDTO;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
-use Maatify\Verification\Cache\InMemoryReadCache;
-use Maatify\Verification\Contract\ReadToken;
+use Maatify\Verification\Adapter\Memory\InMemoryReadCache;
+use Maatify\Verification\ValueObject\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
-use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Engine\PurgeExpiredCodes;
-use Maatify\Verification\Enum\ConsumeMode;
-use Maatify\Verification\Enum\ReadConsistency;
-use Maatify\Verification\Result\ConsumeReservation;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\Service\PurgeExpiredCodes;
+use Maatify\Verification\Enum\ConsumeModeEnum;
+use Maatify\Verification\Enum\ReadConsistencyEnum;
+use Maatify\Verification\ValueObject\ConsumeReservation;
 use Maatify\SharedCommon\Contracts\ClockInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
-use Maatify\Verification\Enum\CodeKind;
-use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Enum\CodeKindEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Exception\InvalidPolicyException;
 use Maatify\Verification\Exception\PolicyNotRegisteredException;
 use Maatify\Verification\Exception\ConsumptionNotReservedException;
 use Maatify\Verification\Exception\VerificationExceptionInterface;
 use Maatify\Verification\Exception\VerificationKeyUnavailableException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Policy\VerificationPolicy;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Result\IssuedCode;
+use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\ValueObject\IssuedCode;
 use Maatify\Verification\Exception\ActorTypeRequiredException;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorKeyFactory;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\FlowId;
-use Maatify\Verification\Value\VerificationPurpose;
-use Maatify\Verification\VerificationServiceInterface;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\Factory\ActorKeyFactory;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\FlowId;
+use Maatify\Verification\ValueObject\VerificationPurpose;
+use Maatify\Verification\Service\VerificationServiceInterface;
 
 foreach ([
     VerificationServiceInterface::class,
@@ -136,7 +137,7 @@ foreach ([
     ActorKey::class,
     VerificationPolicy::class,
     IssuedCode::class,
-    FlowState::class,
+    FlowStateEnum::class,
 ] as $contractType) {
     $reflection = new ReflectionClass($contractType);
     check(
@@ -197,7 +198,7 @@ try {
 $policy = new VerificationPolicy(
     actorType: $actor->type,
     purpose: $purpose,
-    codeKind: CodeKind::Otp,
+    codeKind: CodeKindEnum::Otp,
     codeLength: 6,
     ttlSeconds: 600,
     maxAttempts: 5,
@@ -215,7 +216,7 @@ try {
     check(true, 'an unregistered pair fails closed');
 }
 try {
-    new VerificationPolicy($actor->type, $purpose, CodeKind::Otp, 6, 600, 5, 10, 3600, [60, 120, 300], 30);
+    new VerificationPolicy($actor->type, $purpose, CodeKindEnum::Otp, 6, 600, 5, 10, 3600, [60, 120, 300], 30);
     check(false, 'a policy with a cooldown window shorter than its ladder is refused');
 } catch (InvalidPolicyException) {
     check(true, 'a policy with a cooldown window shorter than its ladder is refused');
@@ -231,7 +232,7 @@ try {
 }
 
 // A raw code never leaves an issued code through serialization.
-$issued = new IssuedCode(new FlowId(1), '123456', CodeKind::Otp, new DateTimeImmutable('2030-01-01T00:00:00+00:00'), 'fp');
+$issued = new IssuedCode(new FlowId(1), '123456', CodeKindEnum::Otp, new DateTimeImmutable('2030-01-01T00:00:00+00:00'), 'fp');
 try {
     serialize($issued);
     check(false, 'an issued code cannot be serialized');
@@ -289,19 +290,19 @@ try {
             $this->lines[] = (is_scalar($level) ? (string) $level : 'unknown') . ': ' . $message;
         }
     };
-    $service = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('Africa/Cairo')), null, $logger);
+    $service = VerificationFactory::fromPdo($pdo, $registry, $keys, new SystemClock(new DateTimeZone('Africa/Cairo')), null, $logger);
 
     $first = $service->issue($actor, $purpose);
     // The clock is not UTC: instants are stored as UTC and compared as instants, so the zone must not matter.
-    check($first instanceof Issued && preg_match('/\A\d{6}\z/', $first->code->reveal()) === 1, 'issue returns a six-digit code to the caller');
+    check($first instanceof IssuedDTO && preg_match('/\A\d{6}\z/', $first->code->reveal()) === 1, 'issue returns a six-digit code to the caller');
 
     $again = $service->issue($actor, $purpose);
-    check($again instanceof CooldownActive && $again->retryAfterSeconds >= 1 && $again->retryAfterSeconds <= 60, 'a second issue inside the cooldown is a result, not an error');
+    check($again instanceof CooldownActiveDTO && $again->retryAfterSeconds >= 1 && $again->retryAfterSeconds <= 60, 'a second issue inside the cooldown is a result, not an error');
 
     $view = $service->inspect($actor, $purpose);
     check(count($view->liveFlows) === 1 && $view->liveFlows[0]->flowAttemptsRemaining === 5 && $view->nextStartAllowedAt !== null, 'inspect reports one live flow, its attempts and the cooldown end');
 
-    $rawCode = $first instanceof Issued ? $first->code->reveal() : '';
+    $rawCode = $first instanceof IssuedDTO ? $first->code->reveal() : '';
     $wrong = $rawCode === '000000' ? '000001' : '000000';
     try {
         $service->verify($actor, $purpose, $wrong);
@@ -313,7 +314,7 @@ try {
     check($afterWrong->liveFlows[0]->flowAttemptsRemaining === 4, 'the wrong attempt was charged to the flow');
 
     $success = $service->verify($actor, $purpose, $rawCode);
-    check($first instanceof Issued && $success->flowId->equals($first->code->flowId) && !$success->isReserved(), 'the correct code verifies and consumes the flow');
+    check($first instanceof IssuedDTO && $success->flowId->equals($first->code->flowId) && !$success->isReserved(), 'the correct code verifies and consumes the flow');
     check($service->inspect($actor, $purpose)->liveFlows === [], 'after the success no flow is live');
 
     try {
@@ -331,7 +332,7 @@ try {
     check($logger->lines === [], 'no warning was logged on the normal path');
 
     // ---- Reservation consumption, invalidation, read cache, erasure, purge and a real race (P3-P7) -----
-    $reserveService = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), logger: $logger);
+    $reserveService = VerificationFactory::fromPdo($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), logger: $logger);
     $states = static function () use ($pdo): array {
         $statement = $pdo->query('SELECT `state` FROM `maa_verification_issuance_ledger` ORDER BY `id`');
 
@@ -340,8 +341,8 @@ try {
     /** @return array{string, ConsumeReservation} */
     $reserveFor = static function (ActorKey $who) use ($reserveService, $purpose): array {
         $issued = $reserveService->issue($who, $purpose);
-        $raw = $issued instanceof Issued ? $issued->code->reveal() : '';
-        $reserved = $reserveService->verify($who, $purpose, $raw, mode: ConsumeMode::TransactionalConsume);
+        $raw = $issued instanceof IssuedDTO ? $issued->code->reveal() : '';
+        $reserved = $reserveService->verify($who, $purpose, $raw, mode: ConsumeModeEnum::TransactionalConsume);
 
         return [$raw, $reserved->reservation ?? throw new LogicException('TransactionalConsume returned no reservation.')];
     };
@@ -412,7 +413,7 @@ try {
             return $this->inner->beginRead($actor);
         }
 
-        public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView
+        public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowViewDTO
         {
             $view = $this->inner->get($actor, $purpose);
             $this->hits += $view === null ? 0 : 1;
@@ -420,7 +421,7 @@ try {
             return $view;
         }
 
-        public function put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool
+        public function put(ReadToken $token, VerificationPurpose $purpose, FlowViewDTO $view, int $ttlSeconds): bool
         {
             $accepted = $this->inner->put($token, $purpose, $view, $ttlSeconds);
             $this->stored += $accepted ? 1 : 0;
@@ -433,14 +434,14 @@ try {
             $this->inner->invalidateActor($actor);
         }
     };
-    $cachedService = new CoreVerificationService($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), cache: $cache, logger: $logger);
+    $cachedService = VerificationFactory::fromPdo($pdo, $registry, $keys, new SystemClock(new DateTimeZone('UTC')), cache: $cache, logger: $logger);
     $cached = new ActorKey(new ActorType('customer'), 'cached');
     $cachedService->issue($cached, $purpose);
-    $fresh = $cachedService->inspect($cached, $purpose, ReadConsistency::Fresh);
+    $fresh = $cachedService->inspect($cached, $purpose, ReadConsistencyEnum::Fresh);
     check($cache->hits === 0 && $cache->stored === 0, 'a Fresh read neither reads nor fills the cache');
-    $viewA = $cachedService->inspect($cached, $purpose, ReadConsistency::Cached);
+    $viewA = $cachedService->inspect($cached, $purpose, ReadConsistencyEnum::Cached);
     check($cache->hits === 0 && $cache->stored === 1, 'the first Cached read misses and stores one view');
-    $viewB = $cachedService->inspect($cached, $purpose, ReadConsistency::Cached);
+    $viewB = $cachedService->inspect($cached, $purpose, ReadConsistencyEnum::Cached);
     check($cache->hits === 1 && $cache->stored === 1, 'the second Cached read is served from the cache');
     check(
         count($fresh->liveFlows) === 1 && count($viewA->liveFlows) === 1 && count($viewB->liveFlows) === 1
@@ -451,13 +452,13 @@ try {
         'a cached view equals the Fresh view of the database',
     );
     $cachedService->invalidateAllFor($cached, $purpose);
-    check($cachedService->inspect($cached, $purpose, ReadConsistency::Cached)->liveFlows === [], 'a library write drops the cached view');
+    check($cachedService->inspect($cached, $purpose, ReadConsistencyEnum::Cached)->liveFlows === [], 'a library write drops the cached view');
     check($cache->hits === 1, 'the read after the write was a miss, not the dropped entry');
 
     // A real race: two processes verify the same correct code at the same moment; exactly one wins.
     $racer = new ActorKey(new ActorType('customer'), 'race');
     $raced = $reserveService->issue($racer, $purpose);
-    $raceCode = $raced instanceof Issued ? $raced->code->reveal() : '';
+    $raceCode = $raced instanceof IssuedDTO ? $raced->code->reveal() : '';
     $go = sys_get_temp_dir() . '/consumer-race-go-' . bin2hex(random_bytes(6));
     $here = (string) getcwd();
     $processes = [];
@@ -525,7 +526,7 @@ try {
             return new DateTimeZone('UTC');
         }
     };
-    $purge = new PurgeExpiredCodes($pdo, $registry, $future, $logger);
+    $purge = VerificationFactory::purgeFromPdo($pdo, $registry, $future, $logger);
     $report = $purge->run($purge->minimumRetentionSeconds());
     check($report->flowsDeleted >= 4 && $report->codesDeleted >= 4, 'purge deletes the ended flows and their stored codes');
     $remaining = $pdo->query('SELECT COUNT(*) FROM `maa_verification_issuance_ledger`');
@@ -546,16 +547,16 @@ if (getenv('VERIFICATION_CONSUMER_NO_REDIS_CLIENTS') === '1') {
 }
 check(!class_exists(\Predis\Client::class), 'no Predis in a production install: the layer is optional');
 foreach ([
-    \Maatify\Verification\Redis\ScriptClientInterface::class,
-    \Maatify\Verification\Redis\RedisReadCache::class,
-    \Maatify\Verification\Redis\RedisIssuanceThrottle::class,
-    \Maatify\Verification\Redis\Client\PhpRedisScriptClient::class,
-    \Maatify\Verification\Redis\Client\PredisScriptClient::class,
-    \Maatify\Verification\Testing\IssuanceThrottleConformance::class,
+    \Maatify\Verification\Adapter\Redis\ScriptClientInterface::class,
+    \Maatify\Verification\Adapter\Redis\RedisReadCache::class,
+    \Maatify\Verification\Adapter\Redis\RedisIssuanceThrottle::class,
+    \Maatify\Verification\Adapter\Redis\Client\PhpRedisScriptClient::class,
+    \Maatify\Verification\Adapter\Redis\Client\PredisScriptClient::class,
+    \Maatify\Verification\Contract\Conformance\IssuanceThrottleConformance::class,
 ] as $redisLayerClass) {
     check(class_exists($redisLayerClass) || interface_exists($redisLayerClass), 'the Redis layer loads without a client library: ' . $redisLayerClass);
 }
-foreach ([\Maatify\Verification\Redis\Client\PhpRedisScriptClient::class, \Maatify\Verification\Redis\Client\PredisScriptClient::class] as $bridge) {
+foreach ([\Maatify\Verification\Adapter\Redis\Client\PhpRedisScriptClient::class, \Maatify\Verification\Adapter\Redis\Client\PredisScriptClient::class] as $bridge) {
     try {
         (new \ReflectionClass($bridge))->newInstance(new \stdClass());
         check(false, 'a bridge without its client library reports the missing capability: ' . $bridge);
@@ -563,16 +564,16 @@ foreach ([\Maatify\Verification\Redis\Client\PhpRedisScriptClient::class, \Maati
         check(true, 'a bridge without its client library reports the missing capability: ' . $bridge);
     }
 }
-$replies = new class implements \Maatify\Verification\Redis\ScriptClientInterface {
+$replies = new class implements \Maatify\Verification\Adapter\Redis\ScriptClientInterface {
     public function eval(string $script, array $keys, array $arguments): int
     {
         return 0;
     }
 };
-$redisPolicies = new \Maatify\Verification\Policy\VerificationPolicyRegistry([new \Maatify\Verification\Policy\VerificationPolicy(
-    actorType: new \Maatify\Verification\Value\ActorType('customer'),
-    purpose: new \Maatify\Verification\Value\VerificationPurpose('email_verification'),
-    codeKind: \Maatify\Verification\Enum\CodeKind::Otp,
+$redisPolicies = new \Maatify\Verification\Config\VerificationPolicyRegistry([new \Maatify\Verification\Config\VerificationPolicy(
+    actorType: new \Maatify\Verification\ValueObject\ActorType('customer'),
+    purpose: new \Maatify\Verification\ValueObject\VerificationPurpose('email_verification'),
+    codeKind: \Maatify\Verification\Enum\CodeKindEnum::Otp,
     codeLength: 6,
     ttlSeconds: 600,
     maxAttempts: 3,
@@ -581,11 +582,11 @@ $redisPolicies = new \Maatify\Verification\Policy\VerificationPolicyRegistry([ne
     resendCooldownSchedule: [60],
     resendCooldownWindowSeconds: 3600,
 )]);
-$redisThrottle = new \Maatify\Verification\Redis\RedisIssuanceThrottle($replies, $redisPolicies, 'app:v1:', ['complete' => true, 'retired' => []]);
-$redisThrottle->assertAllowed(new \Maatify\Verification\Value\ActorType('customer'), '42', new \Maatify\Verification\Value\VerificationPurpose('email_verification'));
+$redisThrottle = new \Maatify\Verification\Adapter\Redis\RedisIssuanceThrottle($replies, $redisPolicies, 'app:v1:', ['complete' => true, 'retired' => []]);
+$redisThrottle->assertAllowed(new \Maatify\Verification\ValueObject\ActorType('customer'), '42', new \Maatify\Verification\ValueObject\VerificationPurpose('email_verification'));
 check(true, 'the shipped adapters are built and used from outside with a consumer-written client');
 try {
-    new \Maatify\Verification\Redis\RedisReadCache($replies, $redisPolicies, 'app:v1:', []);
+    new \Maatify\Verification\Adapter\Redis\RedisReadCache($replies, $redisPolicies, 'app:v1:', []);
     check(false, 'the history declaration is mandatory');
 } catch (\Maatify\Verification\Exception\InvalidValueException) {
     check(true, 'the history declaration is mandatory');

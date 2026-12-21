@@ -6,8 +6,8 @@ namespace Maatify\Verification\Tests\Integration\Engine;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Result\Started;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\DTO\StartedDTO;
 
 /**
  * Behavioral half of the single-time-source gate (G7): with the injected clock set years away from the database
@@ -22,7 +22,7 @@ final class ClockSourceTest extends EngineTestCase
         self::assertGreaterThan(60 * 86400, abs((new DateTimeImmutable($databaseNow, new DateTimeZone('UTC')))->getTimestamp() - $injected->getTimestamp()), 'The test clock must be far from the real time.');
 
         $outcome = $this->service->startFlow($this->actor(), $this->email());
-        self::assertInstanceOf(Started::class, $outcome);
+        self::assertInstanceOf(StartedDTO::class, $outcome);
         $this->service->materialize($outcome->flowId);
         $this->service->invalidateAllFor($this->actor(), $this->email());
 

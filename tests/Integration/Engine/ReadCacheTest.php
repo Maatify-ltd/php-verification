@@ -6,17 +6,17 @@ namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\InvalidValueException;
-use Maatify\Verification\Cache\InMemoryReadCache;
-use Maatify\Verification\Engine\CoreVerificationService;
-use Maatify\Verification\Enum\ConsumeMode;
-use Maatify\Verification\Enum\IssueMode;
-use Maatify\Verification\Enum\ReadConsistency;
-use Maatify\Verification\Enum\TransactionOwnership;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Result\CooldownActive;
-use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Result\Started;
-use Maatify\Verification\Result\VerificationSuccess;
+use Maatify\Verification\Adapter\Memory\InMemoryReadCache;
+use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Enum\ConsumeModeEnum;
+use Maatify\Verification\Enum\IssueModeEnum;
+use Maatify\Verification\Enum\ReadConsistencyEnum;
+use Maatify\Verification\Enum\TransactionOwnershipEnum;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\DTO\CooldownActiveDTO;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\DTO\StartedDTO;
+use Maatify\Verification\DTO\VerificationSuccessDTO;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Integration\Support\CountingPdo;
 use Maatify\Verification\Tests\Support\BrokenReadCache;
@@ -24,8 +24,8 @@ use Maatify\Verification\Tests\Support\HookedReadCache;
 use Maatify\Verification\Tests\Support\RecordingCache;
 use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\FlowId;
 use Psr\Log\AbstractLogger;
 use Throwable;
 
@@ -49,7 +49,7 @@ final class ReadCacheTest extends EngineTestCase
         return $this->seen;
     }
 
-    private function remaining(FlowView $view): int
+    private function remaining(FlowViewDTO $view): int
     {
         return $view->liveFlows[0]->flowAttemptsRemaining ?? -1;
     }
@@ -66,20 +66,20 @@ final class ReadCacheTest extends EngineTestCase
     {
         $service = $this->cached(new InMemoryReadCache($this->clock));
         $service->startFlow($this->actor(), $this->email());
-        $first = $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached);
+        $first = $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached);
         self::assertSame(3, $this->remaining($first));
 
         // A change the library did not make, so nothing dropped the entry: the cache still answers.
         $this->pdo->exec('UPDATE `' . Tables::LEDGER . '` SET `flow_attempts` = 1');
-        self::assertSame(3, $this->remaining($service->inspect($this->actor(), $this->email(), ReadConsistency::Cached)), 'The entry is served.');
-        self::assertSame(2, $this->remaining($service->inspect($this->actor(), $this->email(), ReadConsistency::Fresh)), 'Fresh reads the database.');
+        self::assertSame(3, $this->remaining($service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached)), 'The entry is served.');
+        self::assertSame(2, $this->remaining($service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Fresh)), 'Fresh reads the database.');
         self::assertSame(2, $this->remaining($service->inspect($this->actor(), $this->email())), 'Fresh is the default.');
 
         $flow = $service->inspect($this->actor(), $this->email())->liveFlows[0]->flowId;
         $good = $service->materialize($flow);
         $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $this->wrong($good->reveal())));
 
-        self::assertSame(1, $this->remaining($service->inspect($this->actor(), $this->email(), ReadConsistency::Cached)), 'The write dropped the entry.');
+        self::assertSame(1, $this->remaining($service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached)), 'The write dropped the entry.');
     }
 
     public function testACachedReadWithoutACacheIsTheFreshRead(): void
@@ -87,8 +87,8 @@ final class ReadCacheTest extends EngineTestCase
         $this->service->startFlow($this->actor(), $this->email());
 
         self::assertEquals(
-            $this->service->inspect($this->actor(), $this->email(), ReadConsistency::Fresh),
-            $this->service->inspect($this->actor(), $this->email(), ReadConsistency::Cached),
+            $this->service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Fresh),
+            $this->service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached),
         );
     }
 
@@ -97,18 +97,18 @@ final class ReadCacheTest extends EngineTestCase
         $cache = new HookedReadCache(new InMemoryReadCache($this->clock));
         $service = $this->cached($cache);
         $this->thrown(fn() => $service->verify($this->actor(), $this->email(), '000000'));
-        $empty = $service->inspect($this->actor(), $this->email(), ReadConsistency::Fresh);
+        $empty = $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Fresh);
         self::assertFalse($empty->isLive());
 
         // The write commits after the cached read has read the database and before it stores what it read.
         $cache->beforePut = function () use ($service): void {
             $service->startFlow($this->actor(), $this->email());
         };
-        $stale = $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached);
+        $stale = $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached);
         self::assertFalse($stale->isLive(), 'The read itself saw the state before the write.');
         $cache->beforePut = null;
 
-        $next = $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached);
+        $next = $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached);
         self::assertTrue($next->isLive(), 'The refused put left no stale entry behind.');
     }
 
@@ -127,7 +127,7 @@ final class ReadCacheTest extends EngineTestCase
         };
 
         $started = $service->startFlow($this->actor(), $this->email());
-        self::assertInstanceOf(Started::class, $started);
+        self::assertInstanceOf(StartedDTO::class, $started);
         self::assertSame([[1, 0, 0]], $this->seen, 'startFlow: the flow was visible to another connection at the drop.');
 
         $issued = $service->materialize($started->flowId);
@@ -137,7 +137,7 @@ final class ReadCacheTest extends EngineTestCase
         self::assertCount(3, $this->seen);
         self::assertSame(1, ($this->drops()[2] ?? [0, 0, 0])[1], 'verify: the recorded failure was visible at the drop.');
 
-        $reservation = $service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume)->reservation;
+        $reservation = $service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume)->reservation;
         self::assertNotNull($reservation);
         self::assertCount(4, $this->seen);
         self::assertSame(1, ($this->drops()[3] ?? [0, 0, 0])[2], 'A reservation: the consuming state was visible at the drop.');
@@ -165,7 +165,7 @@ final class ReadCacheTest extends EngineTestCase
         $service = $this->build(cache: $recording);
 
         $this->pdo->beginTransaction();
-        $service->startFlow($this->actor(), $this->email(), IssueMode::ReplaceActive, TransactionOwnership::Consumer);
+        $service->startFlow($this->actor(), $this->email(), IssueModeEnum::ReplaceActive, TransactionOwnershipEnum::Consumer);
         $this->pdo->commit();
 
         self::assertSame([], $recording->dropped, 'The library cannot see the consumer\'s commit; the consumer drops.');
@@ -187,8 +187,8 @@ final class ReadCacheTest extends EngineTestCase
         $service = $this->build(cache: $broken, logger: $logger);
         $service->startFlow($this->actor(), $this->email());
 
-        $fresh = $service->inspect($this->actor(), $this->email(), ReadConsistency::Fresh);
-        $cached = $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached);
+        $fresh = $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Fresh);
+        $cached = $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached);
 
         self::assertEquals($fresh, $cached);
         self::assertGreaterThan(0, $broken->calls);
@@ -204,9 +204,9 @@ final class ReadCacheTest extends EngineTestCase
             throw new VerificationInfrastructureException('The write to the cache failed.');
         };
 
-        $cached = $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached);
+        $cached = $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached);
 
-        self::assertEquals($service->inspect($this->actor(), $this->email(), ReadConsistency::Fresh), $cached);
+        self::assertEquals($service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Fresh), $cached);
         self::assertTrue($cached->isLive());
     }
 
@@ -232,26 +232,26 @@ final class ReadCacheTest extends EngineTestCase
         $cache = new InMemoryReadCache($this->clock);
         $service = $this->build(cache: $cache, readCacheTtl: 300);
         $started = $service->startFlow($this->actor(), $this->email());
-        self::assertInstanceOf(Started::class, $started);
+        self::assertInstanceOf(StartedDTO::class, $started);
 
         $this->clock->advance('+30 seconds');
-        $early = $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached);
+        $early = $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached);
         self::assertTrue($early->isLive());
         self::assertNotNull($early->nextStartAllowedAt, 'The ladder step is still running.');
 
         $this->clock->advance('+31 seconds');
-        $later = $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached);
+        $later = $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached);
         self::assertNull($later->nextStartAllowedAt, 'The entry is alive but the instant has passed: the clock answers.');
         self::assertTrue($later->isLive());
 
         // The policy lifetime of a flow is 600 s; the entry stored at 570 s lives until 870 s, so it outlives the flow.
         $this->clock->advance('+509 seconds');
-        $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached);
+        $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached);
         $this->clock->advance('+40 seconds');
-        self::assertFalse($service->inspect($this->actor(), $this->email(), ReadConsistency::Cached)->isLive(), 'A flow that expired is not served from the entry.');
+        self::assertFalse($service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached)->isLive(), 'A flow that expired is not served from the entry.');
         self::assertEquals(
-            $service->inspect($this->actor(), $this->email(), ReadConsistency::Fresh),
-            $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached),
+            $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Fresh),
+            $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached),
         );
     }
 
@@ -267,7 +267,7 @@ final class ReadCacheTest extends EngineTestCase
         };
 
         $before = $counting->statements;
-        $service->inspect($this->actor(), $this->email(), ReadConsistency::Cached);
+        $service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached);
 
         self::assertSame($before, $statements, 'beginRead ran before the first database statement of the read.');
         self::assertGreaterThan($before, $counting->statements, 'The read did reach the database.');
@@ -284,7 +284,7 @@ final class ReadCacheTest extends EngineTestCase
         $actor = $this->actor($id);
         $zero = $this->clock->now()->getTimestamp();
         $log = [];
-        $show = static function (FlowView $view) use ($zero): string {
+        $show = static function (FlowViewDTO $view) use ($zero): string {
             return json_encode([
                 array_map(static fn($f): array => [$f->expiresAt->getTimestamp() - $zero, $f->flowAttemptsRemaining], $view->liveFlows),
                 $view->exhausted,
@@ -304,30 +304,30 @@ final class ReadCacheTest extends EngineTestCase
             }
         };
         $inspect = function () use ($service, $actor, $show, &$log): void {
-            $log[] = 'F' . $show($service->inspect($actor, $this->email(), ReadConsistency::Fresh));
-            $log[] = 'C' . $show($service->inspect($actor, $this->email(), ReadConsistency::Cached));
+            $log[] = 'F' . $show($service->inspect($actor, $this->email(), ReadConsistencyEnum::Fresh));
+            $log[] = 'C' . $show($service->inspect($actor, $this->email(), ReadConsistencyEnum::Cached));
         };
 
         $inspect();
         $issued = $outcome(fn() => $service->issue($actor, $this->email()));
         $inspect();
-        $good = $issued instanceof \Maatify\Verification\Result\Issued ? $issued->code->reveal() : '000000';
+        $good = $issued instanceof \Maatify\Verification\DTO\IssuedDTO ? $issued->code->reveal() : '000000';
         $outcome(fn() => $service->verify($actor, $this->email(), $this->wrong($good)));
         $inspect();
         $again = $outcome(fn() => $service->startFlow($actor, $this->email()));
-        $log[] = $again instanceof CooldownActive ? 'wait' . $again->retryAfterSeconds : 'other';
+        $log[] = $again instanceof CooldownActiveDTO ? 'wait' . $again->retryAfterSeconds : 'other';
         $inspect();
         $ok = $outcome(fn() => $service->verify($actor, $this->email(), $good));
         $log[] = $ok === null ? 'none' : 'ok';
         $inspect();
         $this->clock->advance('+2 minutes');
         $second = $outcome(fn() => $service->issue($actor, $this->email()));
-        $good2 = $second instanceof \Maatify\Verification\Result\Issued ? $second->code->reveal() : '000000';
+        $good2 = $second instanceof \Maatify\Verification\DTO\IssuedDTO ? $second->code->reveal() : '000000';
         $inspect();
-        $held = $outcome(fn() => $service->verify($actor, $this->email(), $good2, mode: ConsumeMode::TransactionalConsume));
+        $held = $outcome(fn() => $service->verify($actor, $this->email(), $good2, mode: ConsumeModeEnum::TransactionalConsume));
         $inspect();
 
-        if ($held instanceof VerificationSuccess && $held->reservation !== null) {
+        if ($held instanceof VerificationSuccessDTO && $held->reservation !== null) {
             $this->pdo->beginTransaction();
             $handle = $service->finalizeConsumption($held->reservation);
             $this->pdo->commit();

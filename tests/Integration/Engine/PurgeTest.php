@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Exception\InvalidValueException;
-use Maatify\Verification\Engine\PurgeExpiredCodes;
-use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Factory\VerificationFactory;
+use Maatify\Verification\Service\PurgeExpiredCodes;
+use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Exception\ActiveTransactionException;
 use Maatify\Verification\Exception\RetentionTooShortException;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Result\CooldownActive;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\DTO\CooldownActiveDTO;
 use Maatify\Verification\Tests\Support\Policies;
 
 /**
@@ -24,7 +25,7 @@ final class PurgeTest extends EngineTestCase
 
     private function purge(int $batch = 200): PurgeExpiredCodes
     {
-        return new PurgeExpiredCodes(
+        return VerificationFactory::purgeFromPdo(
             $this->pdo,
             new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
             $this->clock,
@@ -88,7 +89,7 @@ final class PurgeTest extends EngineTestCase
         $old = $this->row($scope, 'expired', 10 * self::DAY);
 
         self::assertSame(RetentionTooShortException::class, $this->thrown(fn() => $this->purge()->run(self::DAY - 1)));
-        self::assertSame(FlowState::Expired, $this->stateOf($old));
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($old));
     }
 
     public function testItRefusesToRunInsideAnOpenTransaction(): void
@@ -129,7 +130,7 @@ final class PurgeTest extends EngineTestCase
         $report = $this->purge()->run(self::DAY);
 
         self::assertSame(1, $report->flowsDeleted);
-        self::assertSame(FlowState::Expired, $this->stateOf($recent), 'The ledger still counts it.');
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($recent), 'The ledger still counts it.');
         self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $old));
         self::assertSame(0, $report->scopesDeleted, 'A scope with a ledger row is never deleted.');
     }
@@ -143,7 +144,7 @@ final class PurgeTest extends EngineTestCase
 
         self::assertSame(0, $report->flowsDeleted);
         self::assertSame(0, $report->flowsExpired);
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId));
         self::assertSame(1, $this->countRows(Tables::CODES));
     }
 
@@ -157,8 +158,8 @@ final class PurgeTest extends EngineTestCase
 
         self::assertSame(2, $report->flowsExpired);
         self::assertSame(0, $report->flowsDeleted);
-        self::assertSame(FlowState::Expired, $this->stateOf($issued->flowId));
-        self::assertSame(FlowState::Expired, $this->stateOf($open));
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($open));
         self::assertNull($this->flowRow($open)['active_slot'], 'The slot is released.');
 
         $this->clock->advance('+2 days');
@@ -176,10 +177,10 @@ final class PurgeTest extends EngineTestCase
         $report = $this->purge()->run(self::DAY);
 
         self::assertSame(1, $report->reservationsUnconfirmed);
-        self::assertSame(FlowState::ConsumeUnconfirmed, $this->stateOf($due));
+        self::assertSame(FlowStateEnum::ConsumeUnconfirmed, $this->stateOf($due));
         self::assertNull($this->flowRow($due)['active_slot']);
         self::assertNull($this->flowRow($due)['consume_token']);
-        self::assertSame(FlowState::Consuming, $this->stateOf($inside), 'Its reservation has not ended.');
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($inside), 'Its reservation has not ended.');
     }
 
     private function bareScopeFor(string $actorId): int
@@ -201,7 +202,7 @@ final class PurgeTest extends EngineTestCase
         $report = $this->purge()->run(self::DAY);
 
         self::assertSame(1, $report->flowsDeleted);
-        self::assertSame(FlowState::Consumed, $this->stateOf($pending), 'Its budget reset is still pending.');
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($pending), 'Its budget reset is still pending.');
         self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $settled));
         self::assertSame(0, $report->scopesDeleted);
     }
@@ -234,8 +235,8 @@ final class PurgeTest extends EngineTestCase
         $report = $this->purge()->run(self::DAY);
 
         self::assertSame(0, $report->flowsDeleted);
-        self::assertSame(FlowState::Consuming, $this->stateOf($reserved), 'The reservation has not ended yet.');
-        self::assertSame(FlowState::Open, $this->stateOf($skipped), 'Its scope was locked elsewhere, so it was not even ended.');
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reserved), 'The reservation has not ended yet.');
+        self::assertSame(FlowStateEnum::Open, $this->stateOf($skipped), 'Its scope was locked elsewhere, so it was not even ended.');
     }
 
     public function testAScopeWithALiveFlowIsNeverDeleted(): void
@@ -255,7 +256,7 @@ final class PurgeTest extends EngineTestCase
 
         $this->purge()->run(self::DAY);
 
-        self::assertInstanceOf(CooldownActive::class, $this->service->startFlow($this->actor(), $this->email()), 'The consumed flow is inside the retention, so it still counts.');
+        self::assertInstanceOf(CooldownActiveDTO::class, $this->service->startFlow($this->actor(), $this->email()), 'The consumed flow is inside the retention, so it still counts.');
     }
 
     public function testItIsRepeatableAndBatchesCoverMoreRowsThanOneBatch(): void
@@ -289,7 +290,7 @@ final class PurgeTest extends EngineTestCase
 
         self::assertLessThan(3.0, $elapsed, 'A purge never waits on a locked row (the lock wait timeout is far longer).');
         self::assertSame(1, $report->flowsDeleted);
-        self::assertSame(FlowState::Expired, $this->stateOf($locked));
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($locked));
         self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $free));
         self::assertSame(0, $report->scopesDeleted, 'The locked row still refers to the scope.');
     }
@@ -310,9 +311,9 @@ final class PurgeTest extends EngineTestCase
         $report = $this->purge()->run(self::DAY);
 
         self::assertLessThan(2.0, microtime(true) - $started, 'The purge never waits on a consumer-held flow row.');
-        self::assertSame(FlowState::Consuming, $this->stateOf($locked), 'The locked reservation is untouched.');
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($locked), 'The locked reservation is untouched.');
         self::assertSame(0, $report->reservationsUnconfirmed);
-        self::assertSame(FlowState::Expired, $this->stateOf($unrelated), 'Unrelated eligible work still progresses.');
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($unrelated), 'Unrelated eligible work still progresses.');
         self::assertSame(1, $report->flowsExpired);
     }
 
@@ -338,7 +339,7 @@ final class PurgeTest extends EngineTestCase
         self::assertSame(1, $report->flowsDeleted);
         self::assertSame(1, $report->codesDeleted);
         self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $free->flowId->value));
-        self::assertSame(FlowState::Expired, $this->stateOf($locked->flowId), 'The flow stays with its code.');
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($locked->flowId), 'The flow stays with its code.');
         self::assertCount(1, $this->rows('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ' . $locked->flowId->value));
     }
 
@@ -358,8 +359,8 @@ final class PurgeTest extends EngineTestCase
         $report = $this->purge(1)->run(self::DAY);
 
         self::assertLessThan(2.0, microtime(true) - $started);
-        self::assertSame(FlowState::Consuming, $this->stateOf($locked));
-        self::assertSame(FlowState::Expired, $this->stateOf($later), 'The later scope is reached in the same run.');
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($locked));
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($later), 'The later scope is reached in the same run.');
         self::assertSame(1, $report->flowsExpired);
     }
 
@@ -379,7 +380,7 @@ final class PurgeTest extends EngineTestCase
         self::assertLessThan(2.0, microtime(true) - $started);
         self::assertSame(1, $report->flowsDeleted);
         self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $later->flowId->value));
-        self::assertSame(FlowState::Expired, $this->stateOf($locked->flowId), 'The deferred flow keeps its code.');
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($locked->flowId), 'The deferred flow keeps its code.');
         self::assertCount(1, $this->rows('SELECT `id` FROM `' . Tables::CODES . '` WHERE `flow_id` = ' . $locked->flowId->value));
     }
 
@@ -403,7 +404,7 @@ final class PurgeTest extends EngineTestCase
         }
 
         $this->clock->advance('+11 minutes');
-        $capped = new PurgeExpiredCodes(
+        $capped = VerificationFactory::purgeFromPdo(
             $this->pdo,
             new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
             $this->clock,
@@ -426,7 +427,7 @@ final class PurgeTest extends EngineTestCase
 
         self::assertSame(1, $report->flowsDeleted);
         self::assertSame([], $this->rows('SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` = ' . $later));
-        self::assertSame(FlowState::Expired, $this->stateOf($locked));
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($locked));
     }
 
     /**
@@ -461,6 +462,6 @@ final class PurgeTest extends EngineTestCase
 
         self::assertLessThan(3.0, microtime(true) - $started);
         self::assertSame(0, $report->flowsExpired);
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId), 'Left for the next run.');
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId), 'Left for the next run.');
     }
 }

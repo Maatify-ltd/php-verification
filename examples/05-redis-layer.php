@@ -15,13 +15,13 @@ declare(strict_types=1);
 //   For brevity this example reaches both components through ONE endpoint; a deployment uses two instances (cache:
 //   no persistence, eviction allowed; throttle: noeviction and persistence), each with its own connection below.
 
-use Maatify\Verification\Enum\ReadConsistency;
+use Maatify\Verification\Enum\ReadConsistencyEnum;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Redis\Client\PredisScriptClient;
-use Maatify\Verification\Redis\RedisIssuanceThrottle;
-use Maatify\Verification\Redis\RedisReadCache;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\Adapter\Redis\Client\PredisScriptClient;
+use Maatify\Verification\Adapter\Redis\RedisIssuanceThrottle;
+use Maatify\Verification\Adapter\Redis\RedisReadCache;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use Predis\Client;
 
 require __DIR__ . '/bootstrap.php';
@@ -55,15 +55,15 @@ $purpose = new VerificationPurpose('email_verification');
 
 exampleStep('1. issue, then read through the Redis cache');
 $service->issue($actor, $purpose);
-$fresh = $service->inspect($actor, $purpose, ReadConsistency::Fresh);
-$service->inspect($actor, $purpose, ReadConsistency::Cached); // the first Cached read fills the cache
-$cached = $service->inspect($actor, $purpose, ReadConsistency::Cached); // the second one is served from Redis
+$fresh = $service->inspect($actor, $purpose, ReadConsistencyEnum::Fresh);
+$service->inspect($actor, $purpose, ReadConsistencyEnum::Cached); // the first Cached read fills the cache
+$cached = $service->inspect($actor, $purpose, ReadConsistencyEnum::Cached); // the second one is served from Redis
 exampleExpect($fresh == $cached, 'the cached view equals the Fresh view read from the database');
 
 exampleStep('2. the throttle counts in Redis and refuses early with a wait');
 $tight = new RedisIssuanceThrottle(
     $throttleBridge,
-    new VerificationPolicyRegistry([new \Maatify\Verification\Policy\VerificationPolicy(
+    new VerificationPolicyRegistry([new \Maatify\Verification\Config\VerificationPolicy(
         actorType: $policy->actorType,
         purpose: $policy->purpose,
         codeKind: $policy->codeKind,

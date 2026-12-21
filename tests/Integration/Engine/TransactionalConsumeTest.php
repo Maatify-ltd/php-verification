@@ -5,27 +5,27 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Exception\InvalidValueException;
-use Maatify\Verification\Engine\CoreVerificationService;
-use Maatify\Verification\Enum\ConsumeMode;
-use Maatify\Verification\Enum\ErasureStatus;
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Enum\IssueMode;
+use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Enum\ConsumeModeEnum;
+use Maatify\Verification\Enum\ErasureStatusEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\Enum\IssueModeEnum;
 use Maatify\Verification\Exception\ConsumptionNotReservedException;
 use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Exception\NoActiveTransactionException;
 use Maatify\Verification\Exception\VerificationBudgetExhaustedException;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Result\AlreadyActive;
-use Maatify\Verification\Result\ConsumeReservation;
-use Maatify\Verification\Result\IssuedCode;
-use Maatify\Verification\Result\Started;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\DTO\AlreadyActiveDTO;
+use Maatify\Verification\ValueObject\ConsumeReservation;
+use Maatify\Verification\ValueObject\IssuedCode;
+use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Support\IniSetting;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\RecordingCache;
-use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\ValueObject\FlowId;
 use PDO;
 
 /**
@@ -68,7 +68,7 @@ final class TransactionalConsumeTest extends EngineTestCase
             $this->actor(),
             $this->email(),
             $issued->reveal(),
-            mode: ConsumeMode::TransactionalConsume,
+            mode: ConsumeModeEnum::TransactionalConsume,
         );
 
         self::assertTrue($success->isReserved());
@@ -95,7 +95,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $issued = $this->issued();
         self::assertSame(0, $this->intCol($this->scopeRow(), 'failure_total'));
 
-        $success = $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume);
+        $success = $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume);
 
         self::assertTrue($success->isReserved());
         $row = $this->flowRow($issued->flowId);
@@ -134,7 +134,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         [$reservation] = $this->reserved();
 
         self::assertSame(NoActiveTransactionException::class, $this->thrown(fn() => $this->service->finalizeConsumption($reservation)));
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId));
     }
 
     public function testFinalizeThenCommitConsumesTheFlowAndFreesTheSlot(): void
@@ -158,7 +158,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $this->finalizeInTransaction($reservation);
         $this->pdo->rollBack();
 
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId));
     }
 
     public function testAFlowIsConsumedOnceAndASecondFinalizeFailsClosed(): void
@@ -181,7 +181,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         self::assertSame(ConsumptionNotReservedException::class, $this->thrown(fn() => $this->service->finalizeConsumption($forged)));
         $this->pdo->rollBack();
 
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId));
     }
 
     /**
@@ -250,7 +250,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $this->pdo->commit();
 
         self::assertFalse($this->library->releaseConsumption($reservation));
-        self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($reservation->flowId));
     }
 
     public function testReleaseAfterAConfirmedRollbackRestoresTheFlowKeepingItsSlotAndCode(): void
@@ -268,7 +268,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         self::assertNull($row['consume_token']);
         self::assertNull($row['budget_mark'], 'A later reservation takes a new mark.');
 
-        $again = $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume);
+        $again = $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume);
         self::assertTrue($again->isReserved());
         self::assertNotSame($reservation->token(), $again->reservation?->token(), 'A new reservation, a new token.');
         self::assertFalse($this->library->releaseConsumption($reservation), 'The old reservation is spent.');
@@ -294,7 +294,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $this->pdo->rollBack();
 
         self::assertFalse($this->library->releaseConsumption($reservation));
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId), 'Nothing ended it yet.');
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId), 'Nothing ended it yet.');
     }
 
     public function testTheLastInstantBeforeTheReservationEndsStillFinalizes(): void
@@ -305,7 +305,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $this->finalizeInTransaction($reservation);
         $this->pdo->commit();
 
-        self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($reservation->flowId));
     }
 
     // ---- (f) no double consumption and no revival ------------------------------------------------------------------
@@ -316,10 +316,10 @@ final class TransactionalConsumeTest extends EngineTestCase
 
         self::assertSame(
             InvalidVerificationCodeException::class,
-            $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume)),
+            $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume)),
         );
         self::assertSame(1, $this->intCol($this->scopeRow(), 'failure_total'), 'A neutral refusal is charged like a wrong code.');
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId));
     }
 
     public function testAnImmediateVerifyCannotConsumeAReservedFlow(): void
@@ -327,7 +327,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         [$reservation, $issued] = $this->reserved();
 
         self::assertSame(InvalidVerificationCodeException::class, $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $issued->reveal())));
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId));
     }
 
     public function testAnEndedReservationBecomesTerminalAndIsNeverRevived(): void
@@ -337,8 +337,8 @@ final class TransactionalConsumeTest extends EngineTestCase
 
         $outcome = $this->library->startFlow($this->actor(), $this->email());
 
-        self::assertInstanceOf(Started::class, $outcome, 'The ended reservation freed the slot.');
-        self::assertSame(FlowState::ConsumeUnconfirmed, $this->stateOf($reservation->flowId));
+        self::assertInstanceOf(StartedDTO::class, $outcome, 'The ended reservation freed the slot.');
+        self::assertSame(FlowStateEnum::ConsumeUnconfirmed, $this->stateOf($reservation->flowId));
         self::assertNull($this->flowRow($reservation->flowId)['active_slot']);
 
         $this->pdo->beginTransaction();
@@ -349,7 +349,7 @@ final class TransactionalConsumeTest extends EngineTestCase
             InvalidVerificationCodeException::class,
             $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $issued->reveal(), $reservation->flowId)),
         );
-        self::assertSame(FlowState::ConsumeUnconfirmed, $this->stateOf($reservation->flowId), 'Never back to active.');
+        self::assertSame(FlowStateEnum::ConsumeUnconfirmed, $this->stateOf($reservation->flowId), 'Never back to active.');
     }
 
     public function testVerifyEndsAnEndedReservationToo(): void
@@ -358,7 +358,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $this->clock->advance('+2 minutes');
 
         self::assertSame(InvalidVerificationCodeException::class, $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $issued->reveal())));
-        self::assertSame(FlowState::ConsumeUnconfirmed, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::ConsumeUnconfirmed, $this->stateOf($reservation->flowId));
     }
 
     public function testInvalidationEndsAReservationAndItCanNeitherFinalizeNorBeReleased(): void
@@ -366,13 +366,13 @@ final class TransactionalConsumeTest extends EngineTestCase
         [$reservation] = $this->reserved();
 
         self::assertSame(1, $this->library->invalidateAllFor($this->actor())->flowsInvalidated);
-        self::assertSame(FlowState::Invalidated, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($reservation->flowId));
 
         $this->pdo->beginTransaction();
         self::assertSame(ConsumptionNotReservedException::class, $this->thrown(fn() => $this->service->finalizeConsumption($reservation)));
         $this->pdo->rollBack();
         self::assertFalse($this->library->releaseConsumption($reservation));
-        self::assertSame(FlowState::Invalidated, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($reservation->flowId));
     }
 
     public function testInvalidationWaitsForTheConsumersRowLockAndThenFindsTheFlowConsumed(): void
@@ -386,7 +386,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $this->pdo->commit();
 
         self::assertSame(0, $this->library->invalidateAllFor($this->actor())->flowsInvalidated);
-        self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId), 'An invalidation never undoes a consumption.');
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($reservation->flowId), 'An invalidation never undoes a consumption.');
     }
 
     public function testErasureSkipsTheConsumersRowAndFinishesAfterItsCommit(): void
@@ -398,7 +398,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $report = $this->library->eraseActor($this->actor());
 
         self::assertLessThan(2.0, microtime(true) - $started, 'No wait on the consumer.');
-        self::assertSame(ErasureStatus::Failed, $report->database);
+        self::assertSame(ErasureStatusEnum::Failed, $report->database);
 
         $this->pdo->commit();
 
@@ -416,9 +416,9 @@ final class TransactionalConsumeTest extends EngineTestCase
 
         $outcome = $service->startFlow($this->actor(), $this->email());
 
-        self::assertInstanceOf(AlreadyActive::class, $outcome, 'The caller sees the same neutral answer as for an active flow.');
+        self::assertInstanceOf(AlreadyActiveDTO::class, $outcome, 'The caller sees the same neutral answer as for an active flow.');
         self::assertSame($reservation->flowId->value, $outcome->currentFlowId?->value);
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId));
         self::assertSame(1, $this->countLive());
     }
 
@@ -430,8 +430,8 @@ final class TransactionalConsumeTest extends EngineTestCase
         $this->clock->advance('+2 minutes');
 
         self::assertSame(1, $this->countLive(), 'The slot is still held after the release.');
-        self::assertInstanceOf(AlreadyActive::class, $service->startFlow($this->actor(), $this->email(), IssueMode::OnlyIfNoActive));
-        self::assertSame(FlowState::Active, $this->stateOf($reservation->flowId));
+        self::assertInstanceOf(AlreadyActiveDTO::class, $service->startFlow($this->actor(), $this->email(), IssueModeEnum::OnlyIfNoActive));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($reservation->flowId));
     }
 
     public function testAnEndedReservationThatAConsumerHoldsLockedIsNeverWaitedForAndFreesNothing(): void
@@ -444,13 +444,13 @@ final class TransactionalConsumeTest extends EngineTestCase
         $outcome = $this->library->startFlow($this->actor(), $this->email());
 
         self::assertLessThan(2.0, microtime(true) - $started);
-        self::assertInstanceOf(AlreadyActive::class, $outcome);
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+        self::assertInstanceOf(AlreadyActiveDTO::class, $outcome);
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId));
 
         $holder->rollBack();
 
-        self::assertInstanceOf(Started::class, $this->library->startFlow($this->actor(), $this->email()));
-        self::assertSame(FlowState::ConsumeUnconfirmed, $this->stateOf($reservation->flowId));
+        self::assertInstanceOf(StartedDTO::class, $this->library->startFlow($this->actor(), $this->email()));
+        self::assertSame(FlowStateEnum::ConsumeUnconfirmed, $this->stateOf($reservation->flowId));
     }
 
     public function testVerifyMaterializeAndReleaseIssuanceNeverWaitForAReservedRowAConsumerHolds(): void
@@ -465,7 +465,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         self::assertFalse($this->library->releaseIssuance($issued));
 
         self::assertLessThan(2.0, microtime(true) - $started);
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId));
     }
 
     // ---- F19-01: the budget ------------------------------------------------------------------------------------------
@@ -487,7 +487,7 @@ final class TransactionalConsumeTest extends EngineTestCase
             $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $this->wrong($good)));
         }
 
-        $reservation = $this->library->verify($this->actor(), $this->email(), $good, mode: ConsumeMode::TransactionalConsume)->reservation;
+        $reservation = $this->library->verify($this->actor(), $this->email(), $good, mode: ConsumeModeEnum::TransactionalConsume)->reservation;
         self::assertInstanceOf(ConsumeReservation::class, $reservation);
         self::assertSame(2, $this->intCol($this->flowRow($reservation->flowId), 'budget_mark'));
 
@@ -499,7 +499,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $this->pdo->commit();
 
         $this->clock->advance('+2 minutes');
-        self::assertInstanceOf(Started::class, $this->library->startFlow($this->actor(), $this->email()));
+        self::assertInstanceOf(StartedDTO::class, $this->library->startFlow($this->actor(), $this->email()));
         self::assertSame([3, 2], $this->scopeFailures(), 'Starting a flow holds the scope lock and applies the pending reset.');
 
         $next = $this->library->materialize(new FlowId($this->latestFlowId()));
@@ -530,7 +530,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $this->wrong($good)));
         self::assertSame('2026-06-01 10:00:00.000000', $this->windowStart());
 
-        $reservation = $service->verify($this->actor(), $this->email(), $good, mode: ConsumeMode::TransactionalConsume)->reservation;
+        $reservation = $service->verify($this->actor(), $this->email(), $good, mode: ConsumeModeEnum::TransactionalConsume)->reservation;
         self::assertInstanceOf(ConsumeReservation::class, $reservation);
         $this->clock->advance('+5 minutes');
         $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $good));
@@ -544,7 +544,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         self::assertSame([2, 0], $this->scopeFailures(), 'Reading the view writes nothing.');
         self::assertSame('2026-06-01 10:00:00.000000', $this->windowStart());
 
-        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()));
+        self::assertInstanceOf(StartedDTO::class, $service->startFlow($this->actor(), $this->email()));
         self::assertSame([2, 1], $this->scopeFailures());
         self::assertSame('2026-06-01 10:08:00.000000', $this->windowStart(), 'A failure remains after the mark: the window restarts at the application.');
 
@@ -572,14 +572,14 @@ final class TransactionalConsumeTest extends EngineTestCase
         $service = $this->build([Policies::email(budget: 3)], pdo: $this->libraryPdo);
         $issued = $this->issued();
         $this->thrown(fn() => $service->verify($this->actor(), $this->email(), $this->wrong($issued->reveal())));
-        $reservation = $service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume)->reservation;
+        $reservation = $service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume)->reservation;
         self::assertInstanceOf(ConsumeReservation::class, $reservation);
         $this->finalizeInTransaction($reservation);
         $this->pdo->commit();
         self::assertSame('2026-06-01 10:00:00.000000', $this->windowStart());
 
         $this->clock->advance('+2 minutes');
-        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()));
+        self::assertInstanceOf(StartedDTO::class, $service->startFlow($this->actor(), $this->email()));
 
         self::assertSame([1, 1], $this->scopeFailures());
         self::assertNull($this->windowStart(), 'Nothing remains after the mark: the window is cleared.');
@@ -589,7 +589,7 @@ final class TransactionalConsumeTest extends EngineTestCase
     {
         $issued = $this->issued();
         $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $this->wrong($issued->reveal())));
-        $reservation = $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume)->reservation;
+        $reservation = $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume)->reservation;
         self::assertInstanceOf(ConsumeReservation::class, $reservation);
 
         $this->finalizeInTransaction($reservation);
@@ -598,7 +598,7 @@ final class TransactionalConsumeTest extends EngineTestCase
 
         self::assertSame([1, 0], $this->scopeFailures());
 
-        $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume);
+        $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume);
         $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $this->wrong($issued->reveal())));
         self::assertSame([2, 0], $this->scopeFailures(), 'Nothing was reset by a flow that never committed its consumption.');
     }
@@ -607,7 +607,7 @@ final class TransactionalConsumeTest extends EngineTestCase
     {
         $issued = $this->issued();
         $this->thrown(fn() => $this->library->verify($this->actor(), $this->email(), $this->wrong($issued->reveal())));
-        $reservation = $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume)->reservation;
+        $reservation = $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume)->reservation;
         self::assertInstanceOf(ConsumeReservation::class, $reservation);
         $this->finalizeInTransaction($reservation);
         $this->pdo->commit();
@@ -627,7 +627,7 @@ final class TransactionalConsumeTest extends EngineTestCase
         $issued = $this->issued();
         $active = $this->service->inspect($this->actor(), $this->email());
 
-        $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume);
+        $this->library->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume);
         $reserved = $this->service->inspect($this->actor(), $this->email());
 
         self::assertCount(1, $active->liveFlows);
@@ -683,7 +683,7 @@ final class TransactionalConsumeTest extends EngineTestCase
 
         $handle->invalidate();
         $handle->invalidate();
-        self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($reservation->flowId));
     }
 
     private function countLive(): int

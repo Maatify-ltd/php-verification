@@ -6,9 +6,9 @@ namespace Maatify\Verification\Tests\Integration\Redis;
 
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Redis\RedisIssuanceThrottle;
-use Maatify\Verification\Result\FlowView;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\Adapter\Redis\RedisIssuanceThrottle;
+use Maatify\Verification\DTO\FlowViewDTO;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\Raised;
 use Maatify\Verification\Tests\Support\Redis\Endpoint;
@@ -17,9 +17,9 @@ use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\Inspector;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
 use Maatify\Verification\Tests\Support\Redis\RespScriptClient;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 use Throwable;
 
@@ -109,7 +109,7 @@ final class RedisLayerBehaviorTest extends TestCase
     {
         $cache = Fixtures::cache($this->redis, $this->prefix);
         $throttle = Fixtures::throttle($this->redis, $this->prefix, $this->twoWindows());
-        $view = new FlowView([], false, null);
+        $view = new FlowViewDTO([], false, null);
 
         foreach ([$this->email(), $this->reset()] as $purpose) {
             $cache->put($cache->beginRead($this->actor), $purpose, $view, 3600);
@@ -140,7 +140,7 @@ final class RedisLayerBehaviorTest extends TestCase
     private function legacyKeys(string $old, int $ttlSeconds = 3000): void
     {
         $canonical = $this->actor->canonical();
-        $this->redis->command('SET', $old . 'e:' . $canonical . ':legacy_purpose', Inspector::payload('g', new FlowView([], false, null)), 'EX', $ttlSeconds);
+        $this->redis->command('SET', $old . 'e:' . $canonical . ':legacy_purpose', Inspector::payload('g', new FlowViewDTO([], false, null)), 'EX', $ttlSeconds);
         $this->redis->command('SET', $old . 'g:' . $canonical, 'g', 'EX', 80_000);
         $this->redis->command('ZADD', $old . 't:' . $canonical . ':legacy_purpose', 1, 'x');
         $this->redis->command('PEXPIRE', $old . 't:' . $canonical . ':legacy_purpose', 3_000_000);
@@ -153,7 +153,7 @@ final class RedisLayerBehaviorTest extends TestCase
         $history = ['complete' => true, 'retired' => [['prefix' => $old, 'purposes' => ['legacy_purpose'], 'maxTtlSeconds' => 86400]]];
         $cache = Fixtures::cache($this->redis, $this->prefix, $history);
         $throttle = Fixtures::throttle($this->redis, $this->prefix, null, $history);
-        $cache->put($cache->beginRead($this->actor), $this->email(), new FlowView([], false, null), 60);
+        $cache->put($cache->beginRead($this->actor), $this->email(), new FlowViewDTO([], false, null), 60);
         $this->consume($throttle, $this->email());
 
         $cache->invalidateActor($this->actor);
@@ -166,7 +166,7 @@ final class RedisLayerBehaviorTest extends TestCase
     public function testAnIncompleteHistoryFailsEvenWhenEverythingWasFoundAndDeleted(): void
     {
         $cache = Fixtures::cache($this->redis, $this->prefix, ['complete' => false, 'retired' => []]);
-        $cache->put($cache->beginRead($this->actor), $this->email(), new FlowView([], false, null), 60);
+        $cache->put($cache->beginRead($this->actor), $this->email(), new FlowViewDTO([], false, null), 60);
 
         self::assertInstanceOf(VerificationInfrastructureException::class, Raised::by(fn() => $cache->invalidateActor($this->actor)), 'An erasure whose history is not attested complete must not report success.');
 
@@ -187,7 +187,7 @@ final class RedisLayerBehaviorTest extends TestCase
     public function testADroppedPurposeStillInTheIndexIsFoundWithoutBeingDeclared(): void
     {
         $canonical = $this->actor->canonical();
-        $this->redis->command('SET', $this->prefix . 'e:' . $canonical . ':dropped', Inspector::payload('g', new FlowView([], false, null)), 'EX', 600);
+        $this->redis->command('SET', $this->prefix . 'e:' . $canonical . ':dropped', Inspector::payload('g', new FlowViewDTO([], false, null)), 'EX', 600);
         $this->redis->command('SADD', $this->prefix . 'p:' . $canonical, 'dropped');
         $this->redis->command('EXPIRE', $this->prefix . 'p:' . $canonical, 86400);
 
@@ -202,7 +202,7 @@ final class RedisLayerBehaviorTest extends TestCase
         $throttle = Fixtures::throttle($this->redis, $this->prefix);
 
         foreach ([$this->email(), $this->reset()] as $purpose) {
-            $cache->put($cache->beginRead($this->actor), $purpose, new FlowView([], false, null), 60);
+            $cache->put($cache->beginRead($this->actor), $purpose, new FlowViewDTO([], false, null), 60);
             $this->consume($throttle, $purpose);
         }
 
@@ -298,7 +298,7 @@ final class RedisLayerBehaviorTest extends TestCase
     {
         $cache = Fixtures::cache($this->redis, $this->prefix);
         $token = $cache->beginRead($this->actor);
-        $this->redis->command('SET', $this->prefix . 'e:' . $this->actor->canonical() . ':email_verification', Inspector::payload('another-generation', new FlowView([], false, null)), 'EX', 60);
+        $this->redis->command('SET', $this->prefix . 'e:' . $this->actor->canonical() . ':email_verification', Inspector::payload('another-generation', new FlowViewDTO([], false, null)), 'EX', 60);
 
         self::assertNull($cache->get($this->actor, $this->email()), 'A well-formed entry of a stale generation is just a miss.');
         self::assertNotSame('another-generation', $token->generation);
@@ -309,7 +309,7 @@ final class RedisLayerBehaviorTest extends TestCase
     public function testARolledBackServerCanServeAStaleEntryAndOnlyRotatingThePrefixOrNoCacheClosesIt(): void
     {
         $cache = Fixtures::cache($this->redis, $this->prefix);
-        $view = new FlowView([], false, null);
+        $view = new FlowViewDTO([], false, null);
         $token = $cache->beginRead($this->actor);
         $cache->put($token, $this->email(), $view, 60);
         $saved = [];
@@ -328,7 +328,7 @@ final class RedisLayerBehaviorTest extends TestCase
             $this->redis->command('RESTORE', $key, $ttl, $dump);
         }
 
-        self::assertInstanceOf(FlowView::class, $cache->get($this->actor, $this->email()), 'The hazard is real and is not claimed away: the old entry is served again within its TTL.');
+        self::assertInstanceOf(FlowViewDTO::class, $cache->get($this->actor, $this->email()), 'The hazard is real and is not claimed away: the old entry is served again within its TTL.');
         self::assertTrue($cache->put($token, $this->email(), $view, 60), 'And a token taken before the invalidation is accepted again.');
 
         $rotated = Fixtures::cache($this->redis, 'rotated:' . $this->prefix);
@@ -338,7 +338,7 @@ final class RedisLayerBehaviorTest extends TestCase
     public function testFlushingTheIsolatedCacheInstanceClosesTheRollbackHazardToo(): void
     {
         $cache = Fixtures::cache($this->redis, $this->prefix);
-        $cache->put($cache->beginRead($this->actor), $this->email(), new FlowView([], false, null), 60);
+        $cache->put($cache->beginRead($this->actor), $this->email(), new FlowViewDTO([], false, null), 60);
 
         $this->redis->flushAll();
 
@@ -363,7 +363,7 @@ final class RedisLayerBehaviorTest extends TestCase
 
         $client->down = false;
         $token = $cache->beginRead($this->actor);
-        self::assertTrue($cache->put($token, $this->email(), new FlowView([], false, null), 60));
+        self::assertTrue($cache->put($token, $this->email(), new FlowViewDTO([], false, null), 60));
         self::assertNull($this->consume($throttle, $this->email()), 'The throttle answers again as soon as the client does.');
     }
 
@@ -371,13 +371,13 @@ final class RedisLayerBehaviorTest extends TestCase
     {
         $client = new FlakyClient(new RespScriptClient($this->redis));
         $cache = Fixtures::cache($client, $this->prefix);
-        $cache->put($cache->beginRead($this->actor), $this->email(), new FlowView([], false, null), 3);
+        $cache->put($cache->beginRead($this->actor), $this->email(), new FlowViewDTO([], false, null), 3);
 
         $client->down = true;
         $this->expectFailure(fn() => $cache->invalidateActor($this->actor), 'the invalidation during the outage');
         $client->down = false;
 
-        self::assertInstanceOf(FlowView::class, $cache->get($this->actor, $this->email()), 'After Redis returns, the old entry is served for the rest of its lifetime (documented; Fresh and every decision are unaffected).');
+        self::assertInstanceOf(FlowViewDTO::class, $cache->get($this->actor, $this->email()), 'After Redis returns, the old entry is served for the rest of its lifetime (documented; Fresh and every decision are unaffected).');
         // Lifetime 3 seconds: a wide margin to still be served above, and 4 seconds is a full second past the end.
         sleep(4);
         self::assertNull($cache->get($this->actor, $this->email()), 'And it ends by its own lifetime.');
@@ -461,7 +461,7 @@ final class RedisLayerBehaviorTest extends TestCase
     public function testUnderEvictionTheCacheTakesTheMissAndNeverServesAnOrphan(): void
     {
         $cache = Fixtures::cache($this->redis, $this->prefix);
-        $view = new FlowView([], false, null);
+        $view = new FlowViewDTO([], false, null);
         $cache->put($cache->beginRead($this->actor), $this->email(), $view, 600);
 
         $this->redis->command('CONFIG', 'SET', 'maxmemory-policy', 'allkeys-lru');
@@ -526,7 +526,7 @@ final class RedisLayerBehaviorTest extends TestCase
         $this->redis->command('CONFIG', 'SET', 'maxmemory-policy', 'noeviction');
         $this->redis->command('CONFIG', 'SET', 'maxmemory', '1');
 
-        $outcome = Raised::by(fn() => $cache->put($token, $this->email(), new FlowView([], false, null), 60));
+        $outcome = Raised::by(fn() => $cache->put($token, $this->email(), new FlowViewDTO([], false, null), 60));
 
         $this->redis->command('CONFIG', 'SET', 'maxmemory', '0');
         self::assertInstanceOf(VerificationInfrastructureException::class, $outcome, 'A store the server refuses for memory is a failure, never a refusal or a success.');
@@ -535,7 +535,7 @@ final class RedisLayerBehaviorTest extends TestCase
         self::assertStringContainsString('OOM', $previous->getMessage(), 'It is the server\'s own OOM reply.');
         self::assertSame(0, $this->redis->command('EXISTS', $entry), 'Nothing was stored.');
         self::assertSame(0, $this->redis->command('EXISTS', $this->prefix . 'p:' . $this->actor->canonical()), 'No index was created for it.');
-        self::assertTrue($cache->put($token, $this->email(), new FlowView([], false, null), 60), 'With memory back the same store succeeds.');
+        self::assertTrue($cache->put($token, $this->email(), new FlowViewDTO([], false, null), 60), 'With memory back the same store succeeds.');
     }
 
     public function testEveryClientRaisesTheServersOomReplyForAScriptWhoseFirstWriteIsRefused(): void
@@ -595,7 +595,7 @@ final class RedisLayerBehaviorTest extends TestCase
         $cache = Fixtures::cache($this->redis, $this->prefix);
         $token = $cache->beginRead($this->actor);
         $this->redis->command('SET', $this->prefix . 'p:' . $this->actor->canonical(), 'not a set');
-        $this->expectFailure(fn() => $cache->put($token, $this->email(), new FlowView([], false, null), 60), 'the purposes index holds a string');
+        $this->expectFailure(fn() => $cache->put($token, $this->email(), new FlowViewDTO([], false, null), 60), 'the purposes index holds a string');
         self::assertSame(0, $this->redis->command('EXISTS', $this->prefix . 'e:' . $this->actor->canonical() . ':email_verification'), 'The entry was not stored.');
     }
 
@@ -687,7 +687,7 @@ final class RedisLayerBehaviorTest extends TestCase
             self::assertSame('OK', $limited->command('AUTH', $user, 'pw'));
             $token = Fixtures::cache($this->redis, $this->prefix)->beginRead($this->actor);
             $cache = Fixtures::cache($limited, $this->prefix);
-            $failure = Raised::by(fn() => $cache->put($token, $this->email(), new FlowView([], false, null), 60));
+            $failure = Raised::by(fn() => $cache->put($token, $this->email(), new FlowViewDTO([], false, null), 60));
 
             self::assertInstanceOf(VerificationInfrastructureException::class, $failure, 'the denied command surfaces as a failure, never as a success');
             $index = $this->prefix . 'p:' . $this->actor->canonical();

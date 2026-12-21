@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Testing\IssuanceThrottleConformance;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\Contract\Conformance\IssuanceThrottleConformance;
 use Maatify\Verification\Tests\Support\LedgerCommittingThrottle;
 use Maatify\Verification\Tests\Support\Policies;
 

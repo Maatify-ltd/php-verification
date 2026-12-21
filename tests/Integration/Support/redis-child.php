@@ -10,12 +10,12 @@ namespace Maatify\Verification\Tests\Integration\Support;
 //   php redis-child.php '<json>'   with { host, port, prefix, mode, op: put|invalidate, n }
 
 use DateTimeImmutable;
-use Maatify\Verification\Result\FlowView;
+use Maatify\Verification\DTO\FlowViewDTO;
 use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 require dirname(__DIR__, 3) . '/vendor/autoload.php';
 
@@ -30,7 +30,7 @@ if (!is_array($job) || !is_string($job['host'] ?? null) || !is_int($job['port'] 
 $client = RespClient::connectProven($job['host'], $job['port'], (string) getenv('VERIFICATION_INTEGRATION_RUN_TOKEN'));
 $cache = Fixtures::cache($client, $job['prefix']);
 $actor = new ActorKey(new ActorType('customer'), '42');
-$view = new FlowView([], false, null);
+$view = new FlowViewDTO([], false, null);
 $done = 0;
 
 for ($i = 0; $i < $job['n']; ++$i) {

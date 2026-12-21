@@ -6,8 +6,8 @@ namespace Maatify\Verification\Tests\Unit\Engine;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use Maatify\Verification\Engine\GuessBudget;
-use Maatify\Verification\Persistence\ScopeRow;
+use Maatify\Verification\Service\GuessBudget;
+use Maatify\Verification\DTO\ScopeRowDTO;
 use Maatify\Verification\Tests\Support\Policies;
 use PHPUnit\Framework\TestCase;
 
@@ -21,9 +21,9 @@ final class GuessBudgetTest extends TestCase
         return new DateTimeImmutable('2026-06-01 ' . $time, new DateTimeZone('UTC'));
     }
 
-    private function scope(int $total, int $base, ?string $startedAt): ScopeRow
+    private function scope(int $total, int $base, ?string $startedAt): ScopeRowDTO
     {
-        return new ScopeRow(1, 'customer', '42', 'email_verification', null, $total, $base, $startedAt === null ? null : $this->at($startedAt), $this->at('00:00:00'));
+        return new ScopeRowDTO(1, 'customer', '42', 'email_verification', null, $total, $base, $startedAt === null ? null : $this->at($startedAt), $this->at('00:00:00'));
     }
 
     public function testTheCountIsTheDifferenceOfTheTwoMonotonicCounters(): void

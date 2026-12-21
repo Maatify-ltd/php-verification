@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Contract;
 
+use Maatify\Verification\ValueObject\ReadToken;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
-use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
- * Optional read-acceleration cache for `inspect` with `ReadConsistency::Cached`. Nothing requires it.
+ * Optional read-acceleration cache for `inspect` with `ReadConsistencyEnum::Cached`. Nothing requires it.
  *
  * The database is the only source of truth. The library never reads this cache to decide anything (start, issue,
  * verify, cooldown, ladder, floor or guess budget); no secret, fingerprint or code is stored in it. A cache that
@@ -35,19 +36,19 @@ interface VerificationReadCacheInterface
     /**
      * Returns a cached view, or `null` on a miss. A missing entry is never an error.
      */
-    public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView;
+    public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowViewDTO;
 
     /**
      * Stores a view only if the actor's generation still equals the token's, atomically.
      *
      * @param ReadToken $token The token obtained before the database read.
      * @param VerificationPurpose $purpose The purpose the view is for.
-     * @param FlowView $view The view that was read.
+     * @param FlowViewDTO $view The view that was read.
      * @param int $ttlSeconds Positive lifetime, the ceiling on how stale the entry can become.
      *
      * @return bool `true` when stored; `false` when the generation moved and the entry was refused.
      */
-    public function put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool;
+    public function put(ReadToken $token, VerificationPurpose $purpose, FlowViewDTO $view, int $ttlSeconds): bool;
 
     /**
      * Raises the actor's generation and drops all of its entries, for every purpose. Called after the commit of

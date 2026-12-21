@@ -9,15 +9,16 @@ declare(strict_types=1);
 //   php verify-child.php <ready-file> <go-file> <purpose> <actor-id> <code>
 
 use Maatify\SharedCommon\Infrastructure\SystemClock;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
-use Maatify\Verification\Engine\CoreVerificationService;
-use Maatify\Verification\Enum\CodeKind;
+use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Enum\CodeKindEnum;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
-use Maatify\Verification\Policy\VerificationPolicy;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 require getcwd() . '/vendor/autoload.php';
 
@@ -51,7 +52,7 @@ $purpose = new VerificationPurpose($purposeName);
 $policy = new VerificationPolicy(
     actorType: new ActorType('customer'),
     purpose: $purpose,
-    codeKind: CodeKind::Otp,
+    codeKind: CodeKindEnum::Otp,
     codeLength: 6,
     ttlSeconds: 600,
     maxAttempts: 5,
@@ -60,7 +61,7 @@ $policy = new VerificationPolicy(
     resendCooldownSchedule: [60, 120, 300],
     resendCooldownWindowSeconds: 3600,
 );
-$service = new CoreVerificationService($pdo, new VerificationPolicyRegistry([$policy]), $keys, new SystemClock(new DateTimeZone('UTC')));
+$service = VerificationFactory::fromPdo($pdo, new VerificationPolicyRegistry([$policy]), $keys, new SystemClock(new DateTimeZone('UTC')));
 
 file_put_contents($ready, '1');
 $deadline = microtime(true) + 30.0;

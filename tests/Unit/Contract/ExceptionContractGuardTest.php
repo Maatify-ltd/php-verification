@@ -28,19 +28,19 @@ final class ExceptionContractGuardTest extends TestCase
 
     /** @var array<string, int> The deliberate `catch (Throwable)` blocks per file. */
     private const array CATCH_ALL = [
+        // The shipped conformance harnesses record what an implementation throws as a violation line: they report it,
+        // they do not convert or hide it.
+        'Contract/Conformance/IssuanceThrottleConformance.php' => 3,
+        'Contract/Conformance/ReadCacheConformance.php' => 3,
         // Rethrow-or-classify blocks, the best-effort `releaseUnissued`, and the three steps that run after the work they
         // follow is final (the actor lookup and the cache drop of `afterFlowWrite`/`dropCache`, the throttle erasure):
         // those log by class (a defect at error level) and never replace a committed result or the primary error; one more is
         // the guarded logger call itself (`log()`, and the same in purge, the read-cache access and the handle): a logger
         // that throws must not fail the operation it reports on.
-        'Engine/CoreVerificationService.php' => 11,
-        'Engine/PurgeExpiredCodes.php' => 2,
-        'Engine/ReadCacheAccess.php' => 1,
-        'Engine/ReservationCacheHandle.php' => 2,
-        // The shipped conformance harnesses record what an implementation throws as a violation line: they report it,
-        // they do not convert or hide it.
-        'Testing/IssuanceThrottleConformance.php' => 3,
-        'Testing/ReadCacheConformance.php' => 3,
+        'Service/CoreVerificationService.php' => 11,
+        'Service/PurgeExpiredCodes.php' => 2,
+        'Service/ReadCacheAccess.php' => 1,
+        'Service/ReservationCacheHandle.php' => 2,
     ];
 
     /** @return array<string, string> Relative path => source. */

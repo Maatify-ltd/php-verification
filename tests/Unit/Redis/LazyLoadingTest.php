@@ -24,7 +24,7 @@ final class LazyLoadingTest extends TestCase
                     $requested[] = $class;
                 }
             }, true, true);
-            $files = array_merge(glob($argv[1] . '/src/Redis/*.php') ?: [], glob($argv[1] . '/src/Redis/Client/*.php') ?: []);
+            $files = array_merge(glob($argv[1] . '/src/Adapter/Redis/*.php') ?: [], glob($argv[1] . '/src/Adapter/Redis/Client/*.php') ?: []);
             sort($files);
             foreach ($files as $file) {
                 $short = substr($file, strlen($argv[1] . '/src/'), -4);

@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Unit\Contract;
 
 use Maatify\Verification\Exception\InvalidIdentifierException;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\FlowId;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\FlowId;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 

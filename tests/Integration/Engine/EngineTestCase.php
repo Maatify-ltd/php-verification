@@ -5,25 +5,26 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\HashKeyProviderInterface;
+use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
-use Maatify\Verification\Engine\CoreVerificationService;
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Policy\VerificationPolicy;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Result\Issued;
-use Maatify\Verification\Result\IssuedCode;
-use Maatify\Verification\Result\Started;
+use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\DTO\IssuedDTO;
+use Maatify\Verification\ValueObject\IssuedCode;
+use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Integration\Support\SchemaFixture;
 use Maatify\Verification\Tests\Support\MutableClock;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\StaticKeys;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\FlowId;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\FlowId;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use Maatify\Verification\Tests\Support\TransactionLeak;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -77,7 +78,7 @@ abstract class EngineTestCase extends TestCase
         int $readCacheTtl = 30,
         ?\Psr\Log\LoggerInterface $logger = null,
     ): CoreVerificationService {
-        return new CoreVerificationService(
+        return VerificationFactory::fromPdo(
             $pdo ?? $this->pdo,
             new VerificationPolicyRegistry($policies ?? [Policies::email(), Policies::reset()]),
             $keys ?? StaticKeys::single(),
@@ -189,7 +190,7 @@ abstract class EngineTestCase extends TestCase
     protected function issued(string $id = '42'): IssuedCode
     {
         $outcome = $this->service->issue($this->actor($id), $this->email());
-        self::assertInstanceOf(Issued::class, $outcome);
+        self::assertInstanceOf(IssuedDTO::class, $outcome);
 
         return $outcome->code;
     }
@@ -197,7 +198,7 @@ abstract class EngineTestCase extends TestCase
     protected function started(string $id = '42'): FlowId
     {
         $outcome = $this->service->startFlow($this->actor($id), $this->email());
-        self::assertInstanceOf(Started::class, $outcome);
+        self::assertInstanceOf(StartedDTO::class, $outcome);
 
         return $outcome->flowId;
     }
@@ -214,7 +215,7 @@ abstract class EngineTestCase extends TestCase
         return null;
     }
 
-    protected function stateOf(FlowId|int $flow): FlowState
+    protected function stateOf(FlowId|int $flow): FlowStateEnum
     {
         $id = $flow instanceof FlowId ? $flow->value : $flow;
         $statement = $this->pdo->prepare('SELECT `state` FROM `' . Tables::LEDGER . '` WHERE `id` = :id');
@@ -222,7 +223,7 @@ abstract class EngineTestCase extends TestCase
         $state = $statement->fetchColumn();
         self::assertIsString($state);
 
-        return FlowState::from($state);
+        return FlowStateEnum::from($state);
     }
 
     /** @return array<string, mixed> */

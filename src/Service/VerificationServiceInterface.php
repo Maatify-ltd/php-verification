@@ -1,0 +1,323 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\Verification\Service;
+
+use Maatify\Verification\Enum\ConsumeModeEnum;
+use Maatify\Verification\Enum\IssueModeEnum;
+use Maatify\Verification\Enum\ReadConsistencyEnum;
+use Maatify\Verification\Enum\TransactionOwnershipEnum;
+use Maatify\Verification\Contract\CacheInvalidationHandleInterface;
+use Maatify\Verification\Exception\ActiveTransactionException;
+use Maatify\Verification\Exception\ConsumptionNotReservedException;
+use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
+use Maatify\Verification\Exception\FlowExhaustedException;
+use Maatify\Verification\Exception\FlowIdRequiredException;
+use Maatify\Verification\Exception\FlowInvalidatedException;
+use Maatify\Verification\Exception\InvalidVerificationCodeException;
+use Maatify\Verification\Exception\NoActiveTransactionException;
+use Maatify\Verification\Exception\PolicyNotRegisteredException;
+use Maatify\Verification\Exception\ReleaseNotAllowedException;
+use Maatify\Verification\Exception\ReservationExpiredException;
+use Maatify\Verification\Exception\ReservationSupersededException;
+use Maatify\Verification\Exception\VerificationAttemptsExhaustedException;
+use Maatify\Verification\Exception\VerificationBudgetExhaustedException;
+use Maatify\Verification\Exception\VerificationCodeExpiredException;
+use Maatify\Verification\Exception\VerificationInfrastructureException;
+use Maatify\Verification\Exception\VerificationKeyUnavailableException;
+use Maatify\Verification\Exception\VerificationRateLimitedException;
+use Maatify\Verification\ValueObject\ConsumeReservation;
+use Maatify\Verification\DTO\ErasureReportDTO;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\DTO\InvalidationReportDTO;
+use Maatify\Verification\ValueObject\IssuedCode;
+use Maatify\Verification\DTO\IssueOutcomeInterface;
+use Maatify\Verification\DTO\StartOutcomeInterface;
+use Maatify\Verification\DTO\VerificationSuccessDTO;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\FlowId;
+use Maatify\Verification\ValueObject\VerificationPurpose;
+use SensitiveParameter;
+
+/**
+ * The public operations of the verification library.
+ *
+ * A verification flow is the unit the library manages for one scope `(actor type, actor id, purpose)`: it
+ * starts `open`, becomes `active` when a code is issued for it, and ends in one terminal state (see
+ * {@see Enum\FlowStateEnum}). The code is only a means of proving the flow. At most one flow is live per scope in
+ * this contract version.
+ *
+ * Contract status: this interface fixes the shape and the documented semantics of the ten operations.
+ * {@see Engine\CoreVerificationService} implements them; the status and the guarantees per operation are in
+ * `VERIFICATION_PACKAGE_REFERENCE.md`.
+ *
+ * Transactions: `issue`, `materialize` and `verify` always run in a transaction the library owns and refuse an
+ * already open one. `startFlow`, `releaseIssuance` and `invalidateAllFor` accept either ownership. The library
+ * never begins, commits or replays inside a consumer-owned transaction. `finalizeConsumption` runs only inside
+ * the consumer's transaction, and `releaseConsumption`, `eraseActor` and the periodic purge only in the library's.
+ *
+ * Failure model: expected refusals of starting a flow are results ({@see StartOutcomeInterface}, {@see IssueOutcomeInterface});
+ * every failure of verification or misuse is an exception from the {@see Exception\VerificationExceptionInterface}
+ * family. A storage failure after which nothing is left half-done (a deadlock (the server rolls the whole transaction back) or, in a library-owned transaction, a lock wait timeout (the runner rolled it back)) throws a retryable
+ * {@see VerificationInfrastructureException} that keeps the original as its cause. A failure the library cannot
+ * classify is not converted: a storage error of another kind (a lost connection whose commit outcome is unknown, a
+ * missing table) reaches the caller as the original `PDOException`, and a programming error as the original `Error`.
+ * An exception that a shared dependency owns (for example the transaction runner's) is not wrapped either. No
+ * result or exception carries a raw code, a key or derived key material.
+ */
+interface VerificationServiceInterface
+{
+    /**
+     * Starts a flow for the scope: the short first stage of issuing, which creates the flow `open` without a code.
+     *
+     * It checks the resend cooldown and, for the built-in throttle, the issuance limits, then applies `$mode`.
+     * With `ReplaceActive` it supersedes the oldest live flow that is not `consuming`; a flow being consumed is
+     * never superseded, and if the live-flow limit is filled by flows being consumed no flow is created and the
+     * result is `AlreadyActiveDTO`. With `OnlyIfNoActive` any live flow, including one being consumed, yields
+     * `AlreadyActiveDTO`. An expired consumption reservation is ended before the check so it cannot block starting.
+     *
+     * The flow expires `ttlSeconds` after it starts. A replacement throttle is called once before the transaction
+     * and its consumed attempt is not refunded, even if the cooldown then refuses.
+     *
+     * @param ActorKey $actor The actor.
+     * @param VerificationPurpose $purpose The purpose.
+     * @param IssueModeEnum $mode What to do when a live flow exists.
+     * @param TransactionOwnershipEnum $ownership `Library` (default) or `Consumer`; with `Consumer` the flow and its
+     *                                        ledger entry commit or roll back with the consumer's transaction.
+     *
+     * @return StartOutcomeInterface `StartedDTO`, `CooldownActiveDTO` or `AlreadyActiveDTO`.
+     *
+     * @throws PolicyNotRegisteredException When no policy exists for the pair.
+     * @throws VerificationRateLimitedException When the throttle refuses.
+     * @throws ActiveTransactionException With `Library` ownership inside an open transaction.
+     * @throws NoActiveTransactionException With `Consumer` ownership without an open transaction.
+     */
+    public function startFlow(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+        IssueModeEnum $mode = IssueModeEnum::ReplaceActive,
+        TransactionOwnershipEnum $ownership = TransactionOwnershipEnum::Library,
+    ): StartOutcomeInterface;
+
+    /**
+     * Issues the code of an `open` flow: the second stage of issuing, in a library-owned transaction.
+     *
+     * Under the scope lock it checks that the flow is still `open` (not superseded, invalidated, expired or
+     * exhausted), moves it to `active`, stores only the code's fingerprint and returns the raw code to this
+     * caller alone. A late worker therefore never issues for a flow a newer flow replaced. Running it again for
+     * the same flow never produces a second secret.
+     *
+     * If the outcome of the commit is unknown, the issuance is treated as having happened, the raw code is not
+     * returned and the storage error reaches the caller as it is; the consumer starts a new flow.
+     *
+     * @param FlowId $flowId The flow returned by `startFlow`.
+     *
+     * @throws ReservationSupersededException When a newer flow replaced it.
+     * @throws ReservationExpiredException When it expired, no longer exists, or was released before a code was issued.
+     * @throws FlowInvalidatedException When the consumer invalidated it.
+     * @throws FlowExhaustedException When it used all of its attempts.
+     * @throws FlowAlreadyMaterializedException When a code was already issued for it.
+     * @throws VerificationKeyUnavailableException When no fingerprint key is available.
+     * @throws ActiveTransactionException Inside an open transaction.
+     */
+    public function materialize(FlowId $flowId): IssuedCode;
+
+    /**
+     * Starts a flow and issues its code in one call: `startFlow` followed by `materialize`, outside any
+     * transaction of the consumer.
+     *
+     * If the second stage fails, the flow is marked `released` on a best-effort basis (no secret left the
+     * library); if that is impossible it stays `open` until it expires and still counts toward the ladder and the
+     * floor.
+     *
+     * @param ActorKey $actor The actor.
+     * @param VerificationPurpose $purpose The purpose.
+     * @param IssueModeEnum $mode What to do when a live flow exists.
+     *
+     * @return IssueOutcomeInterface `IssuedDTO`, `CooldownActiveDTO` or `AlreadyActiveDTO`.
+     *
+     * @throws PolicyNotRegisteredException When no policy exists for the pair.
+     * @throws VerificationRateLimitedException When the throttle refuses.
+     * @throws VerificationKeyUnavailableException When no fingerprint key is available.
+     * @throws ActiveTransactionException Inside an open transaction.
+     */
+    public function issue(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+        IssueModeEnum $mode = IssueModeEnum::ReplaceActive,
+    ): IssueOutcomeInterface;
+
+    /**
+     * Verifies a code. One operation, one library-owned transaction, under the scope lock, for every flow.
+     *
+     * The submitted code is compared in constant time to the stored fingerprint. Every genuine failure (wrong
+     * code, no live flow, expired flow, flow that never had a code, attempts reached) is charged to the shared
+     * guess budget before the exception is thrown, so a thrown failure never cancels its own count; the missing-
+     * code case performs a dummy comparison so it is charged and timed like a wrong code. A flow being consumed
+     * by another consumer is refused without waiting, charged to the budget like a wrong code, and yields the
+     * neutral `InvalidVerificationCodeException`.
+     * Storage and configuration failures roll back and charge nothing.
+     *
+     * With `ImmediateConsume` (default) a correct code is consumed in the same transaction and the budget is
+     * reset. With `TransactionalConsume` it only reserves the flow (`consuming`) and returns a reservation that
+     * the consumer must finalize inside its own transaction or release after a confirmed rollback. Failed
+     * attempts and the budget are never rolled back with the consumer in either mode.
+     *
+     * @param ActorKey $actor The actor.
+     * @param VerificationPurpose $purpose The purpose.
+     * @param string $code The submitted code; kept out of stack traces.
+     * @param FlowId|null $flowId A specific flow to verify, or `null` for the scope's only live flow. A flow that
+     *                            is terminal, or reserved for consumption, is refused and the refusal is charged
+     *                            like a wrong code.
+     * @param ConsumeModeEnum $mode `ImmediateConsume` (default) or `TransactionalConsume`.
+     *
+     * @throws InvalidVerificationCodeException For a wrong code and for every neutral refusal.
+     * @throws VerificationCodeExpiredException When the flow expired.
+     * @throws VerificationAttemptsExhaustedException When the flow reached its attempt limit.
+     * @throws VerificationBudgetExhaustedException When the shared budget is exhausted; nothing is compared.
+     * @throws FlowIdRequiredException Reserved for more than one live flow; never thrown in this contract version.
+     * @throws PolicyNotRegisteredException When no policy exists for the pair.
+     * @throws VerificationKeyUnavailableException When a required key is missing; nothing is charged.
+     * @throws ActiveTransactionException Inside an open transaction.
+     */
+    public function verify(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+        #[SensitiveParameter]
+        string $code,
+        ?FlowId $flowId = null,
+        ConsumeModeEnum $mode = ConsumeModeEnum::ImmediateConsume,
+    ): VerificationSuccessDTO;
+
+    /**
+     * Makes a reserved consumption final, inside the consumer's transaction (`TransactionalConsume` only).
+     *
+     * It touches only the flow's row, never the scope lock: `consuming` becomes `consumed`, the slot is freed and
+     * the end time is stamped, subject to the flow state, the reservation token, the reservation not having
+     * expired and the flow not having expired. The result is final only if the consumer's transaction commits; if
+     * it rolls back the flow stays `consuming`. The library has no way to learn the commit outcome; the flow's row
+     * state is the only truth.
+     *
+     * @param ConsumeReservation $reservation The reservation returned by `verify`; kept out of stack traces.
+     *
+     * @return CacheInvalidationHandleInterface A handle the consumer may call after its own commit to drop cached views.
+     *
+     * @throws ConsumptionNotReservedException When nothing changed (invalidated, erased, expired, superseded or
+     *                                         already released); the consumer must roll back its own effect.
+     * @throws NoActiveTransactionException Without an open transaction.
+     */
+    public function finalizeConsumption(
+        #[SensitiveParameter]
+        ConsumeReservation $reservation,
+    ): CacheInvalidationHandleInterface;
+
+    /**
+     * Returns a reserved flow to `active` after the consumer's rollback is confirmed, in a library-owned
+     * transaction.
+     *
+     * The flow keeps its slot. The database, not the consumer's claim, decides: it succeeds only if the flow is
+     * still `consuming` under this reservation and still valid (not invalidated, expired or superseded, and
+     * before `consumeUntil`). A flow that was consumed, or whose outcome cannot be established, is never
+     * restored. The restoration is justified only when the consumption and the consumer's functional effect were
+     * in the same database transaction (design D20); an exception reaching the consumer does not by itself prove
+     * the rollback, and the library cannot verify that the effect shared the transaction.
+     *
+     * @param ConsumeReservation $reservation The reservation returned by `verify`; kept out of stack traces.
+     *
+     * @return bool `true` when the flow is `active` again; `false` when it was not restored.
+     *
+     * @throws ActiveTransactionException Inside an open transaction.
+     */
+    public function releaseConsumption(
+        #[SensitiveParameter]
+        ConsumeReservation $reservation,
+    ): bool;
+
+    /**
+     * Reads the current flow state of the scope without deciding anything.
+     *
+     * The view is eligibility-neutral: it never reveals whether a code exists or was issued. `Fresh` (default)
+     * reads the database; `Cached` is for display only and may lag by the cache TTL. Expiry is judged on the
+     * clock at read time, never taken from the cache.
+     *
+     * @param ActorKey $actor The actor.
+     * @param VerificationPurpose $purpose The purpose.
+     * @param ReadConsistencyEnum $consistency `Fresh` (default) or `Cached`.
+     *
+     * @throws PolicyNotRegisteredException When no policy exists for the pair.
+     */
+    public function inspect(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+        ReadConsistencyEnum $consistency = ReadConsistencyEnum::Fresh,
+    ): FlowViewDTO;
+
+    /**
+     * Releases one issuance after the consumer confirmed that delivery failed.
+     *
+     * Call it only on a confirmed failure; after an unknown outcome do not release, and the cooldown stays. It
+     * targets exactly the given issuance (flow and fingerprint), so it never affects a newer one, and it does
+     * not restore a previous code: the released flow becomes `released` and no live flow remains. The released
+     * issuance is excluded from the cooldown ladder up to `maxReleasesPerWindow` but still counts toward the
+     * floor, the issuance limits and never alters the guess budget.
+     *
+     * @param IssuedCode $issued The issuance to release; kept out of stack traces because it holds the raw code.
+     * @param TransactionOwnershipEnum $ownership `Library` (default) or `Consumer`.
+     *
+     * @return bool `true` when the issuance was released; `false` when it was not (for example already consumed,
+     *              no longer the live flow, or not a genuine issuance: its raw code must re-derive the stored
+     *              fingerprint, so a copied fingerprint alone releases nothing).
+     *
+     * @throws ReleaseNotAllowedException For an eligibility-neutral policy.
+     * @throws VerificationKeyUnavailableException When the key of the stored fingerprint is unavailable; nothing is released.
+     * @throws ActiveTransactionException With `Library` ownership inside an open transaction.
+     * @throws NoActiveTransactionException With `Consumer` ownership without an open transaction.
+     */
+    public function releaseIssuance(
+        #[SensitiveParameter]
+        IssuedCode $issued,
+        TransactionOwnershipEnum $ownership = TransactionOwnershipEnum::Library,
+    ): bool;
+
+    /**
+     * Invalidates every live flow of the actor (`open`, `active` and `consuming`) so no code is issued or
+     * accepted afterwards. It keeps every protection record inside its window.
+     *
+     * With a purpose it is atomic for that scope. Without one it visits the actor's scopes in a fixed order and
+     * is atomic per scope, not for the actor: a flow started in a scope not yet visited, or after its visit, is
+     * not invalidated. A consumer that needs a stronger guarantee blocks `startFlow` and `verify` for the account
+     * first, then calls this. The library never invalidates on its own initiative.
+     *
+     * @param ActorKey $actor The actor.
+     * @param VerificationPurpose|null $purpose One purpose, or `null` for all of the actor's purposes.
+     * @param TransactionOwnershipEnum $ownership `Library` (default) or `Consumer`.
+     *
+     * @return InvalidationReportDTO The number of flows invalidated and whether dropping cached views failed after
+     *                            commit (the invalidation stands either way).
+     *
+     * @throws ActiveTransactionException With `Library` ownership inside an open transaction.
+     * @throws NoActiveTransactionException With `Consumer` ownership without an open transaction.
+     */
+    public function invalidateAllFor(
+        ActorKey $actor,
+        ?VerificationPurpose $purpose = null,
+        TransactionOwnershipEnum $ownership = TransactionOwnershipEnum::Library,
+    ): InvalidationReportDTO;
+
+    /**
+     * Erases every verification record of the actor: codes, flows, ledger entries and scopes, per scope under its
+     * lock, in batches that skip rows locked by a consumer and retry them after commit. It is idempotent, safe to
+     * rerun after an interruption, and runs only in library-owned transactions (never inside an open one).
+     *
+     * The report covers the database, the optional read cache and the throttle separately; complete erasure is
+     * claimed only when every component is clear. Erasing removes the actor's protection history, so a later use
+     * of the same id starts fresh; the consumer decides when to erase, and must stop `startFlow` and `verify`
+     * for the id first, because a call during or after erasure creates new state.
+     *
+     * @param ActorKey $actor The actor.
+     *
+     * @throws ActiveTransactionException Inside an open transaction.
+     */
+    public function eraseActor(ActorKey $actor): ErasureReportDTO;
+}
