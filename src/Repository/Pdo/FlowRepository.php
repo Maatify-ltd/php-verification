@@ -303,7 +303,7 @@ final readonly class FlowRepository
             return null;
         }
 
-        return is_int($mark) || ctype_digit((string) $mark) ? (int) $mark : throw new VerificationInternalException('The ledger returned an unexpected mark.');
+        return Column::exactInt($mark) ?? throw new VerificationInternalException('The ledger returned an unexpected mark.');
     }
 
     /**
@@ -371,7 +371,7 @@ final readonly class FlowRepository
         $flowIds = [];
 
         foreach ($select->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $flowIds[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new VerificationInternalException('The ledger returned an unexpected id.');
+            $flowIds[] = Column::exactInt($id) ?? throw new VerificationInternalException('The ledger returned an unexpected id.');
         }
 
         return [$this->deleteWithCodes($flowIds)[0], $flowIds === [] ? $afterId : max($flowIds), count($flowIds)];
@@ -403,7 +403,7 @@ final readonly class FlowRepository
         $withCode = [];
 
         foreach ($existing->fetchAll(PDO::FETCH_COLUMN) as $flowId) {
-            $withCode[] = is_int($flowId) || (is_string($flowId) && ctype_digit($flowId)) ? (int) $flowId : throw new VerificationInternalException('The codes table returned an unexpected flow id.');
+            $withCode[] = Column::exactInt($flowId) ?? throw new VerificationInternalException('The codes table returned an unexpected flow id.');
         }
 
         $locked = $this->pdo->prepare('SELECT `id`, `flow_id` FROM `' . Tables::CODES . '` WHERE `flow_id` IN (' . $marks . ') FOR UPDATE SKIP LOCKED');
@@ -415,8 +415,8 @@ final readonly class FlowRepository
             $pair = is_array($row) ? $row : throw new VerificationInternalException('The codes table returned a row of an unexpected shape.');
             $codeId = $pair[0] ?? null;
             $flowId = $pair[1] ?? null;
-            $codeIds[] = is_int($codeId) || (is_string($codeId) && ctype_digit($codeId)) ? (int) $codeId : throw new VerificationInternalException('The codes table returned an unexpected id.');
-            $lockedFlows[] = is_int($flowId) || (is_string($flowId) && ctype_digit($flowId)) ? (int) $flowId : throw new VerificationInternalException('The codes table returned an unexpected flow id.');
+            $codeIds[] = Column::exactInt($codeId) ?? throw new VerificationInternalException('The codes table returned an unexpected id.');
+            $lockedFlows[] = Column::exactInt($flowId) ?? throw new VerificationInternalException('The codes table returned an unexpected flow id.');
         }
 
         $deferred = array_diff($withCode, $lockedFlows);
@@ -469,7 +469,7 @@ final readonly class FlowRepository
         $ids = [];
 
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new VerificationInternalException('The ledger returned an unexpected id.');
+            $ids[] = Column::exactInt($id) ?? throw new VerificationInternalException('The ledger returned an unexpected id.');
         }
 
         return $ids;
@@ -524,7 +524,7 @@ final readonly class FlowRepository
         $ids = [];
 
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $ids[] = is_int($id) || (is_string($id) && ctype_digit($id)) ? (int) $id : throw new VerificationInternalException('The ledger returned an unexpected id.');
+            $ids[] = Column::exactInt($id) ?? throw new VerificationInternalException('The ledger returned an unexpected id.');
         }
 
         return $ids;
@@ -541,7 +541,7 @@ final readonly class FlowRepository
         $statement->execute(['scope_id' => $scopeId]);
         $count = $statement->fetchColumn();
 
-        return is_int($count) || (is_string($count) && ctype_digit($count)) ? (int) $count : throw new VerificationInternalException('The ledger returned an unexpected count.');
+        return Column::exactInt($count) ?? throw new VerificationInternalException('The ledger returned an unexpected count.');
     }
 
     /**

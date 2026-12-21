@@ -28,7 +28,7 @@ One name per concept, used by the design, the code and the DDL. A column listed 
 | `state` | A `FlowStateEnum` backing value, listed below. |
 | `active_slot` | `1` while the flow is live, `NULL` otherwise. |
 | `created_at`, `expires_at`, `ended_at` | Start, expiry (start plus the policy TTL) and the time a terminal state was reached. |
-| `flow_attempts`, `max_attempts` | Attempts used on this flow and the policy limit it was created with. |
+| `flow_attempts`, `max_attempts` | Attempts used on this flow and the policy limit it was created with; 16-bit, so `VerificationPolicy` accepts `maxAttempts` from 1 to 65535. |
 | `code_id` | Link to the stored code once one is issued; `NULL` before issuance and for flows that never get a code. |
 | `consume_token`, `consume_until`, `budget_mark` | Used only by `ConsumeModeEnum::TransactionalConsume`: the reservation proof, the end of the bounded reservation and the monotonic mark `failure_total` had when the flow was reserved. `NULL` for flows never reserved; a `consumed` flow keeps its `budget_mark` until the pending budget reset is applied, and is not purged before that. |
 
@@ -40,7 +40,7 @@ One name per concept, used by the design, the code and the DDL. A column listed 
 | `flow_id` | The flow the code belongs to; at most one code per flow. |
 | `fingerprint` | HMAC fingerprint of the code. The raw code is never stored. |
 | `kind` | A `CodeKindEnum` backing value: `otp` or `token`. |
-| `key_version` | The key version the fingerprint was derived with. |
+| `key_version` | The key version the fingerprint was derived with; 16-bit, so a current key version outside 1 to 65535 is refused as a configuration fault before a code is issued. |
 | `created_at`, `expires_at` | Issue time and expiry, which equals the flow's expiry. |
 
 There is no attempts column on a code: attempts live on the flow and the shared guess budget lives on the scope.

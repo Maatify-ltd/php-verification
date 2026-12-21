@@ -36,16 +36,22 @@ final readonly class CodeFingerprinter
     /** Bytes: the size of a fingerprint (HMAC-SHA-256) and of every derived key. */
     public const int LENGTH = 32;
 
+    /** Largest key version a stored code row holds (`key_version` is `SMALLINT UNSIGNED`). */
+    private const int STORED_KEY_VERSION_MAX = 65535;
+
     public function __construct(private HashKeyProviderInterface $keys) {}
 
     /**
-     * @throws VerificationKeyUnavailableException
+     * The provider's current version, checked to be 1 to 65535: a version outside that range could not be stored
+     * with the code, so it is a configuration fault, refused before anything is derived or written.
+     *
+     * @throws VerificationKeyUnavailableException From the provider unchanged, or {@see VerificationKeyUnavailableException::invalid()} (not retryable) for a version outside the range.
      */
     public function currentKeyVersion(): int
     {
         $version = $this->keys->currentKeyVersion();
 
-        if ($version < 1) {
+        if ($version < 1 || $version > self::STORED_KEY_VERSION_MAX) {
             throw VerificationKeyUnavailableException::invalid('The current fingerprint key version is not valid.');
         }
 

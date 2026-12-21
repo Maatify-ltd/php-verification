@@ -74,8 +74,18 @@ final class Column
     /** @param array<string, mixed> $row */
     public static function int(#[SensitiveParameter] array $row, string $name): int
     {
-        $value = self::value($row, $name);
+        return self::exactInt(self::value($row, $name)) ?? throw self::fault($name);
+    }
 
+    /**
+     * A non-negative integer the database returned, as an `int`, or `null` when it is not one or does not fit.
+     *
+     * Drivers may return integers as strings. A cast would turn an unsigned value above `PHP_INT_MAX` into
+     * `PHP_INT_MAX` itself, so one stored id would stand for another; only a string that converts back to itself
+     * is accepted.
+     */
+    public static function exactInt(mixed $value): ?int
+    {
         if (is_int($value)) {
             return $value;
         }
@@ -84,7 +94,7 @@ final class Column
             return (int) $value;
         }
 
-        throw self::fault($name);
+        return null;
     }
 
     /** @param array<string, mixed> $row */

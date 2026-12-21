@@ -36,6 +36,22 @@ final class StorageFormatTest extends TestCase
         $scopes->idsOf(new ActorKey($type, 'second'));
     }
 
+    public function testAnIdIsConvertedExactlyOrNotAtAll(): void
+    {
+        self::assertSame(0, Column::exactInt('0'));
+        self::assertSame(200, Column::exactInt('200'));
+        self::assertSame(200, Column::exactInt(200));
+        self::assertSame(PHP_INT_MAX, Column::exactInt('9223372036854775807'), 'The greatest int is kept.');
+
+        foreach (['9223372036854775808', '18446744073709551615', '99999999999999999999', '007', '-1', '1.0', ' 1', '', '1e3'] as $value) {
+            self::assertNull(Column::exactInt($value), 'Never another id: ' . $value);
+        }
+
+        foreach ([null, false, 1.0, []] as $value) {
+            self::assertNull(Column::exactInt($value));
+        }
+    }
+
     public function testTimestampsAreWrittenAsUtcWithMicrosecondsAndReadBackAsUtc(): void
     {
         $local = new DateTimeImmutable('2026-05-06 12:00:00.250000', new DateTimeZone('Asia/Riyadh'));

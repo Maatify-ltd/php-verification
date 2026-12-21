@@ -16,7 +16,8 @@ use Maatify\Verification\ValueObject\VerificationPurpose;
  * The constructor refuses every combination that would cancel or break a protection structurally: a cooldown
  * ladder that is empty, falling, above the hard cap or longer than its counting window; a guess budget smaller than
  * one flow's attempts; a release allowance on an eligibility-neutral policy; an empty or non-positive issuance
- * limit; or a live-flow limit other than one. Time values are seconds.
+ * limit; or a live-flow limit other than one. Time values are seconds. It also refuses a value the schema cannot
+ * store: `maxAttempts` is kept per flow in a 16-bit column, so it is 1 to 65535.
  *
  * How strong a policy is remains the consumer's choice: there is deliberately no ceiling on the guess budget, on
  * the release allowance or on an issuance limit, and none on a counting window (design 3.2), so a consumer may
@@ -28,6 +29,9 @@ final readonly class VerificationPolicy
 {
     /** Longest flow lifetime: it bounds how long a superseded fingerprint key must stay available. */
     public const MAX_TTL_SECONDS = 86400;
+
+    /** Largest value of the flow's stored attempt columns (`SMALLINT UNSIGNED`): a storage bound, not a policy one. */
+    private const STORED_ATTEMPTS_MAX = 65535;
 
     /** Hard ceiling of any cooldown step, limiting how long one actor can be made to wait. */
     public const MAX_COOLDOWN_SECONDS = 900;
@@ -140,8 +144,8 @@ final readonly class VerificationPolicy
             throw new InvalidPolicyException('ttlSeconds must be between 1 and ' . self::MAX_TTL_SECONDS . '.');
         }
 
-        if ($this->maxAttempts < 1) {
-            throw new InvalidPolicyException('maxAttempts must be at least 1.');
+        if ($this->maxAttempts < 1 || $this->maxAttempts > self::STORED_ATTEMPTS_MAX) {
+            throw new InvalidPolicyException('maxAttempts must be between 1 and ' . self::STORED_ATTEMPTS_MAX . ', the largest value its storage holds.');
         }
 
         if ($this->verificationFailureBudget < $this->maxAttempts) {

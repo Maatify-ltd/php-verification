@@ -20,7 +20,8 @@ interface HashKeyProviderInterface
     public const MIN_KEY_BYTES = 32;
 
     /**
-     * The version used to fingerprint newly issued codes.
+     * The version used to fingerprint newly issued codes: 1 to 65535, the range a stored code row holds. Any other
+     * value is refused as {@see VerificationKeyUnavailableException::invalid()} before a code is issued.
      *
      * @throws VerificationKeyUnavailableException When no current key can be provided. This is the only way to report
      *                                              it: any other throwable is treated as the host's own failure and
