@@ -11,24 +11,24 @@ namespace Maatify\Verification\Tests\Integration\Support;
 //
 //   php engine-child.php '<json>'   with { op, clock, actor, gate?, code?, flow?, fingerprint? }
 
-use Maatify\Verification\Engine\CoreVerificationService;
-use Maatify\Verification\Enum\CodeKind;
-use Maatify\Verification\Enum\ConsumeMode;
-use Maatify\Verification\Enum\IssueMode;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Result\AlreadyActive;
-use Maatify\Verification\Result\ConsumeReservation;
-use Maatify\Verification\Result\CooldownActive;
-use Maatify\Verification\Result\Issued;
-use Maatify\Verification\Result\IssuedCode;
-use Maatify\Verification\Result\Started;
+use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Enum\CodeKindEnum;
+use Maatify\Verification\Enum\ConsumeModeEnum;
+use Maatify\Verification\Enum\IssueModeEnum;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\DTO\AlreadyActiveDTO;
+use Maatify\Verification\ValueObject\ConsumeReservation;
+use Maatify\Verification\DTO\CooldownActiveDTO;
+use Maatify\Verification\DTO\IssuedDTO;
+use Maatify\Verification\ValueObject\IssuedCode;
+use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\Tests\Support\MutableClock;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\StaticKeys;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\FlowId;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\FlowId;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 require dirname(__DIR__, 3) . '/vendor/autoload.php';
 
@@ -91,7 +91,7 @@ try {
             )->flowId->value,
         ],
         'reserve' => (static function () use ($service, $actor, $purpose, $payload): array {
-            $reservation = $service->verify($actor, $purpose, field($payload, 'code'), null, ConsumeMode::TransactionalConsume)->reservation;
+            $reservation = $service->verify($actor, $purpose, field($payload, 'code'), null, ConsumeModeEnum::TransactionalConsume)->reservation;
 
             return $reservation === null
                 ? ['result' => 'not_reserved']
@@ -118,21 +118,21 @@ try {
             return ['result' => $service->releaseConsumption($reservation) ? 'restored' : 'not_restored'];
         })(),
         'issue' => (static function () use ($service, $actor, $purpose): array {
-            $outcome = $service->issue($actor, $purpose, IssueMode::ReplaceActive);
+            $outcome = $service->issue($actor, $purpose, IssueModeEnum::ReplaceActive);
 
             return match (true) {
-                $outcome instanceof Issued => ['result' => 'issued', 'flow' => $outcome->code->flowId->value, 'code' => $outcome->code->reveal()],
-                $outcome instanceof CooldownActive => ['result' => 'cooldown'],
-                $outcome instanceof AlreadyActive => ['result' => 'already_active'],
+                $outcome instanceof IssuedDTO => ['result' => 'issued', 'flow' => $outcome->code->flowId->value, 'code' => $outcome->code->reveal()],
+                $outcome instanceof CooldownActiveDTO => ['result' => 'cooldown'],
+                $outcome instanceof AlreadyActiveDTO => ['result' => 'already_active'],
                 default => ['result' => 'unknown'],
             };
         })(),
         'start' => (static function () use ($service, $actor, $purpose): array {
-            $outcome = $service->startFlow($actor, $purpose, IssueMode::ReplaceActive);
+            $outcome = $service->startFlow($actor, $purpose, IssueModeEnum::ReplaceActive);
 
             return match (true) {
-                $outcome instanceof Started => ['result' => 'started', 'flow' => $outcome->flowId->value],
-                $outcome instanceof CooldownActive => ['result' => 'cooldown'],
+                $outcome instanceof StartedDTO => ['result' => 'started', 'flow' => $outcome->flowId->value],
+                $outcome instanceof CooldownActiveDTO => ['result' => 'cooldown'],
                 default => ['result' => 'other'],
             };
         })(),
@@ -145,7 +145,7 @@ try {
             'result' => $service->releaseIssuance(new IssuedCode(
                 new FlowId((int) field($payload, 'flow')),
                 field($payload, 'code'),
-                CodeKind::Otp,
+                CodeKindEnum::Otp,
                 new \DateTimeImmutable('2030-01-01', new \DateTimeZone('UTC')),
                 (string) hex2bin(field($payload, 'fingerprint')),
             )) ? 'released' : 'not_released',
@@ -157,7 +157,7 @@ try {
             return ['result' => $report->isComplete() ? 'erased' : 'incomplete'];
         })(),
         'purge' => (static function () use ($pdo, $payload): array {
-            $report = (new \Maatify\Verification\Engine\PurgeExpiredCodes(
+            $report = (new \Maatify\Verification\Service\PurgeExpiredCodes(
                 $pdo,
                 new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
                 MutableClock::at(field($payload, 'clock')),

@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Enum\TransactionOwnership;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\Enum\TransactionOwnershipEnum;
 use Maatify\Verification\Exception\ActiveTransactionException;
 use Maatify\Verification\Exception\FlowInvalidatedException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Exception\NoActiveTransactionException;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Result\CooldownActive;
-use Maatify\Verification\Result\Issued;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\DTO\CooldownActiveDTO;
+use Maatify\Verification\DTO\IssuedDTO;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\RecordingCache;
 
@@ -32,7 +32,7 @@ final class InvalidateTest extends EngineTestCase
 
         self::assertSame(1, $report->flowsInvalidated);
         self::assertFalse($report->cacheCleanupFailed);
-        self::assertSame(FlowState::Invalidated, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($issued->flowId));
         self::assertNull($this->flowRow($issued->flowId)['active_slot']);
         self::assertNotNull($this->flowRow($issued->flowId)['ended_at']);
         self::assertSame(1, $this->countRows(Tables::LEDGER), 'The ledger entry stays.');
@@ -48,7 +48,7 @@ final class InvalidateTest extends EngineTestCase
 
         self::assertSame(InvalidVerificationCodeException::class, $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), $issued->reveal())));
         self::assertSame(1, $this->intCol($this->scopeRow(), 'failure_total'));
-        self::assertSame(FlowState::Invalidated, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($issued->flowId));
     }
 
     public function testTheCooldownStillHoldsAfterTheInvalidation(): void
@@ -56,7 +56,7 @@ final class InvalidateTest extends EngineTestCase
         $this->issued();
         $this->service->invalidateAllFor($this->actor(), $this->email());
 
-        self::assertInstanceOf(CooldownActive::class, $this->service->startFlow($this->actor(), $this->email()));
+        self::assertInstanceOf(CooldownActiveDTO::class, $this->service->startFlow($this->actor(), $this->email()));
     }
 
     public function testAnOpenFlowWithoutACodeIsInvalidatedAndNeverMaterializes(): void
@@ -77,9 +77,9 @@ final class InvalidateTest extends EngineTestCase
         $report = $this->service->invalidateAllFor($this->actor());
 
         self::assertSame(2, $report->flowsInvalidated);
-        self::assertSame(FlowState::Invalidated, $this->stateOf($email->flowId));
-        self::assertSame(FlowState::Active, $this->stateOf($other->flowId), 'Another actor is untouched.');
-        self::assertInstanceOf(Issued::class, $outcome);
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($email->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($other->flowId), 'Another actor is untouched.');
+        self::assertInstanceOf(IssuedDTO::class, $outcome);
     }
 
     public function testWithAPurposeOnlyThatScopeIsInvalidated(): void
@@ -88,10 +88,10 @@ final class InvalidateTest extends EngineTestCase
         $reset = $this->service->issue($this->actor(), $this->reset());
 
         self::assertSame(1, $this->service->invalidateAllFor($this->actor(), $this->reset())->flowsInvalidated);
-        self::assertSame(FlowState::Active, $this->stateOf($email->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($email->flowId));
         self::assertSame(2, $this->countRows(Tables::SCOPES), 'Both scopes exist.');
-        self::assertInstanceOf(Issued::class, $reset);
-        self::assertSame(FlowState::Invalidated, $this->stateOf($reset->code->flowId));
+        self::assertInstanceOf(IssuedDTO::class, $reset);
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($reset->code->flowId));
     }
 
     public function testAnUnknownScopeIsReportedAsZeroAndNeverCreated(): void
@@ -109,7 +109,7 @@ final class InvalidateTest extends EngineTestCase
         $this->service->verify($this->actor(), $this->email(), $issued->reveal());
 
         self::assertSame(0, $this->service->invalidateAllFor($this->actor(), $this->email())->flowsInvalidated);
-        self::assertSame(FlowState::Consumed, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($issued->flowId));
     }
 
     public function testAReservedFlowIsInvalidatedToo(): void
@@ -121,7 +121,7 @@ final class InvalidateTest extends EngineTestCase
         );
 
         self::assertSame(1, $this->service->invalidateAllFor($this->actor(), $this->email())->flowsInvalidated);
-        self::assertSame(FlowState::Invalidated, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($issued->flowId));
         self::assertNull($this->flowRow($issued->flowId)['consume_token'], 'The reservation proof is gone.');
         self::assertNull($this->flowRow($issued->flowId)['active_slot']);
     }
@@ -132,7 +132,7 @@ final class InvalidateTest extends EngineTestCase
         $withoutEmail = $this->build([Policies::reset()]);
 
         self::assertSame(1, $withoutEmail->invalidateAllFor($this->actor(), $this->email())->flowsInvalidated);
-        self::assertSame(FlowState::Invalidated, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($issued->flowId));
     }
 
     public function testOwnershipRules(): void
@@ -143,7 +143,7 @@ final class InvalidateTest extends EngineTestCase
 
         self::assertSame(
             NoActiveTransactionException::class,
-            $this->thrown(fn() => $this->service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnership::Consumer)),
+            $this->thrown(fn() => $this->service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnershipEnum::Consumer)),
         );
     }
 
@@ -152,18 +152,18 @@ final class InvalidateTest extends EngineTestCase
         $issued = $this->issued();
 
         $this->pdo->beginTransaction();
-        $report = $this->service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnership::Consumer);
+        $report = $this->service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnershipEnum::Consumer);
         self::assertSame(1, $report->flowsInvalidated);
         self::assertTrue($this->pdo->inTransaction(), 'The library neither commits nor rolls back a consumer-owned transaction.');
         $this->pdo->rollBack();
 
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId));
 
         $this->pdo->beginTransaction();
-        $this->service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnership::Consumer);
+        $this->service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnershipEnum::Consumer);
         $this->pdo->commit();
 
-        self::assertSame(FlowState::Invalidated, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($issued->flowId));
     }
 
     public function testTheCacheIsDroppedAfterTheCommitOnlyWhenSomethingWasInvalidated(): void
@@ -184,7 +184,7 @@ final class InvalidateTest extends EngineTestCase
     {
         $service = $this->build(cache: new RecordingCache(failing: true));
         $outcome = $service->issue($this->actor(), $this->email());
-        self::assertInstanceOf(Issued::class, $outcome);
+        self::assertInstanceOf(IssuedDTO::class, $outcome);
 
         $report = $service->invalidateAllFor($this->actor(), $this->email());
 
@@ -207,16 +207,16 @@ final class InvalidateTest extends EngineTestCase
         $service = $this->build(cache: $cache);
         $first = $service->issue($this->actor(), $this->email());
         $second = $service->issue($this->actor(), $this->reset());
-        self::assertInstanceOf(Issued::class, $first);
-        self::assertInstanceOf(Issued::class, $second);
+        self::assertInstanceOf(IssuedDTO::class, $first);
+        self::assertInstanceOf(IssuedDTO::class, $second);
         $cache->dropped = []; // the setup's own writes dropped the actor too (P6); only what follows is under test
         $this->holdOneScopeLock($this->intCol($this->scopeRow('42', 'password_reset'), 'id'));
         $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
 
         self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $service->invalidateAllFor($this->actor())));
 
-        self::assertSame(FlowState::Invalidated, $this->stateOf($first->code->flowId), 'Scope A committed.');
-        self::assertSame(FlowState::Active, $this->stateOf($second->code->flowId), 'Scope B did not.');
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($first->code->flowId), 'Scope A committed.');
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($second->code->flowId), 'Scope B did not.');
         self::assertSame([$this->actor()->canonical()], $cache->dropped, 'The cache is dropped for what did commit.');
     }
 
@@ -241,7 +241,7 @@ final class InvalidateTest extends EngineTestCase
         $cache->dropped = []; // the setup's own writes dropped the actor too (P6); only what follows is under test
 
         $this->pdo->beginTransaction();
-        $service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnership::Consumer);
+        $service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnershipEnum::Consumer);
         $this->pdo->commit();
 
         self::assertSame([], $cache->dropped, 'The library cannot know when the consumer commits.');

@@ -8,20 +8,20 @@ use Maatify\Verification\Exception\VerificationInternalException;
 use Maatify\Verification\Exception\InvalidValueException;
 use DateTimeImmutable;
 use DateTimeZone;
-use Maatify\Verification\Enum\CodeKind;
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Persistence\CodeRepository;
-use Maatify\Verification\Persistence\Connection;
-use Maatify\Verification\Persistence\FlowRepository;
-use Maatify\Verification\Persistence\FlowRow;
-use Maatify\Verification\Persistence\ScopeRepository;
-use Maatify\Verification\Persistence\ScopeRow;
-use Maatify\Verification\Persistence\Tables;
+use Maatify\Verification\Enum\CodeKindEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\Repository\Pdo\CodeRepository;
+use Maatify\Verification\Repository\Pdo\Connection;
+use Maatify\Verification\Repository\Pdo\FlowRepository;
+use Maatify\Verification\DTO\FlowRowDTO;
+use Maatify\Verification\Repository\Pdo\ScopeRepository;
+use Maatify\Verification\DTO\ScopeRowDTO;
+use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Integration\Support\SchemaFixture;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use Maatify\Verification\Tests\Support\TransactionLeak;
 use PDO;
 use PDOException;
@@ -100,7 +100,7 @@ final class RepositoriesTest extends TestCase
         self::assertSame(1, $this->rows(Tables::SCOPES));
 
         $found = $this->scopes->find($actor, $purpose);
-        self::assertInstanceOf(ScopeRow::class, $found);
+        self::assertInstanceOf(ScopeRowDTO::class, $found);
         self::assertSame($first->id, $found->id);
     }
 
@@ -212,7 +212,7 @@ final class RepositoriesTest extends TestCase
 
         $flow = $this->flows->find($id);
         self::assertNotNull($flow);
-        self::assertSame(FlowState::Open, $flow->state);
+        self::assertSame(FlowStateEnum::Open, $flow->state);
         self::assertSame(1, $flow->activeSlot);
         self::assertSame($scope, $flow->scopeId);
         self::assertSame(0, $flow->flowAttempts);
@@ -247,13 +247,13 @@ final class RepositoriesTest extends TestCase
     {
         $scope = $this->scope();
         $flow = $this->flows->insertOpen($scope, $this->now, $this->now->modify('+10 minutes'), 5);
-        $code = $this->codes->insert($flow, str_repeat("\x00\xff", 16), CodeKind::Otp, 1, $this->now, $this->now->modify('+10 minutes'));
+        $code = $this->codes->insert($flow, str_repeat("\x00\xff", 16), CodeKindEnum::Otp, 1, $this->now, $this->now->modify('+10 minutes'));
 
         self::assertTrue($this->flows->activate($flow, $code));
         self::assertFalse($this->flows->activate($flow, $code), 'A second activation must not re-issue.');
 
         $row = $this->flows->find($flow);
-        self::assertSame(FlowState::Active, $row?->state);
+        self::assertSame(FlowStateEnum::Active, $row?->state);
         self::assertSame($code, $row->codeId);
         self::assertSame(1, $row->activeSlot, 'Activation keeps the slot.');
 
@@ -266,15 +266,15 @@ final class RepositoriesTest extends TestCase
         $flow = $this->flows->insertOpen($scope, $this->now, $this->now->modify('+10 minutes'), 5);
         $endedAt = $this->now->modify('+1 minute');
 
-        self::assertFalse($this->flows->end($flow, [FlowState::Active], FlowState::Expired, $endedAt), 'The flow is open, not active.');
-        self::assertSame(FlowState::Open, $this->flows->find($flow)?->state);
+        self::assertFalse($this->flows->end($flow, [FlowStateEnum::Active], FlowStateEnum::Expired, $endedAt), 'The flow is open, not active.');
+        self::assertSame(FlowStateEnum::Open, $this->flows->find($flow)?->state);
 
-        self::assertTrue($this->flows->end($flow, [FlowState::Open, FlowState::Active], FlowState::Superseded, $endedAt));
-        self::assertFalse($this->flows->end($flow, [FlowState::Open, FlowState::Active], FlowState::Expired, $endedAt), 'A terminal flow is never changed again.');
+        self::assertTrue($this->flows->end($flow, [FlowStateEnum::Open, FlowStateEnum::Active], FlowStateEnum::Superseded, $endedAt));
+        self::assertFalse($this->flows->end($flow, [FlowStateEnum::Open, FlowStateEnum::Active], FlowStateEnum::Expired, $endedAt), 'A terminal flow is never changed again.');
 
         $row = $this->flows->find($flow);
-        self::assertInstanceOf(FlowRow::class, $row);
-        self::assertSame(FlowState::Superseded, $row->state);
+        self::assertInstanceOf(FlowRowDTO::class, $row);
+        self::assertSame(FlowStateEnum::Superseded, $row->state);
         self::assertNull($row->activeSlot);
         self::assertSame('2026-05-06 07:09:09.123456', $row->endedAt?->format('Y-m-d H:i:s.u'));
         self::assertSame([], $this->flows->findLive($scope));
@@ -288,18 +288,18 @@ final class RepositoriesTest extends TestCase
         $flow = $this->flows->insertOpen($this->scope(), $this->now, $this->now->modify('+10 minutes'), 5);
 
         foreach ([
-            [[FlowState::Open], FlowState::Active],
-            [[FlowState::Open], FlowState::Consuming],
-            [[FlowState::Open], FlowState::ConsumeUnconfirmed],
-            [[], FlowState::Expired],
-            [[FlowState::Consuming], FlowState::Expired],
-            [[FlowState::Expired], FlowState::Expired],
+            [[FlowStateEnum::Open], FlowStateEnum::Active],
+            [[FlowStateEnum::Open], FlowStateEnum::Consuming],
+            [[FlowStateEnum::Open], FlowStateEnum::ConsumeUnconfirmed],
+            [[], FlowStateEnum::Expired],
+            [[FlowStateEnum::Consuming], FlowStateEnum::Expired],
+            [[FlowStateEnum::Expired], FlowStateEnum::Expired],
         ] as [$from, $to]) {
             try {
                 $this->flows->end($flow, $from, $to, $this->now);
                 self::fail('The transition was accepted.');
             } catch (VerificationInternalException) {
-                self::assertSame(FlowState::Open, $this->flows->find($flow)?->state);
+                self::assertSame(FlowStateEnum::Open, $this->flows->find($flow)?->state);
             }
         }
     }
@@ -310,7 +310,7 @@ final class RepositoriesTest extends TestCase
 
         self::assertTrue($this->flows->chargeAttempt($flow), 'A flow without a code is charged like one with a wrong code.');
 
-        $code = $this->codes->insert($flow, str_repeat('a', 32), CodeKind::Token, 3, $this->now, $this->now->modify('+10 minutes'));
+        $code = $this->codes->insert($flow, str_repeat('a', 32), CodeKindEnum::Token, 3, $this->now, $this->now->modify('+10 minutes'));
         $this->flows->activate($flow, $code);
 
         self::assertTrue($this->flows->chargeAttempt($flow));
@@ -318,7 +318,7 @@ final class RepositoriesTest extends TestCase
         self::assertFalse($this->flows->chargeAttempt($flow), 'The limit is a hard bound.');
         self::assertSame(3, $this->flows->find($flow)?->flowAttempts);
 
-        $this->flows->end($flow, [FlowState::Active], FlowState::Exhausted, $this->now);
+        $this->flows->end($flow, [FlowStateEnum::Active], FlowStateEnum::Exhausted, $this->now);
         self::assertFalse($this->flows->chargeAttempt($flow), 'A terminal flow is never charged.');
     }
 
@@ -326,20 +326,20 @@ final class RepositoriesTest extends TestCase
     {
         $flow = $this->flows->insertOpen($this->scope(), $this->now, $this->now->modify('+10 minutes'), 5);
         $fingerprint = random_bytes(32);
-        $id = $this->codes->insert($flow, $fingerprint, CodeKind::Token, 7, $this->now, $this->now->modify('+10 minutes'));
+        $id = $this->codes->insert($flow, $fingerprint, CodeKindEnum::Token, 7, $this->now, $this->now->modify('+10 minutes'));
 
         $row = $this->codes->findByFlow($flow);
         self::assertNotNull($row);
         self::assertSame($id, $row->id);
         self::assertSame($flow, $row->flowId);
         self::assertSame($fingerprint, $row->fingerprint, 'Raw bytes must survive storage unchanged.');
-        self::assertSame(CodeKind::Token, $row->kind);
+        self::assertSame(CodeKindEnum::Token, $row->kind);
         self::assertSame(7, $row->keyVersion);
         self::assertStringNotContainsString(bin2hex($fingerprint), print_r($row, true));
         self::assertNull($this->codes->findByFlow($flow + 1));
 
         try {
-            $this->codes->insert($flow, random_bytes(32), CodeKind::Otp, 1, $this->now, $this->now->modify('+10 minutes'));
+            $this->codes->insert($flow, random_bytes(32), CodeKindEnum::Otp, 1, $this->now, $this->now->modify('+10 minutes'));
             self::fail('A second code for one flow was accepted.');
         } catch (PDOException $exception) {
             self::assertSame(1062, $exception->errorInfo[1] ?? null);

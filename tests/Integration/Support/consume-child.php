@@ -10,13 +10,13 @@ namespace Maatify\Verification\Tests\Integration\Support;
 //   php consume-child.php '<json>'   with { port, flow, token, until, clock }
 
 use DateTimeImmutable;
-use Maatify\Verification\Engine\CoreVerificationService;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Result\ConsumeReservation;
+use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\ValueObject\ConsumeReservation;
 use Maatify\Verification\Tests\Support\MutableClock;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\StaticKeys;
-use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\ValueObject\FlowId;
 use PDO;
 
 require dirname(__DIR__, 3) . '/vendor/autoload.php';

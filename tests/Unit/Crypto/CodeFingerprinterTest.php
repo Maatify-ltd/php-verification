@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Crypto;
 
-use Maatify\Verification\Crypto\CodeFingerprinter;
-use Maatify\Verification\Enum\CodeKind;
+use Maatify\Verification\Service\CodeFingerprinter;
+use Maatify\Verification\Enum\CodeKindEnum;
 use Maatify\Verification\Exception\VerificationKeyUnavailableException;
 use Maatify\Verification\Tests\Support\StaticKeys;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -43,8 +43,8 @@ final class CodeFingerprinterTest extends TestCase
     {
         $fingerprinter = new CodeFingerprinter(StaticKeys::single());
 
-        $first = $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKind::Otp, 1, '123456');
-        $second = $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKind::Otp, 1, '123456');
+        $first = $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKindEnum::Otp, 1, '123456');
+        $second = $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKindEnum::Otp, 1, '123456');
 
         self::assertSame(32, strlen($first));
         self::assertSame($first, $second);
@@ -57,16 +57,16 @@ final class CodeFingerprinterTest extends TestCase
     {
         $keys = new StaticKeys([1 => str_repeat('a', 32), 2 => str_repeat('b', 32)], 1);
         $fingerprinter = new CodeFingerprinter($keys);
-        $base = $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKind::Otp, 1, '123456');
+        $base = $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKindEnum::Otp, 1, '123456');
 
         $variants = [
-            'actor type' => $fingerprinter->fingerprint($this->actor('operator'), $this->purpose(), 7, CodeKind::Otp, 1, '123456'),
-            'actor id' => $fingerprinter->fingerprint($this->actor('customer', '43'), $this->purpose(), 7, CodeKind::Otp, 1, '123456'),
-            'purpose' => $fingerprinter->fingerprint($this->actor(), $this->purpose('password_reset'), 7, CodeKind::Otp, 1, '123456'),
-            'flow id' => $fingerprinter->fingerprint($this->actor(), $this->purpose(), 8, CodeKind::Otp, 1, '123456'),
-            'kind' => $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKind::Token, 1, '123456'),
-            'key version' => $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKind::Otp, 2, '123456'),
-            'code' => $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKind::Otp, 1, '123457'),
+            'actor type' => $fingerprinter->fingerprint($this->actor('operator'), $this->purpose(), 7, CodeKindEnum::Otp, 1, '123456'),
+            'actor id' => $fingerprinter->fingerprint($this->actor('customer', '43'), $this->purpose(), 7, CodeKindEnum::Otp, 1, '123456'),
+            'purpose' => $fingerprinter->fingerprint($this->actor(), $this->purpose('password_reset'), 7, CodeKindEnum::Otp, 1, '123456'),
+            'flow id' => $fingerprinter->fingerprint($this->actor(), $this->purpose(), 8, CodeKindEnum::Otp, 1, '123456'),
+            'kind' => $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKindEnum::Token, 1, '123456'),
+            'key version' => $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKindEnum::Otp, 2, '123456'),
+            'code' => $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKindEnum::Otp, 1, '123457'),
         ];
 
         foreach ($variants as $field => $fingerprint) {
@@ -83,8 +83,8 @@ final class CodeFingerprinterTest extends TestCase
         $fingerprinter = new CodeFingerprinter(StaticKeys::single());
 
         self::assertNotSame(
-            $fingerprinter->fingerprint($this->actor('ab', 'c'), $this->purpose(), 1, CodeKind::Otp, 1, '1'),
-            $fingerprinter->fingerprint($this->actor('a', 'bc'), $this->purpose(), 1, CodeKind::Otp, 1, '1'),
+            $fingerprinter->fingerprint($this->actor('ab', 'c'), $this->purpose(), 1, CodeKindEnum::Otp, 1, '1'),
+            $fingerprinter->fingerprint($this->actor('a', 'bc'), $this->purpose(), 1, CodeKindEnum::Otp, 1, '1'),
         );
     }
 
@@ -94,8 +94,8 @@ final class CodeFingerprinterTest extends TestCase
         $other = new CodeFingerprinter(new StaticKeys([1 => str_repeat('b', 32)], 1));
 
         self::assertNotSame(
-            $one->fingerprint($this->actor(), $this->purpose(), 1, CodeKind::Otp, 1, '1'),
-            $other->fingerprint($this->actor(), $this->purpose(), 1, CodeKind::Otp, 1, '1'),
+            $one->fingerprint($this->actor(), $this->purpose(), 1, CodeKindEnum::Otp, 1, '1'),
+            $other->fingerprint($this->actor(), $this->purpose(), 1, CodeKindEnum::Otp, 1, '1'),
         );
     }
 
@@ -116,7 +116,7 @@ final class CodeFingerprinterTest extends TestCase
 
         self::assertNotSame(
             hash_hmac('sha256', $frame, $master, true),
-            $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKind::Otp, 1, '123456'),
+            $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKindEnum::Otp, 1, '123456'),
             'The fingerprint must use the HKDF-derived sub-key, not the master key.',
         );
     }
@@ -130,7 +130,7 @@ final class CodeFingerprinterTest extends TestCase
 
         self::assertSame(
             hash_hmac('sha256', $frame, $derived, true),
-            $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKind::Token, 3, 'abc'),
+            $fingerprinter->fingerprint($this->actor(), $this->purpose(), 7, CodeKindEnum::Token, 3, 'abc'),
         );
     }
 
@@ -139,7 +139,7 @@ final class CodeFingerprinterTest extends TestCase
         $fingerprinter = new CodeFingerprinter(new StaticKeys([1 => str_repeat('k', 31)], 1));
 
         try {
-            $fingerprinter->fingerprint($this->actor(), $this->purpose(), 1, CodeKind::Otp, 1, '1');
+            $fingerprinter->fingerprint($this->actor(), $this->purpose(), 1, CodeKindEnum::Otp, 1, '1');
             self::fail('A short key must be refused.');
         } catch (VerificationKeyUnavailableException $exception) {
             self::assertFalse($exception->isRetryable(), 'A key that is invalid as configured is not fixed by a rerun.');
@@ -151,7 +151,7 @@ final class CodeFingerprinterTest extends TestCase
         $fingerprinter = new CodeFingerprinter(StaticKeys::single());
 
         try {
-            $fingerprinter->fingerprint($this->actor(), $this->purpose(), 1, CodeKind::Otp, 9, 'secret-code');
+            $fingerprinter->fingerprint($this->actor(), $this->purpose(), 1, CodeKindEnum::Otp, 9, 'secret-code');
             self::fail('A missing key version must be refused.');
         } catch (VerificationKeyUnavailableException $exception) {
             self::assertNull($exception->getPrevious(), 'The provider failure must not be chained.');

@@ -6,8 +6,8 @@ namespace Maatify\Verification\Contract;
 
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
  * Time-based limit on how often codes are issued for an actor and purpose. Replaceable.

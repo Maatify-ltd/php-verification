@@ -7,17 +7,17 @@ namespace Maatify\Verification\Tests\Integration\Redis;
 use Maatify\Verification\Exception\InvalidValueException;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
-use Maatify\Verification\Redis\Client\PhpRedisScriptClient;
-use Maatify\Verification\Redis\Client\PredisScriptClient;
-use Maatify\Verification\Redis\ScriptClientInterface;
-use Maatify\Verification\Testing\IssuanceThrottleConformance;
-use Maatify\Verification\Testing\ReadCacheConformance;
+use Maatify\Verification\Adapter\Redis\Client\PhpRedisScriptClient;
+use Maatify\Verification\Adapter\Redis\Client\PredisScriptClient;
+use Maatify\Verification\Adapter\Redis\ScriptClientInterface;
+use Maatify\Verification\Contract\Conformance\IssuanceThrottleConformance;
+use Maatify\Verification\Contract\Conformance\ReadCacheConformance;
 use Maatify\Verification\Tests\Support\Raised;
 use Maatify\Verification\Tests\Support\Redis\Endpoint;
 use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 use Predis\Client;
 use Throwable;
@@ -316,7 +316,7 @@ final class RedisClientBridgesTest extends TestCase
                 'An ambiguous failure fails closed.',
             );
 
-            $key = (new \Maatify\Verification\Value\ActorKey(new ActorType('customer'), '42'))->canonical();
+            $key = (new \Maatify\Verification\ValueObject\ActorKey(new ActorType('customer'), '42'))->canonical();
             self::assertSame(1, $this->redis->command('ZCARD', $prefix . 't:' . $key . ':email_verification'), 'The consumption that may have happened stays counted, once: it is not refunded and not replayed.');
         } finally {
             $this->stopProxy($process);

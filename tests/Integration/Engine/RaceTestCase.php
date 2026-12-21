@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use Maatify\Verification\Persistence\Tables;
+use Maatify\Verification\Repository\Pdo\Tables;
 use RuntimeException;
 
 /**

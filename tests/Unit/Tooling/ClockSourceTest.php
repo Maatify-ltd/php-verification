@@ -69,9 +69,9 @@ final class ClockSourceTest extends TestCase
      */
     public function testExactlyOneServerClockReadExistsAndItIsTheThrottleScript(): void
     {
-        self::assertSame(['Redis/RedisIssuanceThrottle.php' => 1], self::serverClockReads(dirname(__DIR__, 3) . '/src'));
+        self::assertSame(['Adapter/Redis/RedisIssuanceThrottle.php' => 1], self::serverClockReads(dirname(__DIR__, 3) . '/src'));
 
-        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/src/Redis/RedisIssuanceThrottle.php');
+        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/src/Adapter/Redis/RedisIssuanceThrottle.php');
         self::assertSame(1, preg_match("~private const string CONSUME = <<<'LUA'(.*?)LUA;~s", $source, $script));
         self::assertSame(1, preg_match(self::SERVER_CLOCK, $script[1] ?? ''), 'The one read is inside the CONSUME script.');
     }
@@ -80,20 +80,21 @@ final class ClockSourceTest extends TestCase
     public function testTheScanReportsAnyReadOutsideTheSanctionedOne(): void
     {
         $dir = sys_get_temp_dir() . '/clock-scan-' . bin2hex(random_bytes(4));
-        mkdir($dir . '/Redis', 0777, true);
-        file_put_contents($dir . '/Redis/RedisIssuanceThrottle.php', "<?php // redis.call('TIME')\n");
+        mkdir($dir . '/Adapter/Redis', 0777, true);
+        file_put_contents($dir . '/Adapter/Redis/RedisIssuanceThrottle.php', "<?php // redis.call('TIME')\n");
 
         try {
-            self::assertSame(['Redis/RedisIssuanceThrottle.php' => 1], self::serverClockReads($dir));
+            self::assertSame(['Adapter/Redis/RedisIssuanceThrottle.php' => 1], self::serverClockReads($dir));
 
-            file_put_contents($dir . '/Redis/RedisReadCache.php', "<?php // redis.call(\"TIME\")\n");
-            self::assertSame(['Redis/RedisIssuanceThrottle.php' => 1, 'Redis/RedisReadCache.php' => 1], self::serverClockReads($dir), 'Another file, double quotes.');
+            file_put_contents($dir . '/Adapter/Redis/RedisReadCache.php', "<?php // redis.call(\"TIME\")\n");
+            self::assertSame(['Adapter/Redis/RedisIssuanceThrottle.php' => 1, 'Adapter/Redis/RedisReadCache.php' => 1], self::serverClockReads($dir), 'Another file, double quotes.');
 
-            file_put_contents($dir . '/Redis/RedisIssuanceThrottle.php', "<?php // redis.call('TIME') redis.pcall( 'time' )\n");
-            self::assertSame(2, self::serverClockReads($dir)['Redis/RedisIssuanceThrottle.php'], 'A second read in the same file.');
+            file_put_contents($dir . '/Adapter/Redis/RedisIssuanceThrottle.php', "<?php // redis.call('TIME') redis.pcall( 'time' )\n");
+            self::assertSame(2, self::serverClockReads($dir)['Adapter/Redis/RedisIssuanceThrottle.php'], 'A second read in the same file.');
         } finally {
-            array_map('unlink', glob($dir . '/Redis/*') ?: []);
-            rmdir($dir . '/Redis');
+            array_map('unlink', glob($dir . '/Adapter/Redis/*') ?: []);
+            rmdir($dir . '/Adapter/Redis');
+            rmdir($dir . '/Adapter');
             rmdir($dir);
         }
     }

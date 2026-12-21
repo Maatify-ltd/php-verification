@@ -7,9 +7,9 @@ namespace Maatify\Verification\Tests\Unit\Throttle;
 use Closure;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Testing\IssuanceThrottleConformance;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Contract\Conformance\IssuanceThrottleConformance;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 
 /**

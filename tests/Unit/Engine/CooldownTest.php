@@ -6,9 +6,9 @@ namespace Maatify\Verification\Tests\Unit\Engine;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use Maatify\Verification\Engine\Cooldown;
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Persistence\LedgerEntry;
+use Maatify\Verification\Service\Cooldown;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\DTO\LedgerEntryDTO;
 use Maatify\Verification\Tests\Support\Policies;
 use PHPUnit\Framework\TestCase;
 
@@ -23,16 +23,16 @@ final class CooldownTest extends TestCase
     }
 
     /**
-     * @param list<array{0: string, 1?: FlowState}> $rows
+     * @param list<array{0: string, 1?: FlowStateEnum}> $rows
      *
-     * @return list<LedgerEntry>
+     * @return list<LedgerEntryDTO>
      */
     private function entries(array $rows): array
     {
         $entries = [];
 
         foreach ($rows as $index => $row) {
-            $entries[] = new LedgerEntry($index + 1, $this->at($row[0]), $row[1] ?? FlowState::Expired);
+            $entries[] = new LedgerEntryDTO($index + 1, $this->at($row[0]), $row[1] ?? FlowStateEnum::Expired);
         }
 
         return $entries;
@@ -79,7 +79,7 @@ final class CooldownTest extends TestCase
     public function testAReleasedFlowIsNotAStepButStillHoldsTheFloor(): void
     {
         $policy = Policies::email(maxReleases: 1);
-        $entries = $this->entries([['10:00:00'], ['10:01:00', FlowState::Released]]);
+        $entries = $this->entries([['10:00:00'], ['10:01:00', FlowStateEnum::Released]]);
 
         // One counted step (the first flow) => 60 s from it would be 10:01:00, but the floor of the released
         // flow (60 s from 10:01:00) holds later.
@@ -90,9 +90,9 @@ final class CooldownTest extends TestCase
     {
         $policy = Policies::email(maxReleases: 3);
         $entries = $this->entries([
-            ['10:00:00', FlowState::Released],
-            ['10:01:00', FlowState::Released],
-            ['10:02:00', FlowState::Released],
+            ['10:00:00', FlowStateEnum::Released],
+            ['10:01:00', FlowStateEnum::Released],
+            ['10:02:00', FlowStateEnum::Released],
         ]);
 
         self::assertEquals($this->at('10:03:00'), Cooldown::startAllowedAt($policy, $entries), 'Floor = first schedule value after the last entry.');
@@ -102,9 +102,9 @@ final class CooldownTest extends TestCase
     {
         $policy = Policies::email(maxReleases: 1);
         $entries = $this->entries([
-            ['10:00:00', FlowState::Released],
-            ['10:01:00', FlowState::Released],
-            ['10:02:00', FlowState::Released],
+            ['10:00:00', FlowStateEnum::Released],
+            ['10:01:00', FlowStateEnum::Released],
+            ['10:02:00', FlowStateEnum::Released],
         ]);
 
         // The oldest release is free; the other two count: two steps => 120 s after the last counted one.
@@ -117,7 +117,7 @@ final class CooldownTest extends TestCase
 
         self::assertEquals(
             $this->at('10:03:00'),
-            Cooldown::startAllowedAt($policy, $this->entries([['10:00:00', FlowState::Released], ['10:01:00', FlowState::Released]])),
+            Cooldown::startAllowedAt($policy, $this->entries([['10:00:00', FlowStateEnum::Released], ['10:01:00', FlowStateEnum::Released]])),
         );
     }
 

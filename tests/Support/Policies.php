@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support;
 
-use Maatify\Verification\Enum\CodeKind;
-use Maatify\Verification\Policy\VerificationPolicy;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Enum\CodeKindEnum;
+use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
  * The policies the engine tests share. Numbers are small and distinct so a wrong one is visible in a result.
@@ -29,7 +29,7 @@ final class Policies
         ?array $limits = null,
         int $maxAttempts = 3,
         int $budget = 5,
-        CodeKind $kind = CodeKind::Otp,
+        CodeKindEnum $kind = CodeKindEnum::Otp,
         int $length = 6,
     ): VerificationPolicy {
         return new VerificationPolicy(
@@ -58,7 +58,7 @@ final class Policies
         return new VerificationPolicy(
             actorType: new ActorType('customer'),
             purpose: new VerificationPurpose('password_reset'),
-            codeKind: CodeKind::Otp,
+            codeKind: CodeKindEnum::Otp,
             codeLength: 6,
             ttlSeconds: 600,
             maxAttempts: 3,

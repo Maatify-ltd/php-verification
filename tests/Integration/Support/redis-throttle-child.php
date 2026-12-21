@@ -10,12 +10,12 @@ namespace Maatify\Verification\Tests\Integration\Support;
 //   php redis-throttle-child.php '<json>'   with { host, port, prefix, gate }
 
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 require dirname(__DIR__, 3) . '/vendor/autoload.php';
 

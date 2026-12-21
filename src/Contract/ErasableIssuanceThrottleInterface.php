@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Contract;
 
 use Maatify\Verification\Exception\VerificationInfrastructureException;
-use Maatify\Verification\Value\ActorType;
+use Maatify\Verification\ValueObject\ActorType;
 
 /**
  * Optional capability of a throttle that holds per-actor data outside the library's tables.

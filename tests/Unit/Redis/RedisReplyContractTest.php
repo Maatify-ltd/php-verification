@@ -5,17 +5,17 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Unit\Redis;
 
 use Maatify\Verification\Exception\InvalidValueException;
-use Maatify\Verification\Contract\ReadToken;
+use Maatify\Verification\ValueObject\ReadToken;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Redis\ScriptClientInterface;
-use Maatify\Verification\Result\FlowView;
+use Maatify\Verification\Adapter\Redis\ScriptClientInterface;
+use Maatify\Verification\DTO\FlowViewDTO;
 use Maatify\Verification\Tests\Support\Raised;
 use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\ScriptedClient;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -94,7 +94,7 @@ final class RedisReplyContractTest extends TestCase
     public function testAnExactPayloadRoundTrips(): void
     {
         $at = new \DateTimeImmutable('2026-03-04T05:06:07.123456', new \DateTimeZone('UTC'));
-        $view = new FlowView([new \Maatify\Verification\Result\LiveFlow(new \Maatify\Verification\Value\FlowId(7), $at, 2)], true, $at);
+        $view = new FlowViewDTO([new \Maatify\Verification\DTO\LiveFlowDTO(new \Maatify\Verification\ValueObject\FlowId(7), $at, 2)], true, $at);
         $payload = \Maatify\Verification\Tests\Support\Redis\Inspector::payload('gen', $view);
 
         self::assertEquals($view, Fixtures::cache(new ScriptedClient([['gen', $payload]]), 'p:')->get(self::actor(), self::purpose()));
@@ -107,7 +107,7 @@ final class RedisReplyContractTest extends TestCase
     public function testGetTreatsNilAsAnOrdinaryMissAndAnUndecodablePayloadAsAFailure(): void
     {
         self::assertNull(Fixtures::cache(new ScriptedClient([null]), 'p:')->get(self::actor(), self::purpose()), 'nil is a miss, not an error');
-        self::assertInstanceOf(FlowView::class, Fixtures::cache(new ScriptedClient([['gen', self::view()]]), 'p:')->get(self::actor(), self::purpose()));
+        self::assertInstanceOf(FlowViewDTO::class, Fixtures::cache(new ScriptedClient([['gen', self::view()]]), 'p:')->get(self::actor(), self::purpose()));
 
         foreach (['not json', '[]', '{"l":"x"}', '{"g":"x","l":[[1,"bad-date",3]]}', '{"g":"x","l":[["a","2026-01-01T00:00:00.000000",3]]}', '{"g":"x","l":[],"n":"bad"}'] as $payload) {
             $this->expectOrFail(static fn() => Fixtures::cache(new ScriptedClient([['x', $payload]]), 'p:')->get(self::actor(), self::purpose()));
@@ -123,7 +123,7 @@ final class RedisReplyContractTest extends TestCase
     public function testPutDistinguishesTheLegalRefusalFromAFailure(): void
     {
         $token = new ReadToken(self::actor(), 'gen');
-        $view = new FlowView([], false, null);
+        $view = new FlowViewDTO([], false, null);
 
         self::assertTrue(Fixtures::cache(new ScriptedClient([1]), 'p:')->put($token, self::purpose(), $view, 60));
         self::assertFalse(Fixtures::cache(new ScriptedClient([0]), 'p:')->put($token, self::purpose(), $view, 60), 'A refused compare-and-set is a normal false, not an outage.');
@@ -272,7 +272,7 @@ final class RedisReplyContractTest extends TestCase
 
     public function testTheHistoryHasNoDefault(): void
     {
-        foreach (['Maatify\Verification\Redis\RedisReadCache', 'Maatify\Verification\Redis\RedisIssuanceThrottle'] as $class) {
+        foreach (['Maatify\Verification\Adapter\Redis\RedisReadCache', 'Maatify\Verification\Adapter\Redis\RedisIssuanceThrottle'] as $class) {
             $parameters = (new \ReflectionClass($class))->getConstructor()?->getParameters() ?? [];
             $history = array_values(array_filter($parameters, static fn(\ReflectionParameter $p): bool => $p->getName() === 'history'));
 
@@ -297,7 +297,7 @@ final class RedisReplyContractTest extends TestCase
     /**
      * @param array<mixed> $limits
      */
-    private static function registryOf(array $limits): \Maatify\Verification\Policy\VerificationPolicyRegistry
+    private static function registryOf(array $limits): \Maatify\Verification\Config\VerificationPolicyRegistry
     {
         $windows = [];
 
@@ -305,13 +305,13 @@ final class RedisReplyContractTest extends TestCase
             $windows[(int) $window] = is_int($allowed) ? $allowed : 0;
         }
 
-        return new \Maatify\Verification\Policy\VerificationPolicyRegistry([\Maatify\Verification\Tests\Support\Policies::email(limits: $windows)]);
+        return new \Maatify\Verification\Config\VerificationPolicyRegistry([\Maatify\Verification\Tests\Support\Policies::email(limits: $windows)]);
     }
 
     public function testTheThrottleAcceptsItsLimitsAndRefusesBeyondThemAtConstruction(): void
     {
-        $max = \Maatify\Verification\Redis\RedisIssuanceThrottle::MAX_WINDOW_SECONDS;
-        $most = \Maatify\Verification\Redis\RedisIssuanceThrottle::MAX_ALLOWED;
+        $max = \Maatify\Verification\Adapter\Redis\RedisIssuanceThrottle::MAX_WINDOW_SECONDS;
+        $most = \Maatify\Verification\Adapter\Redis\RedisIssuanceThrottle::MAX_ALLOWED;
         $registry = static fn(array $limits) => self::registryOf($limits);
 
         self::assertNull(Raised::by(static fn() => Fixtures::throttle(new ScriptedClient([]), 'p:', $registry([$max => $most]))), 'The widest window and the largest limit are accepted.');
@@ -322,7 +322,7 @@ final class RedisReplyContractTest extends TestCase
 
     public function testTheHistoryBoundAcceptsItsLimitAndRefusesBeyondIt(): void
     {
-        $max = \Maatify\Verification\Redis\ErasureScope::MAX_BOUND_SECONDS;
+        $max = \Maatify\Verification\Adapter\Redis\ErasureScope::MAX_BOUND_SECONDS;
         $history = static fn(int $ttl): array => ['complete' => true, 'retired' => [['prefix' => 'old:', 'purposes' => ['a'], 'maxTtlSeconds' => $ttl]]];
 
         self::assertNull(Raised::by(static fn() => Fixtures::cache(new ScriptedClient([]), 'p:', $history($max))));
@@ -335,8 +335,8 @@ final class RedisReplyContractTest extends TestCase
         $client = new ScriptedClient([]);
         $registry = Fixtures::registry();
 
-        self::assertInstanceOf(\ArgumentCountError::class, Raised::by(static fn() => (new \ReflectionClass(\Maatify\Verification\Redis\RedisReadCache::class))->newInstance($client, $registry, 'p:')), 'the cache');
-        self::assertInstanceOf(\ArgumentCountError::class, Raised::by(static fn() => (new \ReflectionClass(\Maatify\Verification\Redis\RedisIssuanceThrottle::class))->newInstance($client, $registry, 'p:')), 'the throttle');
+        self::assertInstanceOf(\ArgumentCountError::class, Raised::by(static fn() => (new \ReflectionClass(\Maatify\Verification\Adapter\Redis\RedisReadCache::class))->newInstance($client, $registry, 'p:')), 'the cache');
+        self::assertInstanceOf(\ArgumentCountError::class, Raised::by(static fn() => (new \ReflectionClass(\Maatify\Verification\Adapter\Redis\RedisIssuanceThrottle::class))->newInstance($client, $registry, 'p:')), 'the throttle');
         self::assertInstanceOf(InvalidValueException::class, Raised::by(static fn() => Fixtures::cache($client, 'p:', ['complete' => 'yes', 'retired' => []])));
     }
 }

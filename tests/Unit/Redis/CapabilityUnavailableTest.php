@@ -47,7 +47,7 @@ final class CapabilityUnavailableTest extends TestCase
     {
         self::assertSame(
             'Maatify\Verification\Exception\CapabilityUnavailableException',
-            self::outcomeOf('Maatify\Verification\Redis\Client\PhpRedisScriptClient', true),
+            self::outcomeOf('Maatify\Verification\Adapter\Redis\Client\PhpRedisScriptClient', true),
         );
     }
 
@@ -55,7 +55,7 @@ final class CapabilityUnavailableTest extends TestCase
     {
         self::assertSame(
             'Maatify\Verification\Exception\CapabilityUnavailableException',
-            self::outcomeOf('Maatify\Verification\Redis\Client\PredisScriptClient', false),
+            self::outcomeOf('Maatify\Verification\Adapter\Redis\Client\PredisScriptClient', false),
         );
     }
 }

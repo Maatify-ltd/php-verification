@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Engine;
 
-use Maatify\Verification\Engine\ReservationCacheHandle;
+use Maatify\Verification\Service\ReservationCacheHandle;
 use Maatify\Verification\Tests\Support\BrokenReadCache;
 use Maatify\Verification\Tests\Support\CollectingLogger;
 use Maatify\Verification\Tests\Support\ThrowingLogger;
 use Maatify\Verification\Tests\Support\DefectiveReadCache;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
 use PHPUnit\Framework\TestCase;
 
 /** The handle runs after the consumer's commit: nothing the cache does may undo or mask a consumption that is final. */

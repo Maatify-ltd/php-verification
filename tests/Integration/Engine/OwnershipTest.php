@@ -5,20 +5,20 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
-use Maatify\Verification\Enum\ConsumeMode;
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Enum\IssueMode;
-use Maatify\Verification\Enum\TransactionOwnership;
+use Maatify\Verification\Enum\ConsumeModeEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\Enum\IssueModeEnum;
+use Maatify\Verification\Enum\TransactionOwnershipEnum;
 use Maatify\Verification\Exception\ActiveTransactionException;
 use Maatify\Verification\Exception\NoActiveTransactionException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Policy\VerificationPolicy;
-use Maatify\Verification\Result\ConsumeReservation;
-use Maatify\Verification\Result\Started;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\ValueObject\ConsumeReservation;
+use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\Tests\Support\Policies;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
  * Transaction ownership (D18, design 3.8): tests (3), (4), (5), (6) and (8). Tests (1) and (2) live with `startFlow`
@@ -61,9 +61,9 @@ final class OwnershipTest extends EngineTestCase
     {
         $issued = $this->issued('7');
         $operations = [
-            'startFlow' => fn() => $this->service->startFlow($this->actor(), $this->email(), IssueMode::ReplaceActive, TransactionOwnership::Consumer),
-            'releaseIssuance' => fn() => $this->service->releaseIssuance($issued, TransactionOwnership::Consumer),
-            'invalidateAllFor' => fn() => $this->service->invalidateAllFor($this->actor('7'), null, TransactionOwnership::Consumer),
+            'startFlow' => fn() => $this->service->startFlow($this->actor(), $this->email(), IssueModeEnum::ReplaceActive, TransactionOwnershipEnum::Consumer),
+            'releaseIssuance' => fn() => $this->service->releaseIssuance($issued, TransactionOwnershipEnum::Consumer),
+            'invalidateAllFor' => fn() => $this->service->invalidateAllFor($this->actor('7'), null, TransactionOwnershipEnum::Consumer),
         ];
 
         foreach ($operations as $name => $operation) {
@@ -79,25 +79,25 @@ final class OwnershipTest extends EngineTestCase
     public function testFinalizeIsConsumerOwnedAndTheOtherReservationOperationsAreLibraryOwned(): void
     {
         $issued = $this->issued();
-        $reservation = $this->service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume)->reservation;
+        $reservation = $this->service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume)->reservation;
         self::assertInstanceOf(ConsumeReservation::class, $reservation);
 
         self::assertSame(NoActiveTransactionException::class, $this->thrown(fn() => $this->service->finalizeConsumption($reservation)));
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId), 'Nothing changed without a transaction.');
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId), 'Nothing changed without a transaction.');
 
         $this->pdo->beginTransaction();
 
         self::assertSame(ActiveTransactionException::class, $this->thrown(fn() => $this->service->releaseConsumption($reservation)));
         self::assertSame(
             ActiveTransactionException::class,
-            $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeMode::TransactionalConsume)),
+            $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), $issued->reveal(), mode: ConsumeModeEnum::TransactionalConsume)),
         );
-        self::assertSame(FlowState::Consuming, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($reservation->flowId));
 
         $this->service->finalizeConsumption($reservation);
         $this->pdo->commit();
 
-        self::assertSame(FlowState::Consumed, $this->stateOf($reservation->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($reservation->flowId));
     }
 
     /**
@@ -110,7 +110,7 @@ final class OwnershipTest extends EngineTestCase
             $method = new \ReflectionMethod($this->service, $name);
 
             foreach ($method->getParameters() as $parameter) {
-                self::assertNotSame(TransactionOwnership::class, $parameter->getType() instanceof \ReflectionNamedType ? $parameter->getType()->getName() : null, $name);
+                self::assertNotSame(TransactionOwnershipEnum::class, $parameter->getType() instanceof \ReflectionNamedType ? $parameter->getType()->getName() : null, $name);
             }
         }
 
@@ -119,13 +119,13 @@ final class OwnershipTest extends EngineTestCase
         $this->pdo->rollBack();
     }
 
-    private function twoPerHourService(?IssuanceThrottleInterface $throttle = null): \Maatify\Verification\Engine\CoreVerificationService
+    private function twoPerHourService(?IssuanceThrottleInterface $throttle = null): \Maatify\Verification\Service\CoreVerificationService
     {
         return $this->build([
             new VerificationPolicy(
                 actorType: new ActorType('customer'),
                 purpose: new VerificationPurpose('email_verification'),
-                codeKind: \Maatify\Verification\Enum\CodeKind::Otp,
+                codeKind: \Maatify\Verification\Enum\CodeKindEnum::Otp,
                 codeLength: 6,
                 ttlSeconds: 600,
                 maxAttempts: 3,
@@ -149,7 +149,7 @@ final class OwnershipTest extends EngineTestCase
 
         for ($try = 0; $try < 4; ++$try) {
             $this->pdo->beginTransaction();
-            self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email(), IssueMode::ReplaceActive, TransactionOwnership::Consumer));
+            self::assertInstanceOf(StartedDTO::class, $service->startFlow($this->actor(), $this->email(), IssueModeEnum::ReplaceActive, TransactionOwnershipEnum::Consumer));
             $this->pdo->rollBack();
             $this->clock->advance('+61 seconds');
         }
@@ -158,7 +158,7 @@ final class OwnershipTest extends EngineTestCase
 
         for ($committed = 0; $committed < 2; ++$committed) {
             $this->pdo->beginTransaction();
-            self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email(), IssueMode::ReplaceActive, TransactionOwnership::Consumer));
+            self::assertInstanceOf(StartedDTO::class, $service->startFlow($this->actor(), $this->email(), IssueModeEnum::ReplaceActive, TransactionOwnershipEnum::Consumer));
             $this->pdo->commit();
             $this->clock->advance('+61 seconds');
         }
@@ -188,11 +188,11 @@ final class OwnershipTest extends EngineTestCase
         $service = $this->build(throttle: $throttle);
 
         $this->pdo->beginTransaction();
-        $service->startFlow($this->actor(), $this->email(), IssueMode::ReplaceActive, TransactionOwnership::Consumer);
+        $service->startFlow($this->actor(), $this->email(), IssueModeEnum::ReplaceActive, TransactionOwnershipEnum::Consumer);
         $this->pdo->rollBack();
 
         $this->pdo->beginTransaction();
-        $service->startFlow($this->actor(), $this->email(), IssueMode::ReplaceActive, TransactionOwnership::Consumer);
+        $service->startFlow($this->actor(), $this->email(), IssueModeEnum::ReplaceActive, TransactionOwnershipEnum::Consumer);
         $this->pdo->commit();
 
         self::assertSame(2, $throttle->calls, 'One call for the rolled-back attempt, one for its retry.');

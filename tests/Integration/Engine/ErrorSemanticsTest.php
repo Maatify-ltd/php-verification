@@ -5,14 +5,14 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Maatify\Verification\Contract\HashKeyProviderInterface;
-use Maatify\Verification\Engine\PurgeExpiredCodes;
+use Maatify\Verification\Service\PurgeExpiredCodes;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\Tests\Support\Policies;
-use Maatify\Verification\Enum\IssueMode;
-use Maatify\Verification\Enum\TransactionOwnership;
-use Maatify\Verification\Persistence\TransientFailure;
+use Maatify\Verification\Enum\IssueModeEnum;
+use Maatify\Verification\Enum\TransactionOwnershipEnum;
+use Maatify\Verification\Repository\Pdo\TransientFailure;
 use PDOException;
 use Throwable;
 use TypeError;
@@ -152,7 +152,7 @@ final class ErrorSemanticsTest extends EngineTestCase
         $thrown = null;
 
         try {
-            $this->service->startFlow($this->actor('42'), $this->email(), IssueMode::ReplaceActive, TransactionOwnership::Consumer);
+            $this->service->startFlow($this->actor('42'), $this->email(), IssueModeEnum::ReplaceActive, TransactionOwnershipEnum::Consumer);
         } catch (Throwable $exception) {
             $thrown = $exception;
         }

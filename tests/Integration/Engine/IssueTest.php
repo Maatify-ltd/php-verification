@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use PDOException;
-use Maatify\Verification\Crypto\CodeFingerprinter;
-use Maatify\Verification\Enum\CodeKind;
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Enum\IssueMode;
+use Maatify\Verification\Service\CodeFingerprinter;
+use Maatify\Verification\Enum\CodeKindEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\Enum\IssueModeEnum;
 use Maatify\Verification\Exception\ActiveTransactionException;
 use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
 use Maatify\Verification\Exception\FlowExhaustedException;
@@ -17,15 +17,15 @@ use Maatify\Verification\Exception\ReservationExpiredException;
 use Maatify\Verification\Exception\ReservationSupersededException;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationKeyUnavailableException;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Result\AlreadyActive;
-use Maatify\Verification\Result\CooldownActive;
-use Maatify\Verification\Result\Issued;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\DTO\AlreadyActiveDTO;
+use Maatify\Verification\DTO\CooldownActiveDTO;
+use Maatify\Verification\DTO\IssuedDTO;
 use Maatify\Verification\Tests\Integration\Support\FaultingPdo;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\StaticKeys;
-use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\ValueObject\FlowId;
 
 /**
  * `materialize` and `issue`: the second stage of issuing and the two stages together (design 3.2, 3.9).
@@ -38,7 +38,7 @@ final class IssueTest extends EngineTestCase
         $raw = $issued->reveal();
 
         self::assertMatchesRegularExpression('/\A\d{6}\z/', $raw);
-        self::assertSame(CodeKind::Otp, $issued->kind);
+        self::assertSame(CodeKindEnum::Otp, $issued->kind);
 
         $flow = $this->flowRow($issued->flowId);
         self::assertSame('active', $flow['state']);
@@ -48,7 +48,7 @@ final class IssueTest extends EngineTestCase
         $rows = $this->rows('SELECT * FROM `' . Tables::CODES . '`');
         self::assertCount(1, $rows);
 
-        $expected = (new CodeFingerprinter(StaticKeys::single()))->fingerprint($this->actor(), $this->email(), $issued->flowId->value, CodeKind::Otp, 1, $raw);
+        $expected = (new CodeFingerprinter(StaticKeys::single()))->fingerprint($this->actor(), $this->email(), $issued->flowId->value, CodeKindEnum::Otp, 1, $raw);
         self::assertSame($expected, $rows[0]['fingerprint'], 'The stored value is the HMAC fingerprint of the documented frame.');
         self::assertSame($expected, $issued->fingerprint());
         self::assertSame(1, $this->intCol($rows[0], 'key_version'));
@@ -70,10 +70,10 @@ final class IssueTest extends EngineTestCase
 
     public function testAnotherCodeKindIsGeneratedAndStoredAccordingToThePolicy(): void
     {
-        $service = $this->build([Policies::email(kind: CodeKind::Token, length: 32)]);
+        $service = $this->build([Policies::email(kind: CodeKindEnum::Token, length: 32)]);
         $outcome = $service->issue($this->actor(), $this->email());
 
-        self::assertInstanceOf(Issued::class, $outcome);
+        self::assertInstanceOf(IssuedDTO::class, $outcome);
         self::assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{43}\z/', $outcome->code->reveal(), '32 bytes as unpadded base64url.');
 
         self::assertSame('token', $this->rows('SELECT `kind` FROM `' . Tables::CODES . '`')[0]['kind']);
@@ -84,11 +84,11 @@ final class IssueTest extends EngineTestCase
         $this->issued();
 
         $cooldown = $this->service->issue($this->actor(), $this->email());
-        self::assertInstanceOf(CooldownActive::class, $cooldown);
+        self::assertInstanceOf(CooldownActiveDTO::class, $cooldown);
         self::assertSame(60, $cooldown->retryAfterSeconds);
 
         $this->clock->advance('+60 seconds');
-        self::assertInstanceOf(AlreadyActive::class, $this->service->issue($this->actor(), $this->email(), IssueMode::OnlyIfNoActive));
+        self::assertInstanceOf(AlreadyActiveDTO::class, $this->service->issue($this->actor(), $this->email(), IssueModeEnum::OnlyIfNoActive));
         self::assertSame(1, $this->countRows(Tables::CODES), 'A refused issue creates no second code.');
     }
 
@@ -110,8 +110,8 @@ final class IssueTest extends EngineTestCase
 
         self::assertSame(ReservationSupersededException::class, $this->thrown(fn() => $this->service->materialize($first)));
         self::assertSame(0, $this->countRows(Tables::CODES));
-        self::assertSame(FlowState::Superseded, $this->stateOf($first));
-        self::assertSame(FlowState::Open, $this->stateOf($second));
+        self::assertSame(FlowStateEnum::Superseded, $this->stateOf($first));
+        self::assertSame(FlowStateEnum::Open, $this->stateOf($second));
     }
 
     public function testMaterializeAfterTheFlowExpiredIsRefusedAndEndsTheFlowExpired(): void
@@ -120,7 +120,7 @@ final class IssueTest extends EngineTestCase
         $this->clock->advance('+10 minutes');
 
         self::assertSame(ReservationExpiredException::class, $this->thrown(fn() => $this->service->materialize($flow)));
-        self::assertSame(FlowState::Expired, $this->stateOf($flow), 'The refusal keeps its effect: the flow is ended.');
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($flow), 'The refusal keeps its effect: the flow is ended.');
         self::assertSame(0, $this->countRows(Tables::CODES));
     }
 
@@ -159,7 +159,7 @@ final class IssueTest extends EngineTestCase
         $this->pdo->exec('UPDATE `' . Tables::LEDGER . '` SET `flow_attempts` = `max_attempts` WHERE `id` = ' . $flow->value);
 
         self::assertSame(FlowExhaustedException::class, $this->thrown(fn() => $this->service->materialize($flow)));
-        self::assertSame(FlowState::Exhausted, $this->stateOf($flow));
+        self::assertSame(FlowStateEnum::Exhausted, $this->stateOf($flow));
     }
 
     public function testBothStagesRefuseToRunInsideAnOpenTransaction(): void
@@ -181,7 +181,7 @@ final class IssueTest extends EngineTestCase
         self::assertSame(VerificationKeyUnavailableException::class, $this->thrown(fn() => $service->issue($this->actor(), $this->email())));
 
         self::assertSame(0, $this->countRows(Tables::CODES));
-        self::assertSame(FlowState::Released, $this->stateOf(1), 'No secret left the library, so the flow is released and holds no slot.');
+        self::assertSame(FlowStateEnum::Released, $this->stateOf(1), 'No secret left the library, so the flow is released and holds no slot.');
         self::assertNull($this->flowRow(1)['active_slot']);
     }
 
@@ -189,7 +189,7 @@ final class IssueTest extends EngineTestCase
     {
         $broken = $this->build(keys: new StaticKeys([], 1));
         self::assertSame(VerificationKeyUnavailableException::class, $this->thrown(fn() => $broken->issue($this->actor(), $this->email())));
-        self::assertSame(FlowState::Released, $this->stateOf(1));
+        self::assertSame(FlowStateEnum::Released, $this->stateOf(1));
         self::assertSame(0, $this->countRows(Tables::CODES));
 
         $caught = null;
@@ -218,7 +218,7 @@ final class IssueTest extends EngineTestCase
         $broken = $this->build(keys: new StaticKeys([], 1));
 
         self::assertSame(VerificationKeyUnavailableException::class, $this->thrown(fn() => $broken->materialize($flow)));
-        self::assertSame(FlowState::Open, $this->stateOf($flow));
+        self::assertSame(FlowStateEnum::Open, $this->stateOf($flow));
 
         $issued = $this->service->materialize($flow);
         self::assertSame($flow->value, $issued->flowId->value, 'With the key back the same flow issues normally.');
@@ -265,7 +265,7 @@ final class IssueTest extends EngineTestCase
         $keys = new StaticKeys([1 => str_repeat('a', 32), 2 => str_repeat('b', 32)], 2);
         $issued = $this->build(keys: $keys)->issue($this->actor(), $this->email());
 
-        self::assertInstanceOf(Issued::class, $issued);
+        self::assertInstanceOf(IssuedDTO::class, $issued);
         self::assertSame(2, $this->intCol($this->rows('SELECT `key_version` FROM `' . Tables::CODES . '`')[0], 'key_version'));
     }
 
@@ -283,7 +283,7 @@ final class IssueTest extends EngineTestCase
         self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $this->service->materialize($flow)));
 
         $holder->rollBack();
-        self::assertSame(FlowState::Open, $this->stateOf($flow));
+        self::assertSame(FlowStateEnum::Open, $this->stateOf($flow));
         self::assertSame(0, $this->countRows(Tables::CODES));
     }
 }

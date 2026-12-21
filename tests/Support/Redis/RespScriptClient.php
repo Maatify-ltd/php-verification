@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Support\Redis;
 
 use Maatify\Verification\Exception\VerificationInfrastructureException;
-use Maatify\Verification\Redis\ScriptClientInterface;
+use Maatify\Verification\Adapter\Redis\ScriptClientInterface;
 
 /**
  * The test double of a client bridge over {@see RespClient} (no PHP extension needed): it runs one script as one

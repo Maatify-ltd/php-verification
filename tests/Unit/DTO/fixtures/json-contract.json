@@ -1,0 +1,18 @@
+{
+    "Started": "{\"flowId\":{\"value\":7},\"expiresAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"}}",
+    "AlreadyActive": "{\"currentFlowId\":{\"value\":7}}",
+    "AlreadyActiveNull": "{\"currentFlowId\":null}",
+    "CooldownActive": "{\"retryAfterSeconds\":30,\"currentFlowId\":{\"value\":7}}",
+    "CooldownActiveNull": "{\"retryAfterSeconds\":5,\"currentFlowId\":null}",
+    "Issued": "{\"code\":{\"flowId\":{\"value\":7},\"kind\":\"otp\",\"expiresAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"}}}",
+    "IssuedCode": "{\"flowId\":{\"value\":7},\"kind\":\"otp\",\"expiresAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"}}",
+    "VerificationSuccess": "{\"flowId\":{\"value\":7},\"reservation\":null}",
+    "VerificationSuccessReserved": "{\"flowId\":{\"value\":7},\"reservation\":{\"flowId\":{\"value\":7},\"consumeUntil\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"}}}",
+    "ConsumeReservation": "{\"flowId\":{\"value\":7},\"consumeUntil\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"}}",
+    "FlowView": "{\"liveFlows\":[{\"flowId\":{\"value\":7},\"expiresAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"},\"flowAttemptsRemaining\":2}],\"exhausted\":false,\"nextStartAllowedAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"}}",
+    "FlowViewEmpty": "{\"liveFlows\":[],\"exhausted\":true,\"nextStartAllowedAt\":null}",
+    "LiveFlow": "{\"flowId\":{\"value\":7},\"expiresAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"},\"flowAttemptsRemaining\":2}",
+    "ErasureReport": "{\"database\":\"erased\",\"cache\":\"failed\",\"throttle\":\"not_applicable\"}",
+    "InvalidationReport": "{\"flowsInvalidated\":3,\"cacheCleanupFailed\":true}",
+    "PurgeReport": "{\"flowsExpired\":1,\"reservationsUnconfirmed\":2,\"flowsDeleted\":3,\"codesDeleted\":4,\"scopesDeleted\":5}"
+}

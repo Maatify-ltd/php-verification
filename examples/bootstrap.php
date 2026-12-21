@@ -11,14 +11,14 @@ declare(strict_types=1);
 
 use Maatify\SharedCommon\Infrastructure\SystemClock;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
-use Maatify\Verification\Engine\CoreVerificationService;
-use Maatify\Verification\Enum\CodeKind;
+use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Enum\CodeKindEnum;
 use Maatify\Verification\Exception\VerificationKeyUnavailableException;
-use Maatify\Verification\Policy\VerificationPolicy;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Config\VerificationPolicy;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
@@ -88,7 +88,7 @@ function examplePolicy(string $purpose, bool $neutral = false): VerificationPoli
     return new VerificationPolicy(
         actorType: new ActorType('customer'),
         purpose: new VerificationPurpose($purpose),
-        codeKind: CodeKind::Otp,
+        codeKind: CodeKindEnum::Otp,
         codeLength: 6,
         ttlSeconds: 600,
         maxAttempts: 3,

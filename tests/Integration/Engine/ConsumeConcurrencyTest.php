@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use Maatify\Verification\Enum\ConsumeMode;
-use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Enum\ConsumeModeEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Exception\ConsumptionNotReservedException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Result\ConsumeReservation;
-use Maatify\Verification\Result\Issued;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\ValueObject\ConsumeReservation;
+use Maatify\Verification\DTO\IssuedDTO;
 
 /**
  * The pairs of design 3.8 and gate G5 item (d) that involve a reserved flow, each a real process on its own
@@ -30,9 +30,9 @@ final class ConsumeConcurrencyTest extends RaceTestCase
     private function reservedFor(string $actor): array
     {
         $issued = $this->service->issue($this->actor($actor), $this->email());
-        self::assertInstanceOf(Issued::class, $issued);
+        self::assertInstanceOf(IssuedDTO::class, $issued);
 
-        $success = $this->service->verify($this->actor($actor), $this->email(), $issued->code->reveal(), mode: ConsumeMode::TransactionalConsume);
+        $success = $this->service->verify($this->actor($actor), $this->email(), $issued->code->reveal(), mode: ConsumeModeEnum::TransactionalConsume);
         $reservation = $success->reservation;
         self::assertInstanceOf(ConsumeReservation::class, $reservation);
 
@@ -70,7 +70,7 @@ final class ConsumeConcurrencyTest extends RaceTestCase
 
             if ($verdicts[0]['result'] === 'finalized') {
                 self::assertSame('not_restored', $verdicts[1]['result'], 'A consumed flow is never restored (round ' . $round . ').');
-                self::assertSame(FlowState::Consumed, $state);
+                self::assertSame(FlowStateEnum::Consumed, $state);
                 ++$outcomes['consumed'];
 
                 continue;
@@ -78,7 +78,7 @@ final class ConsumeConcurrencyTest extends RaceTestCase
 
             self::assertSame(ConsumptionNotReservedException::class, $verdicts[0]['class'], 'The loser fails closed.');
             self::assertSame('restored', $verdicts[1]['result']);
-            self::assertSame(FlowState::Active, $state);
+            self::assertSame(FlowStateEnum::Active, $state);
             self::assertNotNull($this->flowRow($reservation['flow'])['active_slot'], 'A restored flow keeps its slot.');
             ++$outcomes['restored'];
         }
@@ -99,14 +99,14 @@ final class ConsumeConcurrencyTest extends RaceTestCase
             $state = $this->stateOf($reservation['flow']);
 
             if ($verdicts[0]['result'] === 'finalized') {
-                self::assertSame(FlowState::Consumed, $state, 'An invalidation never undoes a committed consumption (round ' . $round . ').');
+                self::assertSame(FlowStateEnum::Consumed, $state, 'An invalidation never undoes a committed consumption (round ' . $round . ').');
                 self::assertSame(0, $verdicts[1]['count']);
 
                 continue;
             }
 
             self::assertSame(ConsumptionNotReservedException::class, $verdicts[0]['class']);
-            self::assertSame(FlowState::Invalidated, $state);
+            self::assertSame(FlowStateEnum::Invalidated, $state);
             self::assertSame(1, $verdicts[1]['count']);
         }
     }
@@ -124,13 +124,13 @@ final class ConsumeConcurrencyTest extends RaceTestCase
             $state = $this->stateOf($reservation['flow']);
 
             if ($verdicts[0]['result'] === 'finalized') {
-                self::assertSame(FlowState::Consumed, $state, 'Round ' . $round);
+                self::assertSame(FlowStateEnum::Consumed, $state, 'Round ' . $round);
 
                 continue;
             }
 
             self::assertSame(ConsumptionNotReservedException::class, $verdicts[0]['class']);
-            self::assertSame(FlowState::ConsumeUnconfirmed, $state, 'Round ' . $round);
+            self::assertSame(FlowStateEnum::ConsumeUnconfirmed, $state, 'Round ' . $round);
             self::assertNull($this->flowRow($reservation['flow'])['active_slot']);
         }
     }
@@ -141,13 +141,13 @@ final class ConsumeConcurrencyTest extends RaceTestCase
         for ($round = 1; $round <= self::ROUNDS; ++$round) {
             $actor = 'rr' . $round;
             $issued = $this->service->issue($this->actor($actor), $this->email());
-            self::assertInstanceOf(Issued::class, $issued);
+            self::assertInstanceOf(IssuedDTO::class, $issued);
             $code = $issued->code->reveal();
 
             $verdicts = $this->race(array_fill(0, 2, ['op' => 'reserve', 'actor' => $actor, 'code' => $code]));
 
             self::assertSame(['InvalidVerificationCodeException' => 1, 'reserved' => 1], $this->normalized($this->tally($verdicts)), 'Round ' . $round);
-            self::assertSame(FlowState::Consuming, $this->stateOf($issued->code->flowId));
+            self::assertSame(FlowStateEnum::Consuming, $this->stateOf($issued->code->flowId));
             self::assertSame(
                 1,
                 $this->intCol($this->scopeRow($actor), 'failure_total'),
@@ -171,14 +171,14 @@ final class ConsumeConcurrencyTest extends RaceTestCase
             self::assertSame('restored', $verdicts[0]['result'], 'Nothing holds the row: the release succeeds (round ' . $round . ').');
 
             if ($verdicts[1]['result'] === 'reserved') {
-                self::assertSame(FlowState::Consuming, $state);
+                self::assertSame(FlowStateEnum::Consuming, $state);
                 self::assertNotSame($reservation['token'], $verdicts[1]['token']);
 
                 continue;
             }
 
             self::assertSame(InvalidVerificationCodeException::class, $verdicts[1]['class']);
-            self::assertSame(FlowState::Active, $state);
+            self::assertSame(FlowStateEnum::Active, $state);
         }
     }
 
@@ -193,7 +193,7 @@ final class ConsumeConcurrencyTest extends RaceTestCase
                 ['op' => 'invalidate', 'actor' => $actor, 'clock' => self::CLOCK],
             ]);
 
-            self::assertSame(FlowState::Invalidated, $this->stateOf($reservation['flow']), 'Round ' . $round);
+            self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($reservation['flow']), 'Round ' . $round);
             self::assertSame(1, $verdicts[1]['count'], 'Either a reserved or a restored flow is live and is invalidated.');
             self::assertNull($this->flowRow($reservation['flow'])['active_slot']);
         }
@@ -212,7 +212,7 @@ final class ConsumeConcurrencyTest extends RaceTestCase
 
             self::assertSame('finalized', $verdicts[0]['result'], 'Round ' . $round);
             self::assertSame(InvalidVerificationCodeException::class, $verdicts[1]['class'], 'The code is spent or reserved: never accepted twice.');
-            self::assertSame(FlowState::Consumed, $this->stateOf($reservation['flow']));
+            self::assertSame(FlowStateEnum::Consumed, $this->stateOf($reservation['flow']));
             self::assertSame(1, $this->intCol($this->scopeRow($actor), 'failure_total'), 'The refused attempt is charged once.');
         }
     }
@@ -230,13 +230,13 @@ final class ConsumeConcurrencyTest extends RaceTestCase
             $state = $this->stateOf($reservation['flow']);
 
             if ($verdicts[0]['result'] === 'finalized') {
-                self::assertSame(FlowState::Consumed, $state, 'Round ' . $round);
+                self::assertSame(FlowStateEnum::Consumed, $state, 'Round ' . $round);
 
                 continue;
             }
 
             self::assertSame(ConsumptionNotReservedException::class, $verdicts[0]['class']);
-            self::assertSame(FlowState::ConsumeUnconfirmed, $state);
+            self::assertSame(FlowStateEnum::ConsumeUnconfirmed, $state);
         }
     }
 

@@ -5,22 +5,22 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Redis;
 
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
-use Maatify\Verification\Engine\CoreVerificationService;
-use Maatify\Verification\Enum\ErasureStatus;
+use Maatify\Verification\Service\CoreVerificationService;
+use Maatify\Verification\Enum\ErasureStatusEnum;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
-use Maatify\Verification\Result\CooldownActive;
-use Maatify\Verification\Result\Started;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\DTO\CooldownActiveDTO;
+use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\Tests\Integration\Engine\EngineTestCase;
 use Maatify\Verification\Tests\Support\Pipes;
 use Maatify\Verification\Tests\Support\Policies;
-use Maatify\Verification\Redis\RedisIssuanceThrottle;
+use Maatify\Verification\Adapter\Redis\RedisIssuanceThrottle;
 use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use Throwable;
 
 /**
@@ -114,7 +114,7 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
     {
         $service = $this->build(throttle: $this->throttle(perWindow: 1));
 
-        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()));
+        self::assertInstanceOf(StartedDTO::class, $service->startFlow($this->actor(), $this->email()));
         $service->invalidateAllFor($this->actor(), $this->email());
         $this->clock->advance('+3 hours');
 
@@ -126,14 +126,14 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
         $service = $this->build(throttle: $this->throttle(perWindow: 1, window: 2));
         $this->clock->advance('-90 days');
 
-        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()));
+        self::assertInstanceOf(StartedDTO::class, $service->startFlow($this->actor(), $this->email()));
         $service->invalidateAllFor($this->actor(), $this->email());
         self::assertSame(VerificationRateLimitedException::class, $this->thrown(fn() => $service->startFlow($this->actor(), $this->email())), 'Frozen far in the past, the attempt still counts.');
 
         usleep(2_200_000);
         $this->clock->advance('+2 minutes');
         self::assertSame(1, $this->tableCount(Tables::LEDGER), 'The refusal created nothing.');
-        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()), 'Two real seconds passed, so the window really reopened.');
+        self::assertInstanceOf(StartedDTO::class, $service->startFlow($this->actor(), $this->email()), 'Two real seconds passed, so the window really reopened.');
     }
 
     public function testAnUnreachableBackendFailsClosed(): void
@@ -208,7 +208,7 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
     {
         $service = $this->build(throttle: $this->throttle(perWindow: 1));
 
-        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()));
+        self::assertInstanceOf(StartedDTO::class, $service->startFlow($this->actor(), $this->email()));
         self::assertSame(1, $service->invalidateAllFor($this->actor(), $this->email())->flowsInvalidated);
 
         $this->clock->advance('+2 minutes');
@@ -222,12 +222,12 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
     {
         $service = $this->build(throttle: $this->throttle(perWindow: 100));
 
-        self::assertInstanceOf(Started::class, $service->startFlow($this->actor(), $this->email()));
+        self::assertInstanceOf(StartedDTO::class, $service->startFlow($this->actor(), $this->email()));
         $service->invalidateAllFor($this->actor(), $this->email());
 
         $again = $service->startFlow($this->actor(), $this->email());
 
-        self::assertInstanceOf(CooldownActive::class, $again, 'A permissive Redis throttle does not disable the cooldown ladder.');
+        self::assertInstanceOf(CooldownActiveDTO::class, $again, 'A permissive Redis throttle does not disable the cooldown ladder.');
         self::assertSame(60, $again->retryAfterSeconds);
     }
 
@@ -250,7 +250,7 @@ final class RedisIssuanceThrottleTest extends EngineTestCase
 
         $report = $service->eraseActor($this->actor());
 
-        self::assertSame(ErasureStatus::Erased, $report->throttle);
+        self::assertSame(ErasureStatusEnum::Erased, $report->throttle);
         self::assertSame([], $this->redis->command('KEYS', $this->prefix . '*'));
         self::assertInstanceOf(CoreVerificationService::class, $service);
     }

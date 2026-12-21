@@ -4,22 +4,22 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use Maatify\Verification\Enum\CodeKind;
-use Maatify\Verification\Enum\FlowState;
-use Maatify\Verification\Enum\ReadConsistency;
-use Maatify\Verification\Enum\TransactionOwnership;
+use Maatify\Verification\Enum\CodeKindEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
+use Maatify\Verification\Enum\ReadConsistencyEnum;
+use Maatify\Verification\Enum\TransactionOwnershipEnum;
 use Maatify\Verification\Exception\ActiveTransactionException;
 use Maatify\Verification\Exception\NoActiveTransactionException;
 use Maatify\Verification\Exception\PolicyNotRegisteredException;
 use Maatify\Verification\Exception\ReleaseNotAllowedException;
 use Maatify\Verification\Exception\VerificationKeyUnavailableException;
-use Maatify\Verification\Persistence\Tables;
-use Maatify\Verification\Result\CooldownActive;
-use Maatify\Verification\Result\IssuedCode;
-use Maatify\Verification\Result\Issued;
-use Maatify\Verification\Result\Started;
+use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\DTO\CooldownActiveDTO;
+use Maatify\Verification\ValueObject\IssuedCode;
+use Maatify\Verification\DTO\IssuedDTO;
+use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\Tests\Support\StaticKeys;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
  * `releaseIssuance` (design 3.6, R22) and `inspect` (design 3.2, 3.10).
@@ -32,7 +32,7 @@ final class ReleaseAndInspectTest extends EngineTestCase
 
         self::assertTrue($this->service->releaseIssuance($issued));
 
-        self::assertSame(FlowState::Released, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Released, $this->stateOf($issued->flowId));
         self::assertNull($this->flowRow($issued->flowId)['active_slot']);
         self::assertFalse($this->service->releaseIssuance($issued), 'Releasing twice changes nothing and says so.');
     }
@@ -57,7 +57,7 @@ final class ReleaseAndInspectTest extends EngineTestCase
         $this->service->verify($this->actor(), $this->email(), $issued->reveal());
 
         self::assertFalse($this->service->releaseIssuance($issued));
-        self::assertSame(FlowState::Consumed, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($issued->flowId));
     }
 
     /**
@@ -70,7 +70,7 @@ final class ReleaseAndInspectTest extends EngineTestCase
         $new = $this->issued();
 
         self::assertFalse($this->service->releaseIssuance($old), 'The old flow was superseded; it is not the live issuance.');
-        self::assertSame(FlowState::Active, $this->stateOf($new->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($new->flowId));
         self::assertSame($new->flowId->value, $this->service->verify($this->actor(), $this->email(), $new->reveal())->flowId->value);
     }
 
@@ -80,7 +80,7 @@ final class ReleaseAndInspectTest extends EngineTestCase
         $forged = new IssuedCode($issued->flowId, $issued->reveal(), $issued->kind, $issued->expiresAt, str_repeat('x', 32));
 
         self::assertFalse($this->service->releaseIssuance($forged));
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId));
     }
 
     /**
@@ -93,7 +93,7 @@ final class ReleaseAndInspectTest extends EngineTestCase
         $forged = new IssuedCode($issued->flowId, $this->wrong($issued->reveal()), $issued->kind, $issued->expiresAt, $issued->fingerprint());
 
         self::assertFalse($this->service->releaseIssuance($forged));
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId));
         self::assertSame($issued->flowId->value, $this->service->verify($this->actor(), $this->email(), $issued->reveal())->flowId->value);
     }
 
@@ -101,10 +101,10 @@ final class ReleaseAndInspectTest extends EngineTestCase
     public function testTheKindClaimedByTheCallerIsNotTheAuthorityForTheProof(): void
     {
         $issued = $this->issued();
-        $claimed = new IssuedCode($issued->flowId, $issued->reveal(), CodeKind::Token, $issued->expiresAt, $issued->fingerprint());
+        $claimed = new IssuedCode($issued->flowId, $issued->reveal(), CodeKindEnum::Token, $issued->expiresAt, $issued->fingerprint());
 
         self::assertTrue($this->service->releaseIssuance($claimed), 'The proof uses the stored kind, so the genuine code and fingerprint still release.');
-        self::assertSame(FlowState::Released, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Released, $this->stateOf($issued->flowId));
     }
 
     /** A code issued under an earlier key version is still released after the key is rotated. */
@@ -113,12 +113,12 @@ final class ReleaseAndInspectTest extends EngineTestCase
         $keys = new StaticKeys([1 => str_repeat('a', 32), 2 => str_repeat('b', 32)], 1);
         $old = $this->build(keys: $keys);
         $outcome = $old->issue($this->actor(), $this->email());
-        self::assertInstanceOf(Issued::class, $outcome);
+        self::assertInstanceOf(IssuedDTO::class, $outcome);
 
         $rotated = $this->build(keys: $keys->withCurrent(2));
 
         self::assertTrue($rotated->releaseIssuance($outcome->code));
-        self::assertSame(FlowState::Released, $this->stateOf($outcome->code->flowId));
+        self::assertSame(FlowStateEnum::Released, $this->stateOf($outcome->code->flowId));
     }
 
     /** A required key that is gone is an infrastructure fault: nothing is released and nothing is charged. */
@@ -126,12 +126,12 @@ final class ReleaseAndInspectTest extends EngineTestCase
     {
         $keys = new StaticKeys([1 => str_repeat('a', 32), 2 => str_repeat('b', 32)], 1);
         $outcome = $this->build(keys: $keys)->issue($this->actor(), $this->email());
-        self::assertInstanceOf(Issued::class, $outcome);
+        self::assertInstanceOf(IssuedDTO::class, $outcome);
         $issued = $outcome->code;
         $withoutKey = $this->build(keys: new StaticKeys([2 => str_repeat('b', 32)], 2));
 
         self::assertSame(VerificationKeyUnavailableException::class, $this->thrown(fn() => $withoutKey->releaseIssuance($issued)));
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId));
     }
 
     public function testAnIssuanceThatAlreadyExpiredIsNotReleased(): void
@@ -140,16 +140,16 @@ final class ReleaseAndInspectTest extends EngineTestCase
         $this->clock->advance('+10 minutes');
 
         self::assertFalse($this->service->releaseIssuance($issued));
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId), 'Release does not end a flow on the clock; verify and start do.');
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId), 'Release does not end a flow on the clock; verify and start do.');
     }
 
     public function testAnEligibilityNeutralPolicyRefusesReleaseAndChangesNothing(): void
     {
         $outcome = $this->service->issue($this->actor(), $this->reset());
-        self::assertInstanceOf(Issued::class, $outcome);
+        self::assertInstanceOf(IssuedDTO::class, $outcome);
 
         self::assertSame(ReleaseNotAllowedException::class, $this->thrown(fn() => $this->service->releaseIssuance($outcome->code)));
-        self::assertSame(FlowState::Active, $this->stateOf($outcome->code->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($outcome->code->flowId));
     }
 
     /**
@@ -164,18 +164,18 @@ final class ReleaseAndInspectTest extends EngineTestCase
         $second = $this->issued();
 
         $beforeRelease = $this->service->startFlow($this->actor(), $this->email());
-        self::assertInstanceOf(CooldownActive::class, $beforeRelease);
+        self::assertInstanceOf(CooldownActiveDTO::class, $beforeRelease);
         self::assertSame(120, $beforeRelease->retryAfterSeconds, 'Two counted steps wait the second schedule value.');
 
         self::assertTrue($this->service->releaseIssuance($second));
 
         $afterRelease = $this->service->startFlow($this->actor(), $this->email());
-        self::assertInstanceOf(CooldownActive::class, $afterRelease);
+        self::assertInstanceOf(CooldownActiveDTO::class, $afterRelease);
         self::assertSame(60, $afterRelease->retryAfterSeconds, 'The ladder drops to one step, but the floor of 60 s from the released flow remains.');
 
         $this->clock->advance('+60 seconds');
-        self::assertInstanceOf(Started::class, $this->service->startFlow($this->actor(), $this->email()));
-        self::assertSame(FlowState::Superseded, $this->stateOf($first->flowId));
+        self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor(), $this->email()));
+        self::assertSame(FlowStateEnum::Superseded, $this->stateOf($first->flowId));
     }
 
     public function testReleaseOwnershipRules(): void
@@ -188,9 +188,9 @@ final class ReleaseAndInspectTest extends EngineTestCase
 
         self::assertSame(
             NoActiveTransactionException::class,
-            $this->thrown(fn() => $this->service->releaseIssuance($issued, TransactionOwnership::Consumer)),
+            $this->thrown(fn() => $this->service->releaseIssuance($issued, TransactionOwnershipEnum::Consumer)),
         );
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId));
     }
 
     public function testConsumerOwnedReleaseRollsBackWithTheConsumersTransaction(): void
@@ -198,11 +198,11 @@ final class ReleaseAndInspectTest extends EngineTestCase
         $issued = $this->issued();
 
         $this->pdo->beginTransaction();
-        self::assertTrue($this->service->releaseIssuance($issued, TransactionOwnership::Consumer));
+        self::assertTrue($this->service->releaseIssuance($issued, TransactionOwnershipEnum::Consumer));
         self::assertTrue($this->pdo->inTransaction());
         $this->pdo->rollBack();
 
-        self::assertSame(FlowState::Active, $this->stateOf($issued->flowId), 'The consumer rolled back, so the release never happened.');
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId), 'The consumer rolled back, so the release never happened.');
     }
 
     public function testInspectOfAnUnknownScopeIsEmptyAndWritesNothing(): void
@@ -248,7 +248,7 @@ final class ReleaseAndInspectTest extends EngineTestCase
 
         self::assertSame([], $later->liveFlows, 'A flow past its life is not shown, though its row still says open.');
         self::assertNull($later->nextStartAllowedAt, 'The cooldown has passed.');
-        self::assertSame(FlowState::Open, $this->stateOf($flow), 'Inspect only reads.');
+        self::assertSame(FlowStateEnum::Open, $this->stateOf($flow), 'Inspect only reads.');
     }
 
     public function testInspectReportsAnExhaustedBudgetAndTheRemainingAttempts(): void
@@ -273,8 +273,8 @@ final class ReleaseAndInspectTest extends EngineTestCase
         $this->started();
 
         self::assertEquals(
-            $this->service->inspect($this->actor(), $this->email(), ReadConsistency::Fresh),
-            $this->service->inspect($this->actor(), $this->email(), ReadConsistency::Cached),
+            $this->service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Fresh),
+            $this->service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached),
         );
     }
 

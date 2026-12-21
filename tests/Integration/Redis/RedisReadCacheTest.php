@@ -5,18 +5,18 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Redis;
 
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
-use Maatify\Verification\Testing\ReadCacheConformance;
+use Maatify\Verification\Contract\Conformance\ReadCacheConformance;
 use Maatify\Verification\Tests\Support\Pipes;
 use Maatify\Verification\Tests\Support\ProcessRunner;
 use Maatify\Verification\Tests\Support\Redis\RacyRedisReadCache;
-use Maatify\Verification\Redis\RedisReadCache;
+use Maatify\Verification\Adapter\Redis\RedisReadCache;
 use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\Inspector;
 use Maatify\Verification\Tests\Support\Redis\RespScriptClient;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -60,7 +60,7 @@ final class RedisReadCacheTest extends TestCase
         $token = $cache->beginRead($actor);
         $before = $client->commands;
 
-        $cache->put($token, new VerificationPurpose('email_verification'), new \Maatify\Verification\Result\FlowView([], false, null), 60);
+        $cache->put($token, new VerificationPurpose('email_verification'), new \Maatify\Verification\DTO\FlowViewDTO([], false, null), 60);
 
         self::assertSame(1, $client->commands - $before, 'The compare and the set are one script, so nothing runs between them.');
     }
@@ -70,7 +70,7 @@ final class RedisReadCacheTest extends TestCase
         $prefix = $this->prefix();
         $cache = Fixtures::cache($this->client, $prefix);
         $actor = new ActorKey(new ActorType('customer'), '42');
-        $view = new \Maatify\Verification\Result\FlowView([], false, null);
+        $view = new \Maatify\Verification\DTO\FlowViewDTO([], false, null);
         $cache->put($cache->beginRead($actor), new VerificationPurpose('email_verification'), $view, 60);
         $cache->put($cache->beginRead($actor), new VerificationPurpose('password_reset'), $view, 60);
         self::assertNotSame([], $this->client->command('KEYS', $prefix . '*'));
@@ -87,7 +87,7 @@ final class RedisReadCacheTest extends TestCase
         $cache = Fixtures::cache($this->client, $prefix);
         $actor = new ActorKey(new ActorType('customer'), '42');
         $purpose = new VerificationPurpose('email_verification');
-        $cache->put($cache->beginRead($actor), $purpose, new \Maatify\Verification\Result\FlowView([], false, null), 3600);
+        $cache->put($cache->beginRead($actor), $purpose, new \Maatify\Verification\DTO\FlowViewDTO([], false, null), 3600);
         self::assertNotNull($cache->get($actor, $purpose));
 
         $this->client->command('PEXPIRE', $prefix . 'g:' . $actor->canonical(), 1);
@@ -105,7 +105,7 @@ final class RedisReadCacheTest extends TestCase
         $actor = new ActorKey(new ActorType('customer'), '42');
         $purpose = new VerificationPurpose('email_verification');
         $cache->beginRead($actor);
-        $leftover = Inspector::payload('an-older-generation', new \Maatify\Verification\Result\FlowView([], false, null));
+        $leftover = Inspector::payload('an-older-generation', new \Maatify\Verification\DTO\FlowViewDTO([], false, null));
         $this->client->command('SET', $prefix . 'e:' . $actor->canonical() . ':' . $purpose->value, $leftover, 'EX', 60);
 
         self::assertNull($cache->get($actor, $purpose), 'An entry that does not carry the current generation is not served, whatever left it there.');
@@ -117,7 +117,7 @@ final class RedisReadCacheTest extends TestCase
         $cache = Fixtures::cache($this->client, $prefix);
         $actor = new ActorKey(new ActorType('customer'), '42');
         $purpose = new VerificationPurpose('email_verification');
-        $view = new \Maatify\Verification\Result\FlowView([], false, null);
+        $view = new \Maatify\Verification\DTO\FlowViewDTO([], false, null);
 
         self::assertFalse($cache->put($cache->beginRead($actor), $purpose, $view, RedisReadCache::MAX_ENTRY_SECONDS + 1), 'A lifetime beyond what the generation covers is refused.');
         self::assertNull($cache->get($actor, $purpose));
@@ -225,7 +225,7 @@ final class RedisReadCacheTest extends TestCase
         );
 
         $token = $racy->beginRead($actor);
-        $stored = $racy->put($token, new VerificationPurpose('purpose_0'), new \Maatify\Verification\Result\FlowView([], false, null), 60);
+        $stored = $racy->put($token, new VerificationPurpose('purpose_0'), new \Maatify\Verification\DTO\FlowViewDTO([], false, null), 60);
 
         self::assertTrue($stored, 'The non-atomic adapter accepted a put whose generation had already moved.');
         self::assertSame(1, $this->staleEntries(new Inspector($this->client, $prefix), $actor, 1), 'The invariant sees the stale entry.');
@@ -234,7 +234,7 @@ final class RedisReadCacheTest extends TestCase
         $atomic = Fixtures::cache($this->client, $atomicPrefix);
         $stale = $atomic->beginRead($actor);
         $atomic->invalidateActor($actor);
-        self::assertFalse($atomic->put($stale, new VerificationPurpose('purpose_0'), new \Maatify\Verification\Result\FlowView([], false, null), 60));
+        self::assertFalse($atomic->put($stale, new VerificationPurpose('purpose_0'), new \Maatify\Verification\DTO\FlowViewDTO([], false, null), 60));
         self::assertSame(0, $this->staleEntries(new Inspector($this->client, $atomicPrefix), $actor, 1), 'The atomic adapter refuses the same interleaving.');
     }
 
@@ -246,7 +246,7 @@ final class RedisReadCacheTest extends TestCase
         $actor = new ActorKey(new ActorType('customer'), '42');
         $purpose = new VerificationPurpose('email_verification');
 
-        $a->put($a->beginRead($actor), $purpose, new \Maatify\Verification\Result\FlowView([], true, null), 60);
+        $a->put($a->beginRead($actor), $purpose, new \Maatify\Verification\DTO\FlowViewDTO([], true, null), 60);
         $view = $b->get($actor, $purpose);
 
         self::assertNotNull($view);

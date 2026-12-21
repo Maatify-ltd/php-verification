@@ -6,13 +6,13 @@ namespace Maatify\Verification\Tests\Unit\Throttle;
 
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationRateLimitedException;
-use Maatify\Verification\Persistence\Timestamp;
-use Maatify\Verification\Policy\VerificationPolicyRegistry;
+use Maatify\Verification\Repository\Pdo\Timestamp;
+use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\Tests\Support\MutableClock;
 use Maatify\Verification\Tests\Support\Policies;
-use Maatify\Verification\Throttle\TableBackedIssuanceThrottle;
-use Maatify\Verification\Value\ActorType;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Adapter\Pdo\TableBackedIssuanceThrottle;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PDO;
 use PDOException;
 use PDOStatement;

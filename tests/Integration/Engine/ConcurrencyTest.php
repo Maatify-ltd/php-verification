@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
-use Maatify\Verification\Enum\FlowState;
+use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Exception\ReservationSupersededException;
 use Maatify\Verification\Exception\VerificationBudgetExhaustedException;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
-use Maatify\Verification\Persistence\Tables;
+use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\Tests\Support\MutableClock;
 
 /**
@@ -76,7 +76,7 @@ final class ConcurrencyTest extends RaceTestCase
         $verdicts = $this->race(array_fill(0, 6, ['op' => 'verify', 'actor' => '42', 'code' => $issued->reveal()]));
 
         self::assertSame([InvalidVerificationCodeException::class => 5, 'verified' => 1], $this->tally($verdicts));
-        self::assertSame(FlowState::Consumed, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($issued->flowId));
         self::assertSame(
             5,
             $this->intCol($this->scopeRow(), 'failure_total') - $this->intCol($this->scopeRow(), 'failure_base'),
@@ -127,7 +127,7 @@ final class ConcurrencyTest extends RaceTestCase
             self::assertNotSame($verified, $released, 'Exactly one of verify and release wins (round ' . $round . ').');
 
             $state = $this->stateOf($issued->flowId);
-            self::assertSame($verified ? FlowState::Consumed : FlowState::Released, $state);
+            self::assertSame($verified ? FlowStateEnum::Consumed : FlowStateEnum::Released, $state);
             ++$outcomes[$state->value];
 
             if (!$verified) {
@@ -186,18 +186,18 @@ final class ConcurrencyTest extends RaceTestCase
 
             if ($verified) {
                 ++$consumedFirst;
-                self::assertSame(FlowState::Consumed, $this->stateOf($old->flowId), 'Verify went first and consumed the old code.');
+                self::assertSame(FlowStateEnum::Consumed, $this->stateOf($old->flowId), 'Verify went first and consumed the old code.');
                 self::assertSame(0, $count, 'A success resets the budget.');
                 self::assertSame(0, $this->intCol($this->flowRow((int) $newFlow), 'flow_attempts'));
             } else {
                 ++$supersededFirst;
                 self::assertSame(InvalidVerificationCodeException::class, $verdicts[1]['class'] ?? null);
-                self::assertSame(FlowState::Superseded, $this->stateOf($old->flowId), 'The issue went first: the old code can no longer be accepted.');
+                self::assertSame(FlowStateEnum::Superseded, $this->stateOf($old->flowId), 'The issue went first: the old code can no longer be accepted.');
                 self::assertSame(1, $count, 'The late verification is charged exactly once.');
                 self::assertSame(1, $this->intCol($this->flowRow((int) $newFlow), 'flow_attempts'), 'The wrong attempt landed on the new flow, not the old one.');
             }
 
-            self::assertSame(FlowState::Active, $this->stateOf((int) $newFlow));
+            self::assertSame(FlowStateEnum::Active, $this->stateOf((int) $newFlow));
             $live = $this->rows('SELECT l.`id` FROM `' . Tables::LEDGER . '` l JOIN `' . Tables::SCOPES . "` s ON s.`id` = l.`scope_id` WHERE s.`actor_id` = '" . $id . "' AND l.`active_slot` IS NOT NULL");
             self::assertCount(1, $live, 'Exactly one flow is live (round ' . $round . ').');
         }
@@ -220,7 +220,7 @@ final class ConcurrencyTest extends RaceTestCase
             ]);
 
             self::assertSame('started', $verdicts[1]['result'], 'Round ' . $round . ': the replacing start went through.');
-            self::assertSame(FlowState::Superseded, $this->stateOf($flow), 'The replaced flow is superseded in every order.');
+            self::assertSame(FlowStateEnum::Superseded, $this->stateOf($flow), 'The replaced flow is superseded in every order.');
 
             if ($verdicts[0]['result'] === 'materialized') {
                 $this->clock = MutableClock::at('2026-06-01 10:01:02');
@@ -270,6 +270,6 @@ final class ConcurrencyTest extends RaceTestCase
         }
 
         self::assertSame('verified', $verdict['result']);
-        self::assertSame(FlowState::Consumed, $this->stateOf($issued->flowId));
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($issued->flowId));
     }
 }

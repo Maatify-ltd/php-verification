@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support\Redis;
 
-use Maatify\Verification\Contract\ReadToken;
+use Maatify\Verification\ValueObject\ReadToken;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
-use Maatify\Verification\Redis\RedisReadCache;
-use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\Adapter\Redis\RedisReadCache;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
  * NOT conformant, on purpose: the same adapter as {@see RedisReadCache} whose `put` compares the generation and sets
@@ -34,12 +34,12 @@ final class RacyRedisReadCache implements VerificationReadCacheInterface
         return $this->real->beginRead($actor);
     }
 
-    public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView
+    public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowViewDTO
     {
         return $this->real->get($actor, $purpose);
     }
 
-    public function put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool
+    public function put(ReadToken $token, VerificationPurpose $purpose, FlowViewDTO $view, int $ttlSeconds): bool
     {
         $canonical = $token->actor->canonical();
 

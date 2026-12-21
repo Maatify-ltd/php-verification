@@ -47,7 +47,7 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 
 ## Flow states
 
-`state` stores exactly the backing values of `Maatify\Verification\Enum\FlowState`:
+`state` stores exactly the backing values of `Maatify\Verification\Enum\FlowStateEnum`:
 
 | State | Live | Holds the slot | Terminal | Notes |
 |---|---|---|---|---|

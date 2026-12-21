@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Persistence;
 
-use Maatify\Verification\Persistence\TransientFailure;
+use Maatify\Verification\Repository\Pdo\TransientFailure;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\TestCase;

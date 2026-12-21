@@ -8,8 +8,8 @@ use Maatify\Verification\Contract\ErasableIssuanceThrottleInterface;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
-use Maatify\Verification\Redis\ScriptClientInterface;
-use Maatify\Verification\VerificationServiceInterface;
+use Maatify\Verification\Adapter\Redis\ScriptClientInterface;
+use Maatify\Verification\Service\VerificationServiceInterface;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use ReflectionMethod;
@@ -80,24 +80,24 @@ final class PublicSurfaceTest extends TestCase
     public function testTheServiceExposesExactlyTheTenOperations(): void
     {
         self::assertSame([
-            'eraseActor' => 'eraseActor(ActorKey $actor): ErasureReport',
-            'finalizeConsumption' => 'finalizeConsumption(#[Sensitive] ConsumeReservation $reservation): CacheInvalidationHandle',
-            'inspect' => 'inspect(ActorKey $actor, VerificationPurpose $purpose, ReadConsistency $consistency = '
-                . 'Maatify\Verification\Enum\ReadConsistency::Fresh): FlowView',
+            'eraseActor' => 'eraseActor(ActorKey $actor): ErasureReportDTO',
+            'finalizeConsumption' => 'finalizeConsumption(#[Sensitive] ConsumeReservation $reservation): CacheInvalidationHandleInterface',
+            'inspect' => 'inspect(ActorKey $actor, VerificationPurpose $purpose, ReadConsistencyEnum $consistency = '
+                . 'Maatify\Verification\Enum\ReadConsistencyEnum::Fresh): FlowViewDTO',
             'invalidateAllFor' => 'invalidateAllFor(ActorKey $actor, ?VerificationPurpose $purpose = NULL, '
-                . 'TransactionOwnership $ownership = Maatify\Verification\Enum\TransactionOwnership::Library): InvalidationReport',
-            'issue' => 'issue(ActorKey $actor, VerificationPurpose $purpose, IssueMode $mode = '
-                . 'Maatify\Verification\Enum\IssueMode::ReplaceActive): IssueOutcome',
+                . 'TransactionOwnershipEnum $ownership = Maatify\Verification\Enum\TransactionOwnershipEnum::Library): InvalidationReportDTO',
+            'issue' => 'issue(ActorKey $actor, VerificationPurpose $purpose, IssueModeEnum $mode = '
+                . 'Maatify\Verification\Enum\IssueModeEnum::ReplaceActive): IssueOutcomeInterface',
             'materialize' => 'materialize(FlowId $flowId): IssuedCode',
             'releaseConsumption' => 'releaseConsumption(#[Sensitive] ConsumeReservation $reservation): bool',
-            'releaseIssuance' => 'releaseIssuance(#[Sensitive] IssuedCode $issued, TransactionOwnership $ownership = '
-                . 'Maatify\Verification\Enum\TransactionOwnership::Library): bool',
-            'startFlow' => 'startFlow(ActorKey $actor, VerificationPurpose $purpose, IssueMode $mode = '
-                . 'Maatify\Verification\Enum\IssueMode::ReplaceActive, TransactionOwnership $ownership = '
-                . 'Maatify\Verification\Enum\TransactionOwnership::Library): StartOutcome',
+            'releaseIssuance' => 'releaseIssuance(#[Sensitive] IssuedCode $issued, TransactionOwnershipEnum $ownership = '
+                . 'Maatify\Verification\Enum\TransactionOwnershipEnum::Library): bool',
+            'startFlow' => 'startFlow(ActorKey $actor, VerificationPurpose $purpose, IssueModeEnum $mode = '
+                . 'Maatify\Verification\Enum\IssueModeEnum::ReplaceActive, TransactionOwnershipEnum $ownership = '
+                . 'Maatify\Verification\Enum\TransactionOwnershipEnum::Library): StartOutcomeInterface',
             'verify' => 'verify(ActorKey $actor, VerificationPurpose $purpose, #[Sensitive] string $code, '
-                . '?FlowId $flowId = NULL, ConsumeMode $mode = Maatify\Verification\Enum\ConsumeMode::ImmediateConsume): '
-                . 'VerificationSuccess',
+                . '?FlowId $flowId = NULL, ConsumeModeEnum $mode = Maatify\Verification\Enum\ConsumeModeEnum::ImmediateConsume): '
+                . 'VerificationSuccessDTO',
         ], self::signatures(VerificationServiceInterface::class));
     }
 
@@ -118,9 +118,9 @@ final class PublicSurfaceTest extends TestCase
     {
         self::assertSame([
             'beginRead' => 'beginRead(ActorKey $actor): ReadToken',
-            'get' => 'get(ActorKey $actor, VerificationPurpose $purpose): ?FlowView',
+            'get' => 'get(ActorKey $actor, VerificationPurpose $purpose): ?FlowViewDTO',
             'invalidateActor' => 'invalidateActor(ActorKey $actor): void',
-            'put' => 'put(ReadToken $token, VerificationPurpose $purpose, FlowView $view, int $ttlSeconds): bool',
+            'put' => 'put(ReadToken $token, VerificationPurpose $purpose, FlowViewDTO $view, int $ttlSeconds): bool',
         ], self::signatures(VerificationReadCacheInterface::class));
     }
 

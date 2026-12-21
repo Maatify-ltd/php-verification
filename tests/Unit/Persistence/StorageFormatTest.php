@@ -7,8 +7,8 @@ namespace Maatify\Verification\Tests\Unit\Persistence;
 use Maatify\Verification\Exception\VerificationInternalException;
 use DateTimeImmutable;
 use DateTimeZone;
-use Maatify\Verification\Persistence\Column;
-use Maatify\Verification\Persistence\Timestamp;
+use Maatify\Verification\Repository\Pdo\Column;
+use Maatify\Verification\Repository\Pdo\Timestamp;
 use PHPUnit\Framework\TestCase;
 
 final class StorageFormatTest extends TestCase

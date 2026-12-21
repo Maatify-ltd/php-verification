@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support\Redis;
 
-use Maatify\Verification\Redis\ScriptClientInterface;
+use Maatify\Verification\Adapter\Redis\ScriptClientInterface;
 use Throwable;
 
 /**

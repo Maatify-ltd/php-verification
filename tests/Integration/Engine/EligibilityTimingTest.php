@@ -5,14 +5,14 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Closure;
-use Maatify\Verification\Enum\ReadConsistency;
+use Maatify\Verification\Enum\ReadConsistencyEnum;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
-use Maatify\Verification\Result\FlowView;
+use Maatify\Verification\DTO\FlowViewDTO;
 use RuntimeException;
 use UnexpectedValueException;
-use Maatify\Verification\Result\Started;
-use Maatify\Verification\Value\FlowId;
+use Maatify\Verification\DTO\StartedDTO;
+use Maatify\Verification\ValueObject\FlowId;
 use Throwable;
 
 /**
@@ -48,8 +48,8 @@ final class EligibilityTimingTest extends EngineTestCase
         for ($i = 0; $i < self::SUBJECTS; ++$i) {
             $a = $service->startFlow($this->actor('a' . $i), $this->reset());
             $b = $service->startFlow($this->actor('b' . $i), $this->reset());
-            self::assertInstanceOf(Started::class, $a);
-            self::assertInstanceOf(Started::class, $b);
+            self::assertInstanceOf(StartedDTO::class, $a);
+            self::assertInstanceOf(StartedDTO::class, $b);
             $issued = $service->materialize($a->flowId);
             $exists[$i] = [$a->flowId, $this->wrong($issued->reveal())];
             $absent[$i] = $b->flowId;
@@ -73,7 +73,7 @@ final class EligibilityTimingTest extends EngineTestCase
                 if (!$thrown instanceof InvalidVerificationCodeException) {
                     throw new UnexpectedValueException('A timed verify must be refused with InvalidVerificationCodeException, got ' . ($thrown === null ? 'a success' : $thrown::class), 0, $thrown);
                 }
-            } elseif ($thrown !== null || !$result instanceof FlowView || count($result->liveFlows) !== 1 || $result->liveFlows[0]->flowAttemptsRemaining !== 2) {
+            } elseif ($thrown !== null || !$result instanceof FlowViewDTO || count($result->liveFlows) !== 1 || $result->liveFlows[0]->flowAttemptsRemaining !== 2) {
                 throw new UnexpectedValueException('A timed inspect must return the one live flow with 2 attempts left' . ($thrown === null ? '' : ', got ' . $thrown::class), 0, $thrown);
             }
 
@@ -84,8 +84,8 @@ final class EligibilityTimingTest extends EngineTestCase
             [$flow, $wrong] = $exists[$i];
             $withCode = fn(): float => $measure('verify', true, fn() => $service->verify($this->actor('a' . $i), $this->reset(), $wrong, $flow));
             $withoutCode = fn(): float => $measure('verify', false, fn() => $service->verify($this->actor('b' . $i), $this->reset(), $wrong, $absent[$i]));
-            $inspectWith = fn(): float => $measure('inspect', true, fn() => $service->inspect($this->actor('a' . $i), $this->reset(), ReadConsistency::Fresh));
-            $inspectWithout = fn(): float => $measure('inspect', false, fn() => $service->inspect($this->actor('b' . $i), $this->reset(), ReadConsistency::Fresh));
+            $inspectWith = fn(): float => $measure('inspect', true, fn() => $service->inspect($this->actor('a' . $i), $this->reset(), ReadConsistencyEnum::Fresh));
+            $inspectWithout = fn(): float => $measure('inspect', false, fn() => $service->inspect($this->actor('b' . $i), $this->reset(), ReadConsistencyEnum::Fresh));
 
             // The cohort that goes first alternates for both operations, so a drift in position cancels out.
             if ($i % 2 === 0) {
@@ -214,7 +214,7 @@ final class EligibilityTimingTest extends EngineTestCase
                 return $operation === 'inspect' ? throw new RuntimeException('boom') : $call();
             },
             'an inspect that returns nothing useful' => static function (string $operation, bool $withCode, Closure $call): mixed {
-                return $operation === 'inspect' ? new FlowView([], false, null) : $call();
+                return $operation === 'inspect' ? new FlowViewDTO([], false, null) : $call();
             },
         ];
 
@@ -245,8 +245,8 @@ final class EligibilityTimingTest extends EngineTestCase
         $service = $this->build(pdo: $counting);
         $a = $service->startFlow($this->actor('with'), $this->reset());
         $b = $service->startFlow($this->actor('without'), $this->reset());
-        self::assertInstanceOf(Started::class, $a);
-        self::assertInstanceOf(Started::class, $b);
+        self::assertInstanceOf(StartedDTO::class, $a);
+        self::assertInstanceOf(StartedDTO::class, $b);
         $wrong = $this->wrong($service->materialize($a->flowId)->reveal());
 
         $counts = [];

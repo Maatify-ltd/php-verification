@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Support\Redis;
 
-use Maatify\Verification\Redis\Client\PhpRedisScriptClient;
-use Maatify\Verification\Redis\Client\PredisScriptClient;
-use Maatify\Verification\Redis\ScriptClientInterface;
+use Maatify\Verification\Adapter\Redis\Client\PhpRedisScriptClient;
+use Maatify\Verification\Adapter\Redis\Client\PredisScriptClient;
+use Maatify\Verification\Adapter\Redis\ScriptClientInterface;
 use Predis\Client;
 use RuntimeException;
 

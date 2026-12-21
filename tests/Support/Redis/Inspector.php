@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Maatify\Verification\Tests\Support\Redis;
 
 use DateTimeZone;
-use Maatify\Verification\Result\FlowView;
-use Maatify\Verification\Result\LiveFlow;
-use Maatify\Verification\Value\ActorKey;
-use Maatify\Verification\Value\VerificationPurpose;
+use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\DTO\LiveFlowDTO;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
  * Test-side diagnostics over the key layout of the cache adapter (never shipped): the raw generation, the raw
@@ -40,14 +40,14 @@ final readonly class Inspector
     }
 
     /** The payload the adapter stores for an entry, byte for byte. */
-    public static function payload(string $generation, FlowView $view): string
+    public static function payload(string $generation, FlowViewDTO $view): string
     {
         $utc = new DateTimeZone('UTC');
 
         return json_encode([
             'g' => $generation,
             'l' => array_map(
-                static fn(LiveFlow $flow): array => [$flow->flowId->value, $flow->expiresAt->setTimezone($utc)->format('Y-m-d\TH:i:s.u'), $flow->flowAttemptsRemaining],
+                static fn(LiveFlowDTO $flow): array => [$flow->flowId->value, $flow->expiresAt->setTimezone($utc)->format('Y-m-d\TH:i:s.u'), $flow->flowAttemptsRemaining],
                 $view->liveFlows,
             ),
             'x' => $view->exhausted,
