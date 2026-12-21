@@ -120,10 +120,28 @@ final class StandardsAdoptionTest extends TestCase
             $content = (string) file_get_contents($record);
             self::assertStringContainsString('- **Decision ID:** `' . $id . '`', $content, $name);
             self::assertStringContainsString('- **Status:** `ACTIVE`', $content, $name);
-            foreach (['## Context', '## Decision', '### Owner-Approved Source Text (Arabic Original)', '### English Translation', '### Owner Confirmation', '## Consequences', '## Boundaries & Non-Goals'] as $section) {
+            foreach (['## Context', '## Decision', '## Rationale', '### Owner-Approved Source Text (Arabic Original)', '### English Translation', '### Owner Confirmation', '## Consequences', '## Boundaries & Non-Goals'] as $section) {
                 self::assertStringContainsString($section, $content, $name . ' lacks ' . $section);
             }
             self::assertMatchesRegularExpression('/^\| ' . $id . ' \| .* \| ACTIVE \| /m', $index, $id . ' row');
+        }
+    }
+
+    public function testDecisionRecordsHaveNoPlaceholderOwnersAndDeclareNoConflictThatComposerLacks(): void
+    {
+        $composer = json_decode(self::read('composer.json'), true);
+        self::assertIsArray($composer);
+        $declaresConflict = isset($composer['conflict']);
+        $index = self::read(self::DECISIONS_ROOT . '/DECISIONS_INDEX.md');
+        self::assertStringNotContainsString('when created', $index);
+        self::assertStringContainsString('## Identifier Namespace', $index);
+
+        foreach (glob(self::absolute(self::DECISIONS_ROOT) . '/DEC-*.md') ?: [] as $record) {
+            $content = (string) file_get_contents($record);
+            self::assertStringNotContainsString('when created', $content, basename($record));
+            if (!$declaresConflict) {
+                self::assertDoesNotMatchRegularExpression('/`conflict` is declared/', $content, basename($record));
+            }
         }
     }
 

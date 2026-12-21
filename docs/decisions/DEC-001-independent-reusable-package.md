@@ -6,7 +6,7 @@
 - **Date:** `2026-12-17`
 - **Decision Authority / Deciders:** Owner
 - **Scope / Concern:** Package development authority / reusability
-- **Canonical Contract / Current Owner:** `docs/php-engineering-standards/STANDARDS_MANIFEST.md`; `composer.json` (when created)
+- **Canonical Contract / Current Owner:** `docs/php-engineering-standards/STANDARDS_MANIFEST.md`; `composer.json`
 - **Supersedes:** None
 - **Superseded By:** None
 
@@ -31,6 +31,12 @@ The library replaces earlier project-bound implementations of verification codes
 ### Owner Confirmation
 
 The Owner stated this in the working session of 2026-12-17 (design review of the library). It is recorded here from that message; no further wording is supplied.
+
+---
+
+## Rationale
+
+A library bound to one project would force every other consumer to re-solve the same recurring problems by hand, which the Owner rejected in the source text above. Building and verifying it standalone, under the external Standards only, keeps the package reusable and keeps Host code, configuration and data out of its contract.
 
 ---
 

@@ -2,13 +2,22 @@
 
 ## Discovery Status
 
-This index is the current discovery surface for durable engineering decisions of this package. Local Owner decisions `DEC-001` to `DEC-004` are recorded and indexed with status `ACTIVE`. The design decisions D1–D22 are recorded in `docs/design.md` (see `DEC-002`).
+This index is the current discovery surface for durable engineering decisions of this package. Local Owner decisions `DEC-001` to `DEC-005` are recorded and indexed with status `ACTIVE`. The design decisions D1–D22 are recorded in `docs/design.md` (see `DEC-002`).
+
+## Coverage of Decisions Not Recorded Individually
+
+`DEC-002` is the approval reference for the design decisions D1–D22, whose text lives in `docs/design.md`; `DEC-005` records the license under remediation decision D8. Per Decision Governance §2, a choice already represented by an existing canonical contract has no separate record: public surfaces and options (`ReadToken`, `VerificationReadCacheInterface::get`, `consumeReservationSeconds`, `readCacheTtlSeconds`, `CodeKindEnum`, `codeLength`, `issuanceLimits`) are owned by `VERIFICATION_PACKAGE_REFERENCE.md` and `docs/design.md`; the PHP matrix and dependency floors by `composer.json` and the CI workflow; and the persistence contract by `schema/`. A new Material Decision gets a new record.
+
+## Identifier Namespace
+
+`DEC-###` identifiers in this repository are **local** to it and are unrelated to any `DEC-###` of the central `php-engineering-standards` repository; a reference to a central decision names that repository explicitly. The pinned Standards text may carry the label `Mutable Candidate Version` for its own version history; that is an upstream matter reported upstream and not edited here.
 
 ## Decisions
 
 | Decision ID | Title | Status | Scope / Concern | Decision Record | Canonical Contract / Current Owner | Supersedes | Superseded By |
 |---|---|---|---|---|---|---|---|
-| DEC-001 | Independent Reusable Package Under the External Standards Only | ACTIVE | Package development authority / reusability | [DEC-001-independent-reusable-package.md](DEC-001-independent-reusable-package.md) | `docs/php-engineering-standards/STANDARDS_MANIFEST.md`; `composer.json` (when created) | None | None |
-| DEC-002 | Design Basis D1–D22 Approved for Building, Not for Publication | ACTIVE | Design baseline / build authorization | [DEC-002-design-basis-d1-d22.md](DEC-002-design-basis-d1-d22.md) | [`docs/design.md`](../design.md); [`docs/build-plan.md`](../build-plan.md) | None | None |
-| DEC-003 | Repository on Maatify-ltd, Package maatify/php-verification, Namespace Maatify\Verification | ACTIVE | Repository identity / namespace | [DEC-003-repository-org-and-namespace.md](DEC-003-repository-org-and-namespace.md) | `composer.json` (when created); [`docs/design.md`](../design.md) D5 | None | None |
+| DEC-001 | Independent Reusable Package Under the External Standards Only | ACTIVE | Package development authority / reusability | [DEC-001-independent-reusable-package.md](DEC-001-independent-reusable-package.md) | `docs/php-engineering-standards/STANDARDS_MANIFEST.md`; `composer.json` | None | None |
+| DEC-002 | Design Basis D1–D22 Approved for Building, Not for Publication | ACTIVE | Design baseline / build authorization | [DEC-002-design-basis-d1-d22.md](DEC-002-design-basis-d1-d22.md) | [`docs/design.md`](../design.md); [`docs/build-plan.md`](../build-plan.md) | None | None (amended by `DEC-004` for D17(8) only) |
+| DEC-003 | Repository on Maatify-ltd, Package maatify/php-verification, Namespace Maatify\Verification | ACTIVE | Repository identity / namespace | [DEC-003-repository-org-and-namespace.md](DEC-003-repository-org-and-namespace.md) | `composer.json` (`name`, `autoload`); [`docs/design.md`](../design.md) D5 | None | None |
 | DEC-004 | D17(8): Optional Redis Adapters Shipped In-Package (Dormant, `suggest` Only) | ACTIVE | Redis integration packaging | [DEC-004-redis-optional-layer-in-package.md](DEC-004-redis-optional-layer-in-package.md) | [`docs/design.md`](../design.md) §3.2; [`docs/build-plan.md`](../build-plan.md) P7C | None (amends packaging clause of D17 only) | None |
+| DEC-005 | Proprietary License, Free by Written Request, Same Wording as the Other Maatify Libraries | ACTIVE | Package license / README License section | [DEC-005-proprietary-license-free-on-request.md](DEC-005-proprietary-license-free-on-request.md) | [`LICENSE`](../../LICENSE); `composer.json` `license`; [`README.md`](../../README.md) | None | None |

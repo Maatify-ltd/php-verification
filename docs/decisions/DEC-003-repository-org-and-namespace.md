@@ -6,7 +6,7 @@
 - **Date:** `2026-12-17`
 - **Decision Authority / Deciders:** Owner
 - **Scope / Concern:** Repository identity / namespace
-- **Canonical Contract / Current Owner:** `composer.json` (when created); [`docs/design.md`](../design.md) D5
+- **Canonical Contract / Current Owner:** `composer.json` (`name`, `autoload`); [`docs/design.md`](../design.md) D5
 - **Supersedes:** None
 - **Superseded By:** None
 
@@ -14,7 +14,7 @@
 
 ## Context
 
-A new package replaces earlier verification code under the same vendor namespace and needed a fixed identity.
+The package needed a fixed identity: repository, Composer name and namespace.
 
 ---
 
@@ -34,10 +34,16 @@ D5 is an Owner-approved decision recorded in the design (approved as part of D1â
 
 ---
 
+## Rationale
+
+A fixed vendor, package name and namespace give the package a stable identity, and keep the repository, Composer name and namespace consistent for every consumer.
+
+---
+
 ## Consequences
 
 - The repository is `Maatify-ltd/php-verification` (public) and the Composer name is `maatify/php-verification`.
-- If a consumer holds an older package or module with the same namespace, both are never installed together; `conflict` is declared and the consumer swaps in one change (design D5).
+- The library is pre-release and has no earlier consumer or contract, so no older package is assumed and `composer.json` declares no `conflict` entry.
 
 ---
 
