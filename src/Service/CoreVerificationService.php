@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Service;
 
 use Maatify\Verification\Exception\VerificationInternalException;
+use Maatify\Verification\Exception\VerificationKeyUnavailableException;
 use Maatify\Verification\Exception\InvalidValueException;
 use DateTimeImmutable;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
@@ -78,7 +79,7 @@ use SensitiveParameter;
 use Throwable;
 
 /**
- * The core engine: the eleven operations of {@see VerificationServiceInterface}, in both consume modes.
+ * The core engine: the twelve operations of {@see VerificationServiceInterface}, in both consume modes.
  *
  * Every decision is made under the scope lock inside one transaction (design 3.7, 3.8): the scope row is
  * created if missing and locked first, then flow and code rows are read, so the lock order is fixed and
@@ -105,6 +106,9 @@ use Throwable;
 final class CoreVerificationService implements VerificationServiceInterface
 {
     private const int MAX_SCOPE_RETRIES = 3;
+
+    /** The one name both preparation commands carry in failures and logs, so neither says which of them ran. */
+    private const string PREPARATION = 'flow preparation';
 
     /** The longest reservation a consumer may configure, in seconds. */
     public const int MAX_RESERVATION_SECONDS = 3600;
@@ -191,23 +195,59 @@ final class CoreVerificationService implements VerificationServiceInterface
      */
     public function materialize(FlowId $flowId): IssuedCode
     {
+        return $this->prepare($flowId, true) ?? throw new VerificationInternalException('Unexpected materialize result.');
+    }
+
+    /**
+     * @see \Maatify\Verification\Service\VerificationServiceInterface::prepareWithoutCode()
+     *
+     * @throws ReservationSupersededException When a newer flow replaced it.
+     * @throws ReservationExpiredException When it expired, no longer exists, or was released before it was prepared.
+     * @throws FlowInvalidatedException When the consumer invalidated it.
+     * @throws FlowExhaustedException When it used all of its attempts.
+     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not ended in one of the states above.
+     * @throws VerificationKeyUnavailableException When no fingerprint key is available.
+     * @throws ActiveTransactionException Inside an open transaction.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock or a lock wait timeout); retryable, nothing is kept. Any other storage error propagates unchanged.
+     */
+    public function prepareWithoutCode(FlowId $flowId): void
+    {
+        $this->prepare($flowId, false);
+    }
+
+    /** The one preparation path of both commands; `null` when the flow was prepared without a code. */
+    private function prepare(FlowId $flowId, bool $withCode): ?IssuedCode
+    {
         $this->assertOwnership(TransactionOwnershipEnum::Library);
+
+        // The scope of a flow never changes, so it is read before the transaction. Read inside it, before the lock, it
+        // would open the transaction's snapshot too early: a preparation that committed while this one waited for
+        // the lock would then be missing from the plain read of the preparation row.
+        try {
+            $scopeId = $this->flows->find($flowId->value)?->scopeId;
+        } catch (Throwable $exception) {
+            throw $this->classified(self::PREPARATION, $exception);
+        }
+
+        if ($scopeId === null) {
+            throw new ReservationExpiredException('The flow no longer exists.');
+        }
 
         try {
             $result = $this->transact(
                 TransactionOwnershipEnum::Library,
-                'materialize',
-                fn(): IssuedCode|Throwable => $this->materializeUnderLock($flowId),
+                self::PREPARATION,
+                fn(): IssuedCode|Throwable|null => $this->prepareUnderLock($flowId, $scopeId, $withCode),
             );
         } finally {
-            $this->afterFlowWrite($flowId->value, 'materialize');
+            $this->afterFlowWrite($flowId->value, self::PREPARATION);
         }
 
         if ($result instanceof Throwable) {
             throw $result;
         }
 
-        return $result instanceof IssuedCode ? $result : throw new VerificationInternalException('Unexpected materialize result.');
+        return $result === null || $result instanceof IssuedCode ? $result : throw new VerificationInternalException('Unexpected preparation result.');
     }
 
     /**
@@ -913,15 +953,21 @@ final class CoreVerificationService implements VerificationServiceInterface
         return new StartedDTO(new FlowId($flowId), $expiresAt);
     }
 
-    private function materializeUnderLock(FlowId $flowId): IssuedCode|Throwable
+    /**
+     * Prepares an `open` flow once, with a code or without one, doing the same work in the same order for both: the
+     * same locks, checks, key requests and fingerprint, one inserted row and one update of the flow.
+     *
+     * Without a code the inserted row holds random bytes and the flow stays `open` with no `code_id`. That state is
+     * what refuses every input and any later issuance ({@see self::verifyUnderLock()} accepts a stored code only for
+     * an `active` flow); the random value only makes the comparison real work. "Already prepared" is therefore the
+     * existence of the row, and it is decided before the flow's time and attempts, so a repeat gets the same answer
+     * whichever command prepared the flow.
+     *
+     * @return IssuedCode|Throwable|null The issued code, the refusal to throw after the commit, or `null` when the flow was prepared without a code.
+     */
+    private function prepareUnderLock(FlowId $flowId, int $scopeId, bool $withCode): IssuedCode|Throwable|null
     {
-        $probe = $this->flows->find($flowId->value);
-
-        if ($probe === null) {
-            return new ReservationExpiredException('The flow no longer exists.');
-        }
-
-        $scope = $this->scopes->lockById($probe->scopeId);
+        $scope = $this->scopes->lockById($scopeId);
         $flow = $scope === null ? null : $this->lockUnlessReserved($flowId->value);
 
         if ($scope === null || $flow === null) {
@@ -929,15 +975,20 @@ final class CoreVerificationService implements VerificationServiceInterface
         }
 
         $now = $this->clock->now();
+        $prepared = $this->codes->findByFlow($flow->id) !== null;
 
         if ($flow->state !== FlowStateEnum::Open) {
             return $this->refusalForNonOpen($flow);
         }
 
+        if ($prepared) {
+            return self::alreadyPrepared();
+        }
+
         if ($flow->expiresAt <= $now) {
             $this->flows->end($flow->id, [FlowStateEnum::Open], FlowStateEnum::Expired, $now);
 
-            return new ReservationExpiredException('The flow expired before its code was issued.');
+            return new ReservationExpiredException('The flow expired before it was prepared.');
         }
 
         if ($flow->flowAttempts >= $flow->maxAttempts) {
@@ -954,7 +1005,14 @@ final class CoreVerificationService implements VerificationServiceInterface
         $raw = CodeGenerator::generate($policy->codeKind, $policy->codeLength);
         $fingerprint = $this->fingerprinter->fingerprint($actor, $purpose, $flow->id, $policy->codeKind, $keyVersion, $raw);
 
-        $codeId = $this->codes->insert($flow->id, $fingerprint, $policy->codeKind, $keyVersion, $now, $flow->expiresAt);
+        $unissued = random_bytes(CodeFingerprinter::LENGTH);
+        $codeId = $this->codes->insert($flow->id, $withCode ? $fingerprint : $unissued, $policy->codeKind, $keyVersion, $now, $flow->expiresAt);
+
+        if (!$withCode) {
+            $this->flows->keepOpen($flow->id);
+
+            return null;
+        }
 
         if (!$this->flows->activate($flow->id, $codeId)) {
             throw new VerificationInternalException('An open flow under the scope lock could not become active.');
@@ -974,8 +1032,14 @@ final class CoreVerificationService implements VerificationServiceInterface
             FlowStateEnum::Invalidated => new FlowInvalidatedException('The flow was invalidated.'),
             FlowStateEnum::Expired => new ReservationExpiredException('The flow expired.'),
             FlowStateEnum::Exhausted => new FlowExhaustedException('The flow used all of its attempts.'),
-            default => new FlowAlreadyMaterializedException('A code was already issued for this flow.'),
+            default => self::alreadyPrepared(),
         };
+    }
+
+    /** One refusal for a flow prepared by either command; it does not say which. */
+    private static function alreadyPrepared(): FlowAlreadyMaterializedException
+    {
+        return new FlowAlreadyMaterializedException('The flow was already prepared.');
     }
 
     private function verifyUnderLock(
@@ -1024,17 +1088,20 @@ final class CoreVerificationService implements VerificationServiceInterface
             return $this->chargeFailure($scope, $policy, $now, new VerificationAttemptsExhaustedException('No attempts remain.'));
         }
 
-        // The lookup runs for every live flow, so a flow without a code costs the same statement as one with a code
-        // (an `open` flow simply has no row); the stored code is used only for an `active` flow.
-        $found = $this->codes->findByFlow($flow->id);
-        $stored = $flow->state === FlowStateEnum::Active ? $found : null;
+        // A prepared flow has a stored row whether or not a code was issued for it, and both are compared under that
+        // row's own key version, so a rotation or a missing old key treats them alike. A flow that is not prepared
+        // yet has no row and pays for a comparison against nothing. Whatever the comparison says, only the stored
+        // code of an `active` flow is accepted.
+        $stored = $this->codes->findByFlow($flow->id);
 
         if ($stored === null) {
-            $matches = $this->compareAgainstNothing($actor, $purpose, $policy, $code);
+            $equal = $this->compareAgainstNothing($actor, $purpose, $policy, $code);
         } else {
             $candidate = $this->fingerprinter->fingerprint($actor, $purpose, $flow->id, $stored->kind, $stored->keyVersion, $code);
-            $matches = hash_equals($stored->fingerprint, $candidate);
+            $equal = hash_equals($stored->fingerprint, $candidate);
         }
+
+        $matches = $equal && $stored !== null && $flow->state === FlowStateEnum::Active;
 
         if ($matches && $mode === ConsumeModeEnum::TransactionalConsume) {
             return $this->reserve($scope, $flow, $now);
@@ -1178,15 +1245,17 @@ final class CoreVerificationService implements VerificationServiceInterface
      * `open` to `active`. A flow still `open` therefore never had a code issued, and only such a flow is ended
      * (the update is conditional on `open`): when the failed commit in fact went through, the flow is `active`
      * and stays untouched, an undelivered but committed issuance that the ladder, the floor and the throttle keep
-     * counting. Failing here leaves the flow `open` until it expires, equally counted (conservative).
+     * counting. An `open` flow that another caller prepared without a code meanwhile is not ended either: it is
+     * prepared, not unissued. Failing here leaves the flow `open` until it expires, equally counted (conservative).
      */
     private function releaseUnissued(FlowId $flowId): void
     {
         try {
-            $this->transact(TransactionOwnershipEnum::Library, 'issue', function () use ($flowId): bool {
-                $probe = $this->flows->find($flowId->value);
+            // Read before the transaction for the reason given in `prepare`: the row check below must see the latest commit.
+            $probe = $this->flows->find($flowId->value);
 
-                if ($probe === null || $this->scopes->lockById($probe->scopeId) === null) {
+            $this->transact(TransactionOwnershipEnum::Library, 'issue', function () use ($flowId, $probe): bool {
+                if ($probe === null || $this->scopes->lockById($probe->scopeId) === null || $this->codes->findByFlow($flowId->value) !== null) {
                     return false;
                 }
 

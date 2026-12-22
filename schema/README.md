@@ -29,7 +29,7 @@ One name per concept, used by the design, the code and the DDL. A column listed 
 | `active_slot` | `1` while the flow is live, `NULL` otherwise. |
 | `created_at`, `expires_at`, `ended_at` | Start, expiry (start plus the policy TTL) and the time a terminal state was reached. |
 | `flow_attempts`, `max_attempts` | Attempts used on this flow and the policy limit it was created with; 16-bit, so `VerificationPolicy` accepts `maxAttempts` from 1 to 65535. |
-| `code_id` | Link to the stored code once one is issued; `NULL` before issuance and for flows that never get a code. |
+| `code_id` | Link to the stored code once one is issued; `NULL` before issuance and for flows that never get a code, including one prepared without a code. |
 | `consume_token`, `consume_until`, `budget_mark` | Used only by `ConsumeModeEnum::TransactionalConsume`: the reservation proof, the end of the bounded reservation and the monotonic mark `failure_total` had when the flow was reserved. `NULL` for flows never reserved; a `consumed` flow keeps its `budget_mark` until the pending budget reset is applied, and is not purged before that. |
 
 ### `verification_codes` — the stored fingerprint, bound to one flow
@@ -37,8 +37,8 @@ One name per concept, used by the design, the code and the DDL. A column listed 
 | Column | Meaning |
 |---|---|
 | `id` | Code row identifier. |
-| `flow_id` | The flow the code belongs to; at most one code per flow. |
-| `fingerprint` | HMAC fingerprint of the code. The raw code is never stored. |
+| `flow_id` | The flow the row belongs to; at most one row per flow. The row of a flow prepared without a code is found only through this column. |
+| `fingerprint` | HMAC fingerprint of the code. The raw code is never stored. For a flow prepared without a code: random bytes that belong to no issued code; the flow stays `open` and never accepts one. |
 | `kind` | A `CodeKindEnum` backing value: `otp` or `token`. |
 | `key_version` | The key version the fingerprint was derived with; 16-bit, so a current key version outside 1 to 65535 is refused as a configuration fault before the code row is written (the flow may already have been started). |
 | `created_at`, `expires_at` | Issue time and expiry, which equals the flow's expiry. |
@@ -51,7 +51,7 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 
 | State | Live | Holds the slot | Terminal | Notes |
 |---|---|---|---|---|
-| `open` | yes | yes | no | Started, no code yet. |
+| `open` | yes | yes | no | Started, no code issued: not prepared yet, or prepared without a code (it then has a row in `verification_codes` and never becomes `active`). |
 | `active` | yes | yes | no | A code was issued. |
 | `consuming` | yes | yes | no | Reserved by `TransactionalConsume` only; counts toward the live-flow limit. |
 | `consumed` | no | no | yes | Successful verification. A pending budget reset keeps it from being purged. |
@@ -77,7 +77,7 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 | A terminal state carries an end time and a live one does not | `chk_maa_verification_ledger_ended` |
 | Attempts never exceed a limit of at least one | `chk_maa_verification_ledger_attempts` |
 | A flow expires after it starts | `chk_maa_verification_ledger_expiry` |
-| `open` has no code and `active` has one | `chk_maa_verification_ledger_code_link` |
+| `open` links no code and `active` links one | `chk_maa_verification_ledger_code_link` |
 | Reservation columns come as a pair, and `consuming` carries a token and a budget mark | `chk_maa_verification_ledger_reservation` |
 | A code is a 32-byte fingerprint of a known kind and key version, expiring after issue | `chk_maa_verification_codes_fingerprint`, `_kind`, `_key_version`, `_expiry` |
 | One code per flow, and one flow per code | `uq_maa_verification_codes_flow`, `uq_maa_verification_ledger_code` |

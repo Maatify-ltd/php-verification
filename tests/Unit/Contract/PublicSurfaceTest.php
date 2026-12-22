@@ -90,6 +90,7 @@ final class PublicSurfaceTest extends TestCase
                 . 'Maatify\Verification\Enum\IssueModeEnum::ReplaceActive): IssueOutcomeInterface',
             'latestFlow' => 'latestFlow(ActorKey $actor, VerificationPurpose $purpose): ?LatestFlowDTO',
             'materialize' => 'materialize(FlowId $flowId): IssuedCode',
+            'prepareWithoutCode' => 'prepareWithoutCode(FlowId $flowId): void',
             'releaseConsumption' => 'releaseConsumption(#[Sensitive] ConsumeReservation $reservation): bool',
             'releaseIssuance' => 'releaseIssuance(#[Sensitive] IssuedCode $issued, TransactionOwnershipEnum $ownership = '
                 . 'Maatify\Verification\Enum\TransactionOwnershipEnum::Library): bool',

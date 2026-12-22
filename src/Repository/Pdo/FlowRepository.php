@@ -128,6 +128,25 @@ final readonly class FlowRepository
     }
 
     /**
+     * The counterpart of {@see self::activate()} for a flow prepared without a code: the same conditional update by
+     * the same key, which leaves the flow `open` with no code link. It changes no value, so it reports nothing (the
+     * server counts changed rows); the caller holds the row's lock and has read it `open`.
+     */
+    public function keepOpen(int $flowId): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE `' . Tables::LEDGER . '` SET `state` = :to_state, `code_id` = :code_id '
+            . 'WHERE `id` = :id AND `state` = :from_state',
+        );
+        $statement->execute([
+            'to_state' => FlowStateEnum::Open->value,
+            'code_id' => null,
+            'id' => $flowId,
+            'from_state' => FlowStateEnum::Open->value,
+        ]);
+    }
+
+    /**
      * Ends a live, non-reserved flow: moves it from `open` or `active` to a terminal state, releasing the slot
      * and stamping the end time in one statement. Succeeds only if the flow is still in one of `$from`.
      *

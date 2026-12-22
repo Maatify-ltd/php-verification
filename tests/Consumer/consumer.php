@@ -122,6 +122,8 @@ use Maatify\Verification\Config\VerificationPolicy;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\ValueObject\IssuedCode;
 use Maatify\Verification\Exception\ActorTypeRequiredException;
+use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
+use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\ValueObject\ActorKey;
 use Maatify\Verification\Factory\ActorKeyFactory;
 use Maatify\Verification\ValueObject\ActorType;
@@ -145,7 +147,7 @@ foreach ([
         'contract type loads from the installed package through the production autoloader: ' . $reflection->getShortName(),
     );
 }
-check(count((new ReflectionClass(VerificationServiceInterface::class))->getMethods()) === 11, 'the service exposes the eleven operations');
+check(count((new ReflectionClass(VerificationServiceInterface::class))->getMethods()) === 12, 'the service exposes the twelve operations');
 
 // A consumer-supplied throttle and key provider implement the published interfaces.
 $throttle = new class implements ErasableIssuanceThrottleInterface {
@@ -337,6 +339,25 @@ try {
     check($exhausted !== null && !$exhausted->live && $exhausted->exhausted && $exhausted->flowAttemptsRemaining === 0, 'latestFlow reports the flow that used all of its attempts as exhausted');
     $service->eraseActor($spent);
     check($service->latestFlow($spent, $purpose) === null, 'after erasure no flow is on record');
+
+    $silent = new ActorKey(new ActorType('customer'), 'prepared-without-code');
+    $silentStart = $service->startFlow($silent, $purpose);
+    check($silentStart instanceof StartedDTO, 'a flow to prepare without a code is started');
+    $silentFlow = $silentStart instanceof StartedDTO ? $silentStart->flowId : throw new RuntimeException('No flow.');
+    $service->prepareWithoutCode($silentFlow);
+    try {
+        $service->materialize($silentFlow);
+        check(false, 'no code is issued after a preparation without one');
+    } catch (FlowAlreadyMaterializedException) {
+        check(true, 'no code is issued after a preparation without one');
+    }
+    try {
+        $service->verify($silent, $purpose, '000000', $silentFlow);
+        check(false, 'a flow prepared without a code refuses every input');
+    } catch (InvalidVerificationCodeException) {
+        check($service->inspect($silent, $purpose)->liveFlows[0]->flowAttemptsRemaining === 4, 'a flow prepared without a code refuses and charges like any other');
+    }
+    $service->eraseActor($silent);
 
     try {
         $service->verify($actor, $purpose, $rawCode);

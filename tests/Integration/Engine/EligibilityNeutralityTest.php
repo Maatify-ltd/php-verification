@@ -18,7 +18,8 @@ use Throwable;
 
 /**
  * The eligibility-neutrality gate of design D15 (gate G7). One engine serves a subject whose account exists (its code
- * is materialized) and a subject whose account does not (the flow stays `open`, no code ever exists). The consumer
+ * is materialized) and a subject whose account does not (the flow is prepared without a code, or in one run is never
+ * prepared; it stays `open` and no code ever exists). The consumer
  * sees the same thing for both: every result and refusal, every view, the validity and the attempts, the cooldown
  * ladder and floor, the two counters, the effect of a failed delivery, and, with the cache off, on and broken, the
  * same again. The transcript of each subject is recorded step by step in lockstep and compared as a whole, with
@@ -42,7 +43,7 @@ final class EligibilityNeutralityTest extends EngineTestCase
     /**
      * @return array{list<string>, list<string>}
      */
-    private function scenario(?\Maatify\Verification\Contract\VerificationReadCacheInterface $cache): array
+    private function scenario(?\Maatify\Verification\Contract\VerificationReadCacheInterface $cache, bool $prepareAbsent = true): array
     {
         $service = $this->build(cache: $cache);
         $exists = $this->actor(self::EXISTS);
@@ -69,15 +70,29 @@ final class EligibilityNeutralityTest extends EngineTestCase
             return $this->describeStart($outcome);
         });
 
-        // 2. The account exists for one subject only: its worker materializes the secret. The library never sees why.
+        // 2. The account exists for one subject only: its worker materializes the secret, and prepares the other flow
+        // without one. The library never sees why.
         $issued = $service->materialize($flows[(int) self::EXISTS] ?? throw new \LogicException('No flow.'));
         $secret = $issued->reveal();
 
-        $views = function (string $step) use ($each, $service, $purpose): void {
+        if ($prepareAbsent) {
+            $service->prepareWithoutCode($flows[(int) self::ABSENT] ?? throw new \LogicException('No flow.'));
+
+            // A worker that runs twice, with either command, gets one answer for both.
+            $again = static fn(callable $prepare): callable => static fn(ActorKey $a, string $who): mixed => $prepare($flows[(int) $who] ?? throw new \LogicException('No flow.'));
+            $each('materialize again', $again($service->materialize(...)));
+            $each('prepare without a code again', $again($service->prepareWithoutCode(...)));
+        }
+
+        $views = function (string $step) use ($each, $record, $service, $purpose): void {
             $each($step . ' inspect fresh', fn(ActorKey $a): string => $this->describeView($service->inspect($a, $purpose, ReadConsistencyEnum::Fresh)));
             $each($step . ' inspect cached', fn(ActorKey $a): string => $this->describeView($service->inspect($a, $purpose, ReadConsistencyEnum::Cached)));
             $each($step . ' latest flow', fn(ActorKey $a): string => $this->describeLatest($service->latestFlow($a, $purpose)));
-            $each($step . ' counters', fn(ActorKey $a, string $who): string => $this->counters($who));
+
+            // Read outside observe(): a helper that fails is a broken test, never a value the two subjects share.
+            foreach ([self::EXISTS, self::ABSENT] as $who) {
+                $record($step . ' counters', $who, $this->counters($who));
+            }
         };
 
         $views('after start');
@@ -122,6 +137,16 @@ final class EligibilityNeutralityTest extends EngineTestCase
 
         self::assertSame($exists, $absent);
         self::assertGreaterThan(30, count($exists), 'The scenario is not trivially short.');
+        $counters = array_filter($exists, static fn(string $line): bool => str_contains($line, ' counters => failures='));
+        self::assertGreaterThan(8, count($counters), 'The counters are really read and compared.');
+    }
+
+    /** What the library returns stays the same for a flow that was never prepared; only the preparation work differs. */
+    public function testAFlowThatWasNeverPreparedAlsoGivesTheSameTranscript(): void
+    {
+        [$exists, $absent] = $this->scenario(null, prepareAbsent: false);
+
+        self::assertSame($exists, $absent);
     }
 
     public function testTheSameHoldsWithTheCacheOnAndWithAnExceptionThrowingCache(): void
@@ -207,7 +232,7 @@ final class EligibilityNeutralityTest extends EngineTestCase
         return $at->format('U.u') === $this->t0->format('U.u') ? '0' : (string) round((float) $at->format('U.u') - (float) $this->t0->format('U.u'), 3);
     }
 
-    /** What the consumer-visible tables say about a subject, with ids, secrets and the code reference left out. */
+    /** What the consumer-visible tables say about a subject, with ids, secrets, the code reference and which live state it is left out. */
     private function counters(string $actorId): string
     {
         $scope = $this->rows('SELECT `id`, `failure_total`, `failure_base`, `failure_window_started_at` FROM `' . Tables::SCOPES . "` WHERE `actor_id` = '" . $actorId . "'");
@@ -220,16 +245,17 @@ final class EligibilityNeutralityTest extends EngineTestCase
 
             foreach ($flows as $flow) {
                 $ended = $this->strCol($flow, 'ended_at');
+                $state = (string) $this->strCol($flow, 'state');
                 $parts[] = sprintf(
                     '[%s slot=%s created=+%s expires=+%s ended=%s attempts=%d/%d mark=%s]',
-                    (string) $this->strCol($flow, 'state'),
-                    $this->strCol($flow, 'active_slot') === null ? 'no' : 'yes',
+                    in_array($state, ['open', 'active'], true) ? 'live' : $state,
+                    $flow['active_slot'] === null ? 'no' : 'yes',
                     $this->offset(new DateTimeImmutable((string) $this->strCol($flow, 'created_at'), new \DateTimeZone('UTC'))),
                     $this->offset(new DateTimeImmutable((string) $this->strCol($flow, 'expires_at'), new \DateTimeZone('UTC'))),
                     $ended === null ? 'none' : '+' . $this->offset(new DateTimeImmutable($ended, new \DateTimeZone('UTC'))),
                     $this->intCol($flow, 'flow_attempts'),
                     $this->intCol($flow, 'max_attempts'),
-                    $this->strCol($flow, 'budget_mark') ?? 'none',
+                    $flow['budget_mark'] === null ? 'none' : (string) $this->intCol($flow, 'budget_mark'),
                 );
             }
         }
