@@ -84,6 +84,10 @@ $leftAfter = static function (ActorKey $actor) use ($service, $purpose, $code): 
 $leftAfter($withoutAccount); // the attempt that has just succeeded for the other subject
 $left = $leftAfter($withAccount);
 exampleExpect($left !== null && $left === $leftAfter($withoutAccount), 'the used code is refused and both flows have the same attempts left');
+exampleExpect(
+    $service->inspect($withAccount, $purpose)->exhausted === $service->inspect($withoutAccount, $purpose)->exhausted,
+    'the success is charged to the guess budget like any attempt, so the budget does not tell either',
+);
 
 $service->eraseActor($withAccount);
 $service->eraseActor($withoutAccount);

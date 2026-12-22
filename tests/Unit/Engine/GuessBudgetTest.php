@@ -61,7 +61,7 @@ final class GuessBudgetTest extends TestCase
 
     public function testTheFirstFailureStartsTheWindowAndRebasesTheCounters(): void
     {
-        $after = GuessBudget::afterFailure($this->scope(6, 6, null), Policies::email(), $this->at('10:00:00'));
+        $after = GuessBudget::afterCharge($this->scope(6, 6, null), Policies::email(), $this->at('10:00:00'));
 
         self::assertSame(['total' => 7, 'base' => 6], ['total' => $after['total'], 'base' => $after['base']]);
         self::assertEquals($this->at('10:00:00'), $after['startedAt']);
@@ -69,7 +69,7 @@ final class GuessBudgetTest extends TestCase
 
     public function testAFailureInsideARunningWindowKeepsItsStartAndBase(): void
     {
-        $after = GuessBudget::afterFailure($this->scope(8, 6, '10:00:00'), Policies::email(), $this->at('10:20:00'));
+        $after = GuessBudget::afterCharge($this->scope(8, 6, '10:00:00'), Policies::email(), $this->at('10:20:00'));
 
         self::assertSame(9, $after['total']);
         self::assertSame(6, $after['base']);
@@ -78,7 +78,7 @@ final class GuessBudgetTest extends TestCase
 
     public function testAFailureAfterTheWindowEndedStartsANewOneFromTheCurrentTotal(): void
     {
-        $after = GuessBudget::afterFailure($this->scope(8, 3, '10:00:00'), Policies::email(), $this->at('12:00:00'));
+        $after = GuessBudget::afterCharge($this->scope(8, 3, '10:00:00'), Policies::email(), $this->at('12:00:00'));
 
         self::assertSame(9, $after['total']);
         self::assertSame(8, $after['base'], 'The old window\'s failures no longer count; the counters never decrease.');
@@ -88,7 +88,7 @@ final class GuessBudgetTest extends TestCase
     public function testTheCountersNeverDecreaseWhateverTheInput(): void
     {
         foreach ([[0, 0, null], [5, 5, '10:00:00'], [9, 2, '10:00:00'], [9, 2, '08:00:00']] as [$total, $base, $started]) {
-            $after = GuessBudget::afterFailure($this->scope($total, $base, $started), Policies::email(), $this->at('10:10:00'));
+            $after = GuessBudget::afterCharge($this->scope($total, $base, $started), Policies::email(), $this->at('10:10:00'));
 
             self::assertSame($total + 1, $after['total']);
             self::assertGreaterThanOrEqual($base, $after['base']);

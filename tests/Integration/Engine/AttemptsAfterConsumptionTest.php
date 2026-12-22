@@ -24,8 +24,10 @@ use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\RecordingKeys;
 use Maatify\Verification\Tests\Support\StaticKeys;
 use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ConsumeReservation;
 use Maatify\Verification\ValueObject\FlowId;
 use Maatify\Verification\ValueObject\IssuedCode;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Throwable;
 
@@ -260,7 +262,7 @@ final class AttemptsAfterConsumptionTest extends RaceTestCase
 
             self::assertSame([InvalidVerificationCodeException::class => 1, 'verified' => 1], $tally);
             self::assertSame(self::LIMIT - 2, $this->service->latestFlow($this->actor($id), $this->reset())?->flowAttemptsRemaining);
-            self::assertSame(1, $this->failures($id), 'Only the refused attempt is a failure.');
+            self::assertSame(2, $this->charged($id), 'Each of the two attempts is charged to the budget once.');
         }
     }
 
@@ -287,9 +289,10 @@ final class AttemptsAfterConsumptionTest extends RaceTestCase
         $this->sameReads('after using the replaced flow', self::LIMIT);
         self::assertSame(FlowStateEnum::Superseded, $this->stateOf($old[self::WITH]));
 
-        $this->service->materialize($this->flows[self::WITH]);
+        // A value that cannot be the new code: the generator may repeat the old digits for the new flow.
+        $wrong = $this->wrong($this->service->materialize($this->flows[self::WITH])->reveal());
         $this->service->prepareWithoutCode($this->flows[self::WITHOUT]);
-        $this->same(fn(ActorKey $a): mixed => $this->service->verify($a, $this->reset(), $code), 'the old secret on the new flow', InvalidVerificationCodeException::class);
+        $this->same(fn(ActorKey $a): mixed => $this->service->verify($a, $this->reset(), $wrong), 'a wrong code without a flow id', InvalidVerificationCodeException::class);
         $this->sameReads('the attempt belongs to the new flow', self::LIMIT - 1);
     }
 
@@ -358,59 +361,101 @@ final class AttemptsAfterConsumptionTest extends RaceTestCase
         $this->sameReads('after a wrong attempt', 3);
     }
 
-    /** A success is counted once on the flow and is no failure of the scope; the approved budget reset stays. */
-    public function testTheSuccessIsAnAttemptOfTheFlowAndNotAFailureOfTheScope(): void
+    /** A success is charged once to the flow and once to the scope's budget, and neither resets nor restarts it. */
+    public function testTheSuccessIsChargedOnceToTheFlowAndOnceToTheBudget(): void
     {
         $this->prepareBoth();
         $this->sameWrong('wrong');
         $this->sameWrong('wrong');
-        self::assertSame(2, $this->failures(self::WITH));
+        $window = $this->scopeRow(self::WITH, 'password_reset')['failure_window_started_at'];
+        $this->clock->advance('+10 seconds');
         $this->prove();
-        self::assertSame(0, $this->failures(self::WITH));
-        self::assertSame(2, $this->intCol($this->scopeRow(self::WITH, 'password_reset'), 'failure_total'), 'No failure was recorded.');
+        $this->sameBudget('after the success', 3);
+        self::assertSame($window, $this->scopeRow(self::WITH, 'password_reset')['failure_window_started_at'], 'The running window goes on.');
         self::assertSame(3, $this->intCol($this->flowRow($this->flows[self::WITH]), 'flow_attempts'));
         $this->sameWrong('wrong');
-        self::assertSame(1, $this->failures(self::WITH));
+        $this->sameBudget('after a wrong attempt', 4);
     }
 
-    /**
-     * The limit DEC-008 records: a success resets the scope's budget (D19, design 3.7) and a wrong attempt adds to
-     * it, so where the wrong attempt is the one that uses the budget up, the two subjects part until the window ends.
-     * The flow's own attempts still agree at that moment, and the refused side gets no further guess.
-     */
-    public function testAtTheEdgeOfTheBudgetTheApprovedResetIsStillVisible(): void
+    /** The success may take the last unit; from then on both are refused alike, until the window ends and not before. */
+    public function testTheLastUnitOfTheBudgetMaySucceedAndEndsItForBothAlike(): void
     {
         $this->service = $this->neutral(budget: self::LIMIT);
-        $this->oneFailureBeforeTheBudgetEnds();
+        $this->oneUnitBeforeTheBudgetEnds();
+        $this->clock->advance('+9 seconds');
         $this->prove();
+        $this->sameReads('the budget is used up', self::LIMIT - 2);
+        self::assertTrue($this->service->inspect($this->actor(self::WITH), $this->reset())->exhausted);
 
-        foreach ([[self::WITH, false], [self::WITHOUT, true]] as [$who, $exhausted]) {
-            self::assertSame(self::LIMIT - 2, $this->service->latestFlow($this->actor($who), $this->reset())?->flowAttemptsRemaining);
-            self::assertSame($exhausted, $this->service->inspect($this->actor($who), $this->reset())->exhausted);
-        }
+        // The window started with the first attempt, 70 seconds ago.
+        $this->sameWrong('refused', VerificationBudgetExhaustedException::class);
+        $this->sameWaits(3530);
+        $this->sameReads('a refused attempt is not charged', self::LIMIT - 2);
+        $this->sameBudget('a refused attempt is not charged', self::LIMIT);
 
-        $wrong = $this->wrong($this->issued->reveal());
-        $attempt = fn(ActorKey $a, FlowId $f): mixed => $this->service->verify($a, $this->reset(), $wrong, $f);
-        [$with, $without] = $this->both($attempt);
-        self::assertStringStartsWith(InvalidVerificationCodeException::class, $with);
-        self::assertStringStartsWith(VerificationBudgetExhaustedException::class, $without);
-        self::assertSame(self::LIMIT - 2, $this->service->latestFlow($this->actor(self::WITHOUT), $this->reset())?->flowAttemptsRemaining, 'A refused attempt is not charged.');
-
-        // A replacement inside the window starts for both, and the scope that is out of budget stays refused on it.
         $this->clock->advance('+61 seconds');
         $this->sameStart('replacement', IssueModeEnum::ReplaceActive, 'started');
-        [$with, $without] = $this->both($attempt);
-        self::assertStringStartsWith(InvalidVerificationCodeException::class, $with);
-        self::assertStringStartsWith(VerificationBudgetExhaustedException::class, $without);
+        $this->sameWrong('the replacement is refused too', VerificationBudgetExhaustedException::class);
+        $this->sameWaits(3469);
+        $this->sameReads('replacement', self::LIMIT);
 
-        $this->clock->advance('+3601 seconds');
+        $this->clock->advance('+3468 seconds');
+        $this->sameWaits(1);
+        $this->clock->advance('+1 second');
+        $this->sameReads('the window ended');
+        self::assertFalse($this->service->inspect($this->actor(self::WITH), $this->reset())->exhausted);
         $this->sameStart('the window ended', IssueModeEnum::ReplaceActive, 'started');
         $this->sameWrong('the window ended', InvalidVerificationCodeException::class);
         $this->sameReads('the window ended', self::LIMIT - 1);
+        $this->sameBudget('a new window', 1);
     }
 
-    /** Leaves both scopes one failure before the end of a budget of `LIMIT`, on a fresh flow with attempts left. */
-    private function oneFailureBeforeTheBudgetEnds(): void
+    public function testASuccessThatIsTheFirstAttemptStartsTheWindow(): void
+    {
+        $this->service = $this->neutral(budget: self::LIMIT);
+        $this->prepareBoth();
+        $this->prove();
+        $this->sameBudget('the window started', 1);
+        $this->clock->advance('+30 seconds');
+
+        for ($n = 1; $n < self::LIMIT; ++$n) {
+            $this->sameWrong('wrong ' . $n, InvalidVerificationCodeException::class);
+        }
+
+        $this->sameWaits(3570);
+        $this->sameReads('the budget is used up', 0);
+    }
+
+    /** One unit is left for two correct attempts at once: one succeeds, the other is refused without a charge. */
+    public function testTwoConcurrentCorrectAttemptsShareTheLastUnit(): void
+    {
+        $this->service = $this->neutral(budget: self::LIMIT);
+        $this->oneUnitBeforeTheBudgetEnds();
+        $job = ['op' => 'verify', 'actor' => self::WITH, 'purpose' => 'password_reset', 'clock' => $this->clock->now()->format('Y-m-d H:i:s'), 'code' => $this->issued->reveal(), 'flow' => $this->flows[self::WITH]->value];
+
+        self::assertSame([VerificationBudgetExhaustedException::class => 1, 'verified' => 1], $this->tally($this->race([$job, $job])));
+        self::assertSame(self::LIMIT, $this->charged(self::WITH));
+        self::assertSame(self::LIMIT - 2, $this->service->latestFlow($this->actor(self::WITH), $this->reset())?->flowAttemptsRemaining);
+    }
+
+    /** A key fault of the correct attempt charges nothing and uses nothing up: the code still proves the flow later. */
+    public function testAKeyFaultOfTheCorrectAttemptChargesNothing(): void
+    {
+        $this->prepareBoth();
+        $this->sameWrong('wrong');
+        $working = $this->service;
+        $this->service = $this->neutral(keys: new StaticKeys([2 => str_repeat('n', 32)], 2));
+        $code = $this->issued->reveal();
+        $this->same(fn(ActorKey $a, FlowId $f): mixed => $this->service->verify($a, $this->reset(), $code, $f), 'no key', VerificationKeyUnavailableException::class);
+        $this->sameReads('no key', self::LIMIT - 1);
+        $this->sameBudget('no key', 1);
+        $this->service = $working;
+        $this->prove();
+        $this->sameBudget('the key is back', 2);
+    }
+
+    /** Leaves both scopes one unit before the end of a budget of `LIMIT`, on a fresh flow with attempts left. */
+    private function oneUnitBeforeTheBudgetEnds(): void
     {
         $this->prepareBoth();
 
@@ -421,38 +466,93 @@ final class AttemptsAfterConsumptionTest extends RaceTestCase
         $this->clock->advance('+61 seconds');
         $this->prepareBoth();
         $this->sameWrong('second flow');
-        $this->sameReads('one failure left', self::LIMIT - 1);
+        $this->sameReads('one unit left', self::LIMIT - 1);
     }
 
-    /** Outside a neutral policy an immediate consumption still ends the flow and costs it nothing. */
-    public function testAnotherPolicyStillEndsTheFlowOnSuccess(): void
+    /** Outside a neutral policy an immediate consumption still ends the flow, costs it nothing and resets the budget. */
+    public function testAnotherPolicyStillEndsTheFlowAndResetsTheBudgetOnSuccess(): void
     {
         $issued = $this->issued();
+        $wrong = $this->wrong($issued->reveal());
+        $attempt = fn() => $this->service->verify($this->actor(), $this->email(), $wrong, $issued->flowId);
+        self::assertSame(InvalidVerificationCodeException::class, $this->thrown($attempt));
+        self::assertSame(1, $this->charged('42', 'email_verification'));
         $this->service->verify($this->actor(), $this->email(), $issued->reveal(), $issued->flowId);
         self::assertSame(FlowStateEnum::Consumed, $this->stateOf($issued->flowId));
-        self::assertSame(InvalidVerificationCodeException::class, $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), '000000', $issued->flowId)));
-        self::assertSame(0, $this->intCol($this->flowRow($issued->flowId), 'flow_attempts'));
+        self::assertSame(0, $this->charged('42', 'email_verification'));
+        self::assertNull($this->scopeRow()['failure_window_started_at']);
+        self::assertSame(InvalidVerificationCodeException::class, $this->thrown($attempt));
+        self::assertSame(1, $this->intCol($this->flowRow($issued->flowId), 'flow_attempts'), 'Neither the success nor what follows it costs the flow an attempt.');
         self::assertSame([], $this->service->inspect($this->actor(), $this->email())->liveFlows);
     }
 
-    /** A reservation keeps its own contract under a neutral policy too: it is not counted and ends the flow. */
-    public function testAReservationOfANeutralPolicyKeepsItsContract(): void
+    /** @return iterable<string, array{string}> */
+    public static function purposes(): iterable
     {
-        $this->prepareBoth();
-        $reservation = $this->service->verify($this->actor(self::WITH), $this->reset(), $this->issued->reveal(), null, ConsumeModeEnum::TransactionalConsume)->reservation;
-        self::assertNotNull($reservation);
-        self::assertSame(FlowStateEnum::Consuming, $this->stateOf($this->issued->flowId));
+        yield 'a neutral policy' => ['password_reset'];
+        yield 'another policy' => ['email_verification'];
+    }
+
+    /** A reservation keeps its contract under both: no charge, a release that restores, and a reset after the finalization. */
+    #[DataProvider('purposes')]
+    public function testAReservationKeepsItsContract(string $name): void
+    {
+        $purpose = new VerificationPurpose($name);
+        $actor = $this->actor();
+        $started = $this->service->startFlow($actor, $purpose);
+        self::assertInstanceOf(StartedDTO::class, $started);
+        $code = $this->service->materialize($started->flowId)->reveal();
+        $wrong = fn() => $this->service->verify($actor, $purpose, $this->wrong($code), $started->flowId);
+        $reserve = function () use ($actor, $purpose, $code): ConsumeReservation {
+            $reservation = $this->service->verify($actor, $purpose, $code, null, ConsumeModeEnum::TransactionalConsume)->reservation;
+            self::assertNotNull($reservation);
+
+            return $reservation;
+        };
+        $state = fn(): array => [$this->stateOf($started->flowId), $this->intCol($this->flowRow($started->flowId), 'flow_attempts'), $this->charged('42', $name)];
+        self::assertSame(InvalidVerificationCodeException::class, $this->thrown($wrong));
+
+        $reservation = $reserve();
+        self::assertSame([FlowStateEnum::Consuming, 1, 1], $state());
+        $this->pdo->beginTransaction();
+        $this->service->finalizeConsumption($reservation);
+        $this->pdo->rollBack();
+        self::assertTrue($this->service->releaseConsumption($reservation));
+        self::assertSame([FlowStateEnum::Active, 1, 1], $state());
+
+        $reservation = $reserve();
         $this->pdo->beginTransaction();
         $this->service->finalizeConsumption($reservation);
         $this->pdo->commit();
-        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($this->issued->flowId));
-        self::assertSame(0, $this->intCol($this->flowRow($this->issued->flowId), 'flow_attempts'));
+        self::assertSame([FlowStateEnum::Consumed, 1, 1], $state(), 'The reset is pending.');
+        self::assertSame(InvalidVerificationCodeException::class, $this->thrown($wrong));
+        self::assertSame([FlowStateEnum::Consumed, 1, 1], $state(), 'The reset was applied before the new failure was charged.');
+        self::assertSame(2, $this->intCol($this->scopeRow('42', $name), 'failure_total'));
     }
 
-    /** The failures counted in the scope's running window. */
-    private function failures(string $who): int
+    /** What both scopes have used of the budget in the running window, and when the window started. */
+    private function sameBudget(string $step, int $charged): void
     {
-        $row = $this->scopeRow($who, 'password_reset');
+        foreach ([self::WITH, self::WITHOUT] as $who) {
+            self::assertSame($charged, $this->charged($who), $step);
+        }
+
+        self::assertSame($this->scopeRow(self::WITHOUT, 'password_reset')['failure_window_started_at'], $this->scopeRow(self::WITH, 'password_reset')['failure_window_started_at'], $step);
+    }
+
+    /** Both are refused for the budget and told the same wait. */
+    private function sameWaits(int $seconds): void
+    {
+        [$with, $without] = $this->both(fn(ActorKey $a, FlowId $f): mixed => $this->service->verify($a, $this->reset(), 'no-code', $f));
+        self::assertSame($without, $with);
+        self::assertStringStartsWith(VerificationBudgetExhaustedException::class, $with);
+        self::assertStringEndsWith(' ' . $seconds, $with);
+    }
+
+    /** The units of the budget charged in the scope's running window. */
+    private function charged(string $who, string $purpose = 'password_reset'): int
+    {
+        $row = $this->scopeRow($who, $purpose);
 
         return $this->intCol($row, 'failure_total') - $this->intCol($row, 'failure_base');
     }

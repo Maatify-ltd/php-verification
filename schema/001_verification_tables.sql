@@ -24,6 +24,8 @@
 --     No row relates to a host table: `actor_id` is "Host-provided ID. No FK."
 --   * Deletion: rows are never deleted by the lifecycle. The periodic purge (`PurgeExpiredCodes`) removes
 --     terminal rows by primary key after the derived retention.
+--   * `failure_total`: under an eligibility-neutral policy the attempt that an immediate consumption proved is
+--     charged here too, so it counts attempts there and not failures only (see schema/README.md).
 --   * `active_slot`: 1 while a flow is live, NULL otherwise (this contract version allows
 --     one live flow per scope). Live states are open, active and consuming.
 

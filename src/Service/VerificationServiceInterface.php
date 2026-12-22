@@ -211,8 +211,9 @@ interface VerificationServiceInterface
      * Storage and configuration failures roll back and charge nothing.
      *
      * With `ImmediateConsume` (default) a correct code is consumed in the same transaction and the budget is
-     * reset. Under an eligibility-neutral policy that success ends the code and not the flow: it counts as one attempt
-     * of the flow (never as a failure of the budget), and the flow stays live, goes on counting attempts and ends by
+     * reset. Under an eligibility-neutral policy that success ends the code and not the flow: it is charged
+     * once to the flow and once to the budget, as any attempt is, without resetting the budget or restarting its
+     * window, and it may take the last unit of either. The flow stays live, goes on counting attempts and ends by
      * its limit, its expiry, a replacement or an invalidation, like a flow prepared without a code. The used code is
      * refused from then on like a wrong one, and no code can be issued for the flow again. `live` therefore says that
      * a flow still counts attempts, never that a code would be accepted. With `TransactionalConsume`, under any
