@@ -32,7 +32,7 @@ exampleStep('3. inspect for display');
 $view = $service->inspect($actor, $purpose);
 exampleExpect(count($view->liveFlows) === 1 && $view->liveFlows[0]->flowAttemptsRemaining === 3, 'one live flow with 3 attempts left');
 
-exampleStep('4. a wrong code is refused and charged');
+exampleStep('4. a wrong code is refused: the flow loses an attempt and the shared budget counts a failure');
 
 try {
     $service->verify($actor, $purpose, exampleWrong($code));

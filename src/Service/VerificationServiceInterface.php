@@ -45,11 +45,11 @@ use SensitiveParameter;
  *
  * A verification flow is the unit the library manages for one scope `(actor type, actor id, purpose)`: it
  * starts `open`, becomes `active` when a code is issued for it, and ends in one terminal state (see
- * {@see Enum\FlowStateEnum}). The code is only a means of proving the flow. At most one flow is live per scope in
+ * {@see \Maatify\Verification\Enum\FlowStateEnum}). The code is only a means of proving the flow. At most one flow is live per scope in
  * this contract version.
  *
  * Contract status: this interface fixes the shape and the documented semantics of the ten operations.
- * {@see Engine\CoreVerificationService} implements them; the status and the guarantees per operation are in
+ * {@see CoreVerificationService} implements them; the status and the guarantees per operation are in
  * `VERIFICATION_PACKAGE_REFERENCE.md`.
  *
  * Transactions: `issue`, `materialize` and `verify` always run in a transaction the library owns and refuse an
@@ -58,13 +58,17 @@ use SensitiveParameter;
  * the consumer's transaction, and `releaseConsumption`, `eraseActor` and the periodic purge only in the library's.
  *
  * Failure model: expected refusals of starting a flow are results ({@see StartOutcomeInterface}, {@see IssueOutcomeInterface});
- * every failure of verification or misuse is an exception from the {@see Exception\VerificationExceptionInterface}
- * family. A storage failure after which nothing is left half-done (a deadlock (the server rolls the whole transaction back) or, in a library-owned transaction, a lock wait timeout (the runner rolled it back)) throws a retryable
+ * a refused verification, and a misuse the library detects, is an exception from the
+ * {@see \Maatify\Verification\Exception\VerificationExceptionInterface} family. Not every failure is: only the
+ * failures the library classifies join that family, as described next. A storage failure after which nothing is left half-done (a deadlock (the server rolls the whole transaction back) or, in a library-owned transaction, a lock wait timeout (the runner rolled it back)) throws a retryable
  * {@see VerificationInfrastructureException} that keeps the original as its cause. A failure the library cannot
  * classify is not converted: a storage error of another kind (a lost connection whose commit outcome is unknown, a
  * missing table) reaches the caller as the original `PDOException`, and a programming error as the original `Error`.
- * An exception that a shared dependency owns (for example the transaction runner's) is not wrapped either. No
- * result or exception carries a raw code, a key or derived key material.
+ * An exception that a shared dependency owns (for example the transaction runner's) is not wrapped either.
+ *
+ * Secrets: the raw code is carried only by the {@see IssuedCode} that `materialize` returns and that `issue` returns
+ * inside its `IssuedDTO`, where `reveal()` reads it as often as it is called. No other result carries it, and no
+ * exception of the library carries a raw code, a key or derived key material.
  */
 interface VerificationServiceInterface
 {
@@ -124,12 +128,21 @@ interface VerificationServiceInterface
     public function materialize(FlowId $flowId): IssuedCode;
 
     /**
-     * Starts a flow and issues its code in one call: `startFlow` followed by `materialize`, outside any
-     * transaction of the consumer.
+     * Starts a flow and issues its code in one call: `startFlow` followed by `materialize`, two library-owned
+     * transactions, outside any transaction of the consumer. The start commits first and on its own, so a failure
+     * of the second stage never undoes it. Inside the cooldown window the started flow counts toward the floor in
+     * any state, and toward the ladder unless it ended `released` within the policy's allowance: the oldest
+     * `maxReleasesPerWindow` released flows of the window are not ladder steps, and any further one is.
      *
-     * If the second stage fails, the flow is marked `released` on a best-effort basis (no secret left the
-     * library); if that is impossible it stays `open` until it expires and still counts toward the ladder and the
-     * floor.
+     * If the second stage fails, what reached the database decides. When it was rolled back (a retryable
+     * `VerificationInfrastructureException`, or any failure before its commit) no code was stored and the flow is
+     * still `open`; the library then tries, on a best-effort basis, to end it `released`, and if that fails too it
+     * stays `open` until it expires. When the answer to its commit was lost (the original `PDOException` reaches
+     * the caller) the commit may have gone through: the flow is then `active` with its code row, an undelivered
+     * issuance that this cleanup does not release, because it ends only a flow still `open`; not being `released`,
+     * it counts toward both the ladder and the floor. A failure
+     * therefore does not prove that no code was issued, and a new `issue` is decided like any other (the cooldown,
+     * the throttle, the live flow and the mode); nothing is reissued automatically.
      *
      * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
      * @param VerificationPurpose $purpose The purpose that, with the actor, identifies the scope.
@@ -154,7 +167,10 @@ interface VerificationServiceInterface
      * The submitted code is compared in constant time to the stored fingerprint. Every genuine failure (wrong
      * code, no live flow, expired flow, flow that never had a code, attempts reached) is charged to the shared
      * guess budget before the exception is thrown, so a thrown failure never cancels its own count; the missing-
-     * code case performs a dummy comparison so it is charged and timed like a wrong code. A flow being consumed
+     * code case performs a dummy comparison so it is charged and timed like a wrong code. Only a wrong code for
+     * a live (`open` or `active`) flow also costs that flow an attempt; the other refusals cost the budget only.
+     * When the budget is already exhausted the call is refused before any comparison and charges nothing more.
+     * A flow being consumed
      * by another consumer is refused without waiting, charged to the budget like a wrong code, and yields the
      * neutral `InvalidVerificationCodeException`.
      * Storage and configuration failures roll back and charge nothing.

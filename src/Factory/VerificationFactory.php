@@ -38,11 +38,14 @@ final class VerificationFactory
      *                 throttle all use it.
      * @param IssuanceThrottleInterface|null $throttle `null` selects the built-in table-backed throttle on `$pdo`.
      * @param VerificationReadCacheInterface|null $cache The optional read cache.
-     * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3.
+     * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3; the persistence
+     *                                package's runner refuses any other value when it is built here.
      * @param int $consumeReservationSeconds 1 to {@see CoreVerificationService::MAX_RESERVATION_SECONDS}.
      * @param int $readCacheTtlSeconds 1 to {@see CoreVerificationService::MAX_READ_CACHE_TTL_SECONDS}; unused without a cache.
      *
      * @throws InvalidValueException When `$pdo` is not in exception error mode or a length is out of range.
+     * @throws \Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException When
+     *         `$maxDeadlockRetries` is outside 0 to 3; the persistence package's exception, passed on unwrapped.
      */
     public static function fromPdo(
         PDO $pdo,
@@ -86,9 +89,12 @@ final class VerificationFactory
      * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`.
      * @param int $batchSize Rows locked per batch, 1 to 1000.
      * @param int $maxBatches Batches per phase in one run, at least 1.
-     * @param int $maxDeadlockRetries Deadlock replays of a transaction, 0 to 3.
+     * @param int $maxDeadlockRetries Deadlock replays of a transaction, 0 to 3; the persistence package's runner
+     *                                refuses any other value when it is built here.
      *
      * @throws InvalidValueException When `$pdo` is not in exception error mode, or a size is out of range.
+     * @throws \Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException When
+     *         `$maxDeadlockRetries` is outside 0 to 3; the persistence package's exception, passed on unwrapped.
      */
     public static function purgeFromPdo(
         PDO $pdo,

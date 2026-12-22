@@ -212,7 +212,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::issue()
      *
-     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When a stage was rolled back and can be rerun (a deadlock, or a lock wait timeout; both stages are library-owned); retryable. A failed start keeps nothing; a failed second stage keeps the start, which committed first, and the still `open` flow is released on a best-effort basis. A lost commit answer is not classified: it propagates as the original PDOException, and the second stage may then have committed (the flow `active` with its code, not released). Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function issue(
         ActorKey $actor,
