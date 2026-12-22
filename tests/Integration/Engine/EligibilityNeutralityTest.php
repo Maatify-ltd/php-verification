@@ -9,6 +9,7 @@ use Maatify\Verification\Adapter\Memory\InMemoryReadCache;
 use Maatify\Verification\Enum\ReadConsistencyEnum;
 use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\DTO\FlowViewDTO;
+use Maatify\Verification\DTO\LatestFlowDTO;
 use Maatify\Verification\DTO\StartOutcomeInterface;
 use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\ValueObject\ActorKey;
@@ -75,6 +76,7 @@ final class EligibilityNeutralityTest extends EngineTestCase
         $views = function (string $step) use ($each, $service, $purpose): void {
             $each($step . ' inspect fresh', fn(ActorKey $a): string => $this->describeView($service->inspect($a, $purpose, ReadConsistencyEnum::Fresh)));
             $each($step . ' inspect cached', fn(ActorKey $a): string => $this->describeView($service->inspect($a, $purpose, ReadConsistencyEnum::Cached)));
+            $each($step . ' latest flow', fn(ActorKey $a): string => $this->describeLatest($service->latestFlow($a, $purpose)));
             $each($step . ' counters', fn(ActorKey $a, string $who): string => $this->counters($who));
         };
 
@@ -186,6 +188,18 @@ final class EligibilityNeutralityTest extends EngineTestCase
         );
 
         return implode(',', $flows) . ' exhausted=' . ($view->exhausted ? 'y' : 'n') . ' next=' . ($view->nextStartAllowedAt === null ? 'now' : '+' . $this->offset($view->nextStartAllowedAt));
+    }
+
+    private function describeLatest(?LatestFlowDTO $flow): string
+    {
+        return $flow === null ? 'none' : sprintf(
+            'latest(started=+%s,expires=+%s,attempts=%d,live=%s,exhausted=%s)',
+            $this->offset($flow->startedAt),
+            $this->offset($flow->expiresAt),
+            $flow->flowAttemptsRemaining,
+            $flow->live ? 'y' : 'n',
+            $flow->exhausted ? 'y' : 'n',
+        );
     }
 
     private function offset(DateTimeImmutable $at): string

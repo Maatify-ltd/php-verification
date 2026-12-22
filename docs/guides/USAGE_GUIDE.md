@@ -18,6 +18,7 @@ PHP `^8.4` with `ext-pdo` and `ext-pdo_mysql`; **MariaDB 11.4** (the only qualif
 |---|---|---|---|
 | Issue a code and verify it | `issue`, `verify` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
 | Show the user the state (attempts left, when they can retry) | `inspect` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
+| Know what became of the last flow after it ended (did its attempts run out?) | `latestFlow` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
 | Run a recovery flow that must not reveal whether an account exists | `startFlow`, `materialize`, `verify` with an eligibility-neutral policy | [2](#2-an-eligibility-neutral-recovery-flow) | [`02-eligibility-neutral-reset.php`](../../examples/02-eligibility-neutral-reset.php) |
 | Consume the code in the same transaction as your own change | `verify` with `TransactionalConsume`, `finalizeConsumption`, `releaseConsumption` | [3](#3-consume-in-your-own-transaction) | [`03-transactional-consume.php`](../../examples/03-transactional-consume.php) |
 | Speed up the read that renders the state | `inspect` with `ReadConsistencyEnum::Cached` and a cache | [4](#4-the-optional-read-cache) | [`04-read-cache.php`](../../examples/04-read-cache.php) |
@@ -36,13 +37,25 @@ $service = VerificationFactory::fromPdo(
 );
 ```
 
-The operations that start from an actor (`startFlow`, `issue`, `verify`, `inspect`, `invalidateAllFor`, `eraseActor`) take an explicit `ActorKey(ActorType, id)` (and a `VerificationPurpose`, except `eraseActor`, which has none, and `invalidateAllFor`, where it is optional); the others take what you were given earlier: a `FlowId`, an `IssuedCode` or a `ConsumeReservation`. A policy fixes the code kind and length, the lifetime, the attempts per flow, the shared guess budget, the cooldown ladder and the release allowance. A policy that would cancel a protection outright (an empty or descending ladder, a budget below the attempt limit, and the other structural refusals listed in the Reference) is refused when you build it; beyond that the strength of a valid policy, including how large a budget, release allowance or counting window is, is your choice and the library does not second-guess it. The constructor also accepts a throttle, a logger, a read cache, the reservation length and the cache lifetime; see the Reference.
+The operations that start from an actor (`startFlow`, `issue`, `verify`, `inspect`, `latestFlow`, `invalidateAllFor`, `eraseActor`) take an explicit `ActorKey(ActorType, id)` (and a `VerificationPurpose`, except `eraseActor`, which has none, and `invalidateAllFor`, where it is optional); the others take what you were given earlier: a `FlowId`, an `IssuedCode` or a `ConsumeReservation`. A policy fixes the code kind and length, the lifetime, the attempts per flow, the shared guess budget, the cooldown ladder and the release allowance. A policy that would cancel a protection outright (an empty or descending ladder, a budget below the attempt limit, and the other structural refusals listed in the Reference) is refused when you build it; beyond that the strength of a valid policy, including how large a budget, release allowance or counting window is, is your choice and the library does not second-guess it. The constructor also accepts a throttle, a logger, a read cache, the reservation length and the cache lifetime; see the Reference.
 
 ## 1. Issue and verify
 
 **Input** an actor and a purpose, then the code the user typed. **Public call** `issue()` then `verify()`. **Result** `issue` returns `IssuedDTO`, which carries the code (`reveal()` returns it, the same value on every call on that object; only `issue` and `materialize` ever return a code), or `CooldownActiveDTO` / `AlreadyActiveDTO` (results, not errors); `verify` returns `VerificationSuccessDTO`, and every failure is an exception: a wrong, used, unknown or reserved code is `InvalidVerificationCodeException`, then `VerificationCodeExpiredException`, `VerificationAttemptsExhaustedException`, `VerificationBudgetExhaustedException` and `VerificationRateLimitedException` carry `retryAfterSeconds` where it applies. A wrong code for a live flow (`open` or `active`) costs that flow an attempt and the shared budget one failure; a refusal without such a flow (no live flow, an expired flow, a flow whose attempts are used up, a flow reserved for consumption) costs the budget only; and once the budget is exhausted a verification is refused before any comparison, with nothing more charged. **Boundary** you deliver the code and act on the success; the library never logs the code or returns it in any other result, and a refusal never echoes what was typed.
 
 Catch the library's `VerificationExceptionInterface` for its refusals and the failures it classifies; each maps to an HTTP status through `maatify/exceptions`. It is not every exception: a storage error the library cannot classify reaches you as the original `PDOException`, a programming error as the original `Error`, and a dependency's own exception unwrapped (for example `InvalidTransactionConfigurationException` from `VerificationFactory::fromPdo()` or `purgeFromPdo()` when `maxDeadlockRetries` is outside 0 to 3). No exception, `VerificationInternalException` included, tells you by itself that a transaction rolled back: with `Consumer` ownership the library never rolls back your transaction, so you roll it back on any exception. `inspect()` is a read for display: live flows with their attempts left, whether the budget is exhausted, and when a new flow may start.
+
+`latestFlow()` is the read for a flow that may have ended. `inspect()` stops showing a flow when it ends, and its `exhausted` is the shared budget, so do not infer "attempts used up" from a missing flow: a consumed flow disappears too. `latestFlow()` returns the newest flow with its start, expiry and attempts left, `live`, and `exhausted`, which is true only when that flow used all of its own attempts:
+
+```php
+$flow = $service->latestFlow($actor, $purpose);
+
+if ($flow?->exhausted) {
+    // This flow ran out of attempts: offer a new code when inspect() allows one.
+}
+```
+
+It is always read from the database, so its `flowId` may be part of a protection key of yours; it is not a permission, and only `verify()` accepts a code. When a flow is neither live nor exhausted the result does not say why. `null` means no flow is on record: there never was one, or the purge or an erasure removed it. If you need the state of an ended flow for some time, keep the purge's retention at least that long.
 
 ## 2. An eligibility-neutral recovery flow
 

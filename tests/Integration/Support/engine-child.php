@@ -137,6 +137,24 @@ try {
                 default => ['result' => 'other'],
             };
         })(),
+        // Replaces the scope's flow `times` times, moving this process's clock past the cooldown before each start.
+        'replace_loop' => (static function () use ($pdo, $actor, $purpose, $payload): array {
+            $clock = MutableClock::at(field($payload, 'clock'));
+            $replacer = VerificationFactory::fromPdo(
+                $pdo,
+                new VerificationPolicyRegistry([Policies::email(limits: [3600 => 1000])]),
+                StaticKeys::single(),
+                $clock,
+            );
+            $count = 0;
+
+            for ($i = 0; $i < (int) field($payload, 'times'); ++$i) {
+                $clock->advance('+301 seconds');
+                $count += $replacer->startFlow($actor, $purpose) instanceof StartedDTO ? 1 : 0;
+            }
+
+            return ['result' => 'replaced', 'count' => $count];
+        })(),
         'materialize' => (static function () use ($service, $payload): array {
             $issued = $service->materialize(new FlowId((int) field($payload, 'flow')));
 

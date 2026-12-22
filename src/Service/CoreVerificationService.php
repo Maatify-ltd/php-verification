@@ -53,6 +53,7 @@ use Maatify\Verification\DTO\FlowViewDTO;
 use Maatify\Verification\DTO\IssuedDTO;
 use Maatify\Verification\ValueObject\IssuedCode;
 use Maatify\Verification\DTO\IssueOutcomeInterface;
+use Maatify\Verification\DTO\LatestFlowDTO;
 use Maatify\Verification\DTO\LiveFlowDTO;
 use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\DTO\StartOutcomeInterface;
@@ -77,7 +78,7 @@ use SensitiveParameter;
 use Throwable;
 
 /**
- * The core engine: the ten operations of {@see VerificationServiceInterface}, in both consume modes.
+ * The core engine: the eleven operations of {@see VerificationServiceInterface}, in both consume modes.
  *
  * Every decision is made under the scope lock inside one transaction (design 3.7, 3.8): the scope row is
  * created if missing and locked first, then flow and code rows are read, so the lock order is fixed and
@@ -336,9 +337,7 @@ final class CoreVerificationService implements VerificationServiceInterface
             $scope = $this->withPendingResetView($scope, $now);
 
             foreach ($this->flows->findLive($scope->id) as $flow) {
-                $reservationOver = $flow->state === FlowStateEnum::Consuming && $flow->consumeUntil !== null && $flow->consumeUntil <= $now;
-
-                if ($flow->expiresAt > $now && !$reservationOver) {
+                if (self::isLiveAt($flow, $now)) {
                     $live[] = new LiveFlowDTO(new FlowId($flow->id), $flow->expiresAt, max(0, $flow->maxAttempts - $flow->flowAttempts));
                     $cacheable = $cacheable && $flow->state !== FlowStateEnum::Consuming;
                 }
@@ -355,6 +354,42 @@ final class CoreVerificationService implements VerificationServiceInterface
         } catch (Throwable $exception) {
             throw $this->classified('inspect', $exception);
         }
+    }
+
+    /**
+     * @see \Maatify\Verification\Service\VerificationServiceInterface::latestFlow()
+     *
+     * @throws VerificationInfrastructureException When the read failed for a classified, retryable condition. Any other storage error propagates unchanged.
+     */
+    public function latestFlow(ActorKey $actor, VerificationPurpose $purpose): ?LatestFlowDTO
+    {
+        $this->policies->get($actor->type, $purpose);
+
+        try {
+            $now = $this->clock->now();
+            $flow = $this->flows->findLatest($actor, $purpose);
+
+            return $flow === null ? null : new LatestFlowDTO(
+                new FlowId($flow->id),
+                $flow->createdAt,
+                $flow->expiresAt,
+                max(0, $flow->maxAttempts - $flow->flowAttempts),
+                self::isLiveAt($flow, $now),
+            );
+        } catch (Throwable $exception) {
+            throw $this->classified('latestFlow', $exception);
+        }
+    }
+
+    /**
+     * Whether a read shows the flow as live at `$now`: its row is live, its time is not up, and a reservation it may
+     * hold has not run out (a row past its time stays live in storage until an operation under the scope lock ends it).
+     */
+    private static function isLiveAt(FlowRowDTO $flow, DateTimeImmutable $now): bool
+    {
+        $reservationOver = $flow->state === FlowStateEnum::Consuming && $flow->consumeUntil !== null && $flow->consumeUntil <= $now;
+
+        return $flow->state->isLive() && $flow->expiresAt > $now && !$reservationOver;
     }
 
     /**

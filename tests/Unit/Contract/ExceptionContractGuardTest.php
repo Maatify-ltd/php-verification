@@ -38,7 +38,7 @@ final class ExceptionContractGuardTest extends TestCase
         // the guarded logger call itself (`log()`, and the same in purge, the read-cache access and the handle): a logger
         // that throws must not fail the operation it reports on. `eraseActor` rethrows the original failure after
         // dropping the cached views of what was already erased.
-        'Service/CoreVerificationService.php' => 12,
+        'Service/CoreVerificationService.php' => 13,
         'Service/PurgeExpiredCodes.php' => 2,
         'Service/ReadCacheAccess.php' => 1,
         'Service/ReservationCacheHandle.php' => 2,

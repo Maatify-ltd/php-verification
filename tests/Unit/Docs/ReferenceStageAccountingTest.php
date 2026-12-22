@@ -33,7 +33,7 @@ final class ReferenceStageAccountingTest extends TestCase
             (new \ReflectionClass(\Maatify\Verification\Service\VerificationServiceInterface::class))->getMethods(),
         );
 
-        self::assertCount(10, $methods);
+        self::assertCount(11, $methods);
 
         foreach ($methods as $method) {
             self::assertMatchesRegularExpression('/^\| `' . $method . '\(/m', $reference, $method);

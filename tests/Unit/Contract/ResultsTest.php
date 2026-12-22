@@ -19,6 +19,7 @@ use Maatify\Verification\DTO\IssuedDTO;
 use Maatify\Verification\ValueObject\IssuedCode;
 use Maatify\Verification\DTO\InvalidationReportDTO;
 use Maatify\Verification\DTO\IssueOutcomeInterface;
+use Maatify\Verification\DTO\LatestFlowDTO;
 use Maatify\Verification\DTO\LiveFlowDTO;
 use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\DTO\StartOutcomeInterface;
@@ -180,6 +181,33 @@ final class ResultsTest extends TestCase
         self::assertTrue(self::refuses(static fn() => new FlowViewDTO(['a' => $flow], false, null)));
         self::assertSame([$flow], (new FlowViewDTO([$flow], false, null))->liveFlows);
         self::assertTrue(self::refuses(static fn() => new LiveFlowDTO(new FlowId(2), $now, -1)));
+    }
+
+    /** The shape is the guarantee: no state, no reason for the end and nothing about a code or a reservation. */
+    public function testLatestFlowIsEligibilityNeutralByShape(): void
+    {
+        $class = new ReflectionClass(LatestFlowDTO::class);
+
+        self::assertSame(
+            ['exhausted', 'flowId', 'startedAt', 'expiresAt', 'flowAttemptsRemaining', 'live'],
+            array_map(static fn(\ReflectionProperty $property): string => $property->getName(), $class->getProperties()),
+        );
+        self::assertSame(
+            ['__construct', 'jsonSerialize'],
+            array_map(static fn(\ReflectionMethod $method): string => $method->getName(), $class->getMethods()),
+        );
+        self::assertSame([], $class->getConstants());
+    }
+
+    public function testLatestFlowIsExhaustedOnlyWhenNoAttemptIsLeft(): void
+    {
+        $now = new DateTimeImmutable();
+        $make = static fn(int $remaining, bool $live): LatestFlowDTO => new LatestFlowDTO(new FlowId(2), $now, $now->modify('+600 seconds'), $remaining, $live);
+
+        self::assertTrue($make(0, false)->exhausted);
+        self::assertFalse($make(1, false)->exhausted, 'A flow that ended with attempts left did not run out of them.');
+        self::assertFalse($make(1, true)->exhausted);
+        self::assertTrue(self::refuses(static fn() => $make(-1, false)));
     }
 
     public function testInvalidationReport(): void

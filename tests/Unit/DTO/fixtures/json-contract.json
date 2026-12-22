@@ -12,6 +12,8 @@
     "FlowView": "{\"liveFlows\":[{\"flowId\":{\"value\":7},\"expiresAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"},\"flowAttemptsRemaining\":2}],\"exhausted\":false,\"nextStartAllowedAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"}}",
     "FlowViewEmpty": "{\"liveFlows\":[],\"exhausted\":true,\"nextStartAllowedAt\":null}",
     "LiveFlow": "{\"flowId\":{\"value\":7},\"expiresAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"},\"flowAttemptsRemaining\":2}",
+    "LatestFlow": "{\"flowId\":{\"value\":7},\"startedAt\":{\"date\":\"2026-06-01 10:00:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"},\"expiresAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"},\"flowAttemptsRemaining\":2,\"live\":true,\"exhausted\":false}",
+    "LatestFlowExhausted": "{\"flowId\":{\"value\":7},\"startedAt\":{\"date\":\"2026-06-01 10:00:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"},\"expiresAt\":{\"date\":\"2026-06-01 10:10:00.250000\",\"timezone_type\":3,\"timezone\":\"UTC\"},\"flowAttemptsRemaining\":0,\"live\":false,\"exhausted\":true}",
     "ErasureReport": "{\"database\":\"erased\",\"cache\":\"failed\",\"throttle\":\"not_applicable\"}",
     "InvalidationReport": "{\"flowsInvalidated\":3,\"cacheCleanupFailed\":true}",
     "PurgeReport": "{\"flowsExpired\":1,\"reservationsUnconfirmed\":2,\"flowsDeleted\":3,\"codesDeleted\":4,\"scopesDeleted\":5}"
