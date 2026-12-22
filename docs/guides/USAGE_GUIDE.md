@@ -72,7 +72,13 @@ A flow prepared without a code stays open until it ends like any other and refus
 - `FlowAlreadyMaterializedException` while the prepared flow is still live, and after its code was used or its issuance released;
 - `ReservationSupersededException`, `FlowInvalidatedException`, `FlowExhaustedException` or `ReservationExpiredException` once it was replaced, invalidated, ran out of attempts, or was recorded as expired or deleted.
 
-Each of these is final for that flow: end the job and send nothing. Catching only the first one would reschedule work that is over. Run the same call again only after a failure that is not about the flow: a retryable `VerificationInfrastructureException`, an unavailable key, or a storage error that leaves the commit unknown.
+Each of these is final for that flow: end this delivery of the job and send nothing. Catching only the first one would reschedule work that is over. Whether to start a new flow is a separate decision of yours, made by a new `startFlow` under the cooldown and the limits, not by repeating the job.
+
+Other failures are not about the flow, and what to do depends on the failure:
+
+- **Retryable** (`isRetryable()` is true): a `VerificationInfrastructureException` for a deadlock or a lock wait timeout, or a key that could not be supplied now. Nothing was kept, so the same call may run again.
+- **Not retryable**, such as `VerificationKeyUnavailableException::invalid()` for a key or version that is wrong as configured: running it again cannot help. Fix the configuration first.
+- **The answer to the commit was lost** (the storage error reaches you as it is). After `materialize`, treat the code as issued: do not repeat the call for that flow automatically. The code cannot be recovered, and if the commit went through a repeat gives you nothing to send; another code needs a new flow. After `prepareWithoutCode` there is no code to lose, so the same call may be repeated: it prepares the flow if that is still possible, or gives one of the refusals above.
 
 Skipping the second call still gives the same answers, but the library then does no preparation work for that subject, and a request that arrives meanwhile does not wait as it would for the other. Delivery takes time too: keep it out of what the requester can observe.
 
