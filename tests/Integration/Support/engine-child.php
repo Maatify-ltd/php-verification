@@ -9,7 +9,7 @@ namespace Maatify\Verification\Tests\Integration\Support;
 // waits for the file `go`; the parent writes `go` only after every child has signalled, so the operations start
 // together by handshake, never by a guessed delay.
 //
-//   php engine-child.php '<json>'   with { op, clock, actor, gate?, code?, flow?, fingerprint? }
+//   php engine-child.php '<json>'   with { op, clock, actor, gate?, pause?, code?, flow?, fingerprint? }
 
 use Maatify\Verification\Service\CoreVerificationService;
 use Maatify\Verification\Factory\VerificationFactory;
@@ -59,7 +59,7 @@ $pdo->exec('SET SESSION innodb_lock_wait_timeout = 20');
 $service = VerificationFactory::fromPdo(
     $pdo,
     new VerificationPolicyRegistry([Policies::email(), Policies::reset()]),
-    StaticKeys::single(),
+    isset($payload['pause']) ? new PausingKeys(StaticKeys::single(), field($payload, 'pause')) : StaticKeys::single(),
     MutableClock::at(field($payload, 'clock')),
 );
 
@@ -159,6 +159,11 @@ try {
             $issued = $service->materialize(new FlowId((int) field($payload, 'flow')));
 
             return ['result' => 'materialized', 'flow' => $issued->flowId->value, 'code' => $issued->reveal()];
+        })(),
+        'prepare_without_code' => (static function () use ($service, $payload): array {
+            $service->prepareWithoutCode(new FlowId((int) field($payload, 'flow')));
+
+            return ['result' => 'prepared', 'flow' => (int) field($payload, 'flow')];
         })(),
         'release' => [
             'result' => $service->releaseIssuance(new IssuedCode(

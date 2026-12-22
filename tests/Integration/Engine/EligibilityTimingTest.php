@@ -34,10 +34,11 @@ final class EligibilityTimingTest extends EngineTestCase
      * interval around the real call; the negative witnesses use it to inject a delay or a failure.
      *
      * @param (Closure(string, bool, Closure(): mixed): mixed)|null $around operation name, with-code cohort, the real call
+     * @param bool $prepareAbsent whether the flows without a code are prepared, or left as `startFlow` made them
      *
      * @return array{list<float>, list<float>, list<float>, list<float>} Microseconds: verify(exists), verify(absent), inspect(exists), inspect(absent).
      */
-    private function sample(?Closure $around = null): array
+    private function sample(?Closure $around = null, bool $prepareAbsent = true): array
     {
         $service = $this->build();
         /** @var array<int, array{FlowId, string}> $exists */
@@ -52,6 +53,11 @@ final class EligibilityTimingTest extends EngineTestCase
             self::assertInstanceOf(StartedDTO::class, $b);
             $issued = $service->materialize($a->flowId);
             $exists[$i] = [$a->flowId, $this->wrong($issued->reveal())];
+
+            if ($prepareAbsent) {
+                $service->prepareWithoutCode($b->flowId);
+            }
+
             $absent[$i] = $b->flowId;
         }
 
@@ -145,6 +151,76 @@ final class EligibilityTimingTest extends EngineTestCase
 
         self::assertSame([], self::violations('verify', $verifyExists, $verifyAbsent));
         self::assertSame([], self::violations('inspect', $inspectExists, $inspectAbsent));
+    }
+
+    /** The same comparison against flows that were never prepared, which stay supported. */
+    public function testTheLatencyDistributionsAgainstAFlowThatWasNeverPreparedAreIndistinguishable(): void
+    {
+        $this->sample(prepareAbsent: false);
+        $this->tearDown();
+        $this->setUp();
+        [$verifyExists, $verifyAbsent, $inspectExists, $inspectAbsent] = $this->sample(prepareAbsent: false);
+
+        self::assertSame([], self::violations('verify (not prepared)', $verifyExists, $verifyAbsent));
+        self::assertSame([], self::violations('inspect (not prepared)', $inspectExists, $inspectAbsent));
+    }
+
+    /**
+     * Times the preparation itself, `materialize` for one cohort and `$absent` for the other, over fresh interleaved
+     * subjects whose first position alternates. Nothing pauses and nobody competes, so this is the work and not a wait
+     * (the wait is proven in {@see PrepareWithoutCodeTest}).
+     *
+     * @param Closure(FlowId): void $absent
+     *
+     * @return array{list<float>, list<float>} Microseconds: with a code, without one.
+     */
+    private function samplePreparation(string $prefix, Closure $absent): array
+    {
+        $flows = [];
+
+        for ($i = 0; $i < self::SUBJECTS; ++$i) {
+            foreach (['a', 'b'] as $cohort) {
+                $started = $this->service->startFlow($this->actor($prefix . $cohort . $i), $this->reset());
+                self::assertInstanceOf(StartedDTO::class, $started);
+                $flows[$i][$cohort] = $started->flowId;
+            }
+        }
+
+        $times = ['a' => [], 'b' => []];
+
+        foreach ($flows as $i => $pair) {
+            foreach ($i % 2 === 0 ? ['a', 'b'] : ['b', 'a'] as $cohort) {
+                $start = hrtime(true);
+
+                if ($cohort === 'a') {
+                    $this->service->materialize($pair['a']);
+                } else {
+                    $absent($pair['b']);
+                }
+
+                $times[$cohort][] = (hrtime(true) - $start) / 1000;
+            }
+        }
+
+        return [$times['a'], $times['b']];
+    }
+
+    public function testTheLatencyDistributionsOfPreparingWithAndWithoutACodeAreIndistinguishable(): void
+    {
+        $this->samplePreparation('warm', $this->service->prepareWithoutCode(...));
+        [$with, $without] = $this->samplePreparation('real', $this->service->prepareWithoutCode(...));
+
+        self::assertSame(4 * self::SUBJECTS, $this->countRows(\Maatify\Verification\Repository\Pdo\Tables::CODES), 'Every timed call really prepared its flow.');
+        self::assertSame([], self::violations('prepare', $with, $without));
+    }
+
+    /** The control: the pattern that prepares only the subjects with a code is caught by the same comparison. */
+    public function testSkippingThePreparationOfOneCohortIsCaught(): void
+    {
+        $this->samplePreparation('warm', $this->service->prepareWithoutCode(...));
+        [$with, $without] = $this->samplePreparation('real', static function (FlowId $flow): void {});
+
+        self::assertNotSame([], self::violations('prepare (skipped without-code cohort)', $with, $without));
     }
 
     /** F11-R1-02 witness: a real delay inside the inspect path of one cohort is caught by the comparison. */
@@ -247,16 +323,20 @@ final class EligibilityTimingTest extends EngineTestCase
         $b = $service->startFlow($this->actor('without'), $this->reset());
         self::assertInstanceOf(StartedDTO::class, $a);
         self::assertInstanceOf(StartedDTO::class, $b);
+        $c = $service->startFlow($this->actor('prepared'), $this->reset());
+        self::assertInstanceOf(StartedDTO::class, $c);
         $wrong = $this->wrong($service->materialize($a->flowId)->reveal());
+        $service->prepareWithoutCode($c->flowId);
 
         $counts = [];
 
-        foreach (['with' => $a->flowId, 'without' => $b->flowId] as $who => $flow) {
+        foreach (['with' => $a->flowId, 'without' => $b->flowId, 'prepared' => $c->flowId] as $who => $flow) {
             $before = $counting->statements;
             $this->thrown(fn() => $service->verify($this->actor($who), $this->reset(), $wrong, $flow));
             $counts[$who] = $counting->statements - $before;
         }
 
+        self::assertSame($counts['with'], $counts['prepared'], 'The two paths must cost the same statements: ' . json_encode($counts));
         self::assertSame($counts['with'], $counts['without'], 'The two paths must cost the same statements: ' . json_encode($counts));
     }
 

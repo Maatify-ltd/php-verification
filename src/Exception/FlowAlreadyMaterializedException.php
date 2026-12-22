@@ -9,7 +9,8 @@ use Maatify\Exceptions\Enum\ErrorCodeEnum;
 use Maatify\Exceptions\Exception\Conflict\ConflictMaatifyException;
 
 /**
- * A code was already issued for the flow. Re-running materialize never issues a second secret.
+ * The flow was already prepared, with a code or without one; the exception does not say which. A flow is prepared
+ * once, so repeating a preparation never issues a second secret, nor a first one after a preparation without a code.
  */
 final class FlowAlreadyMaterializedException extends ConflictMaatifyException implements VerificationExceptionInterface
 {

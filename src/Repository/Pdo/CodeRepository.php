@@ -25,8 +25,8 @@ final readonly class CodeRepository
     }
 
     /**
-     * Stores the fingerprint of the code issued for a flow and returns the code row id. A second code for the
-     * same flow raises the original duplicate-key `PDOException`.
+     * Stores the preparation row of a flow and returns its id: the fingerprint of the issued code, or for a flow
+     * prepared without a code a random value that belongs to no issued code. A second row for the same flow raises the original duplicate-key `PDOException`.
      */
     public function insert(
         int $flowId,

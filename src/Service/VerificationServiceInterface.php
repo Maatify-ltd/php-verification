@@ -49,7 +49,7 @@ use SensitiveParameter;
  * {@see \Maatify\Verification\Enum\FlowStateEnum}). The code is only a means of proving the flow. At most one flow is live per scope in
  * this contract version.
  *
- * Contract status: this interface fixes the shape and the documented semantics of the eleven operations.
+ * Contract status: this interface fixes the shape and the documented semantics of the twelve operations.
  * {@see CoreVerificationService} implements them; the status and the guarantees per operation are in
  * `VERIFICATION_PACKAGE_REFERENCE.md`.
  *
@@ -111,7 +111,8 @@ interface VerificationServiceInterface
      * Under the scope lock it checks that the flow is still `open` (not superseded, invalidated, expired or
      * exhausted), moves it to `active`, stores only the code's fingerprint and returns the raw code to this
      * caller alone. A late worker therefore never issues for a flow a newer flow replaced. Running it again for
-     * the same flow never produces a second secret.
+     * the same flow never produces a second secret, and a flow prepared by {@see self::prepareWithoutCode()} never
+     * gets a code.
      *
      * If the outcome of the commit is unknown, the issuance is treated as having happened, the raw code is not
      * returned and the storage error reaches the caller as it is; the consumer starts a new flow.
@@ -122,11 +123,40 @@ interface VerificationServiceInterface
      * @throws ReservationExpiredException When it expired, no longer exists, or was released before a code was issued.
      * @throws FlowInvalidatedException When the consumer invalidated it.
      * @throws FlowExhaustedException When it used all of its attempts.
-     * @throws FlowAlreadyMaterializedException When a code was already issued for it.
+     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one.
      * @throws VerificationKeyUnavailableException When no fingerprint key is available.
      * @throws ActiveTransactionException Inside an open transaction.
      */
     public function materialize(FlowId $flowId): IssuedCode;
+
+    /**
+     * Prepares an `open` flow without issuing a code: the other second stage, in a library-owned transaction.
+     *
+     * It is for a consumer that must do comparable library work for a flow it will not send a code for. The caller
+     * chooses the command; the library is not told why and stores no reason. The flow stays `open` until it ends
+     * like any other, is reported by `inspect` and `latestFlow` like any other, and never accepts a code: `verify`
+     * refuses every input with the ordinary refusals and charges, whatever the comparison says, and no code can be
+     * issued for it afterwards.
+     *
+     * It does the work of `materialize` (the same lock, checks, key requests, number of statements and refusals) and
+     * a flow is prepared once: after either command both refuse it, without saying which one prepared it. This is
+     * comparable work, not a promise about the response time of a request; everything the consumer does around the
+     * call, delivery included, stays the consumer's to keep neutral.
+     *
+     * If the outcome of the commit is unknown the storage error reaches the caller as it is; a repeated call then
+     * either prepares the flow or is refused because it is already prepared.
+     *
+     * @param FlowId $flowId The flow returned by `startFlow`.
+     *
+     * @throws ReservationSupersededException When a newer flow replaced it.
+     * @throws ReservationExpiredException When it expired, no longer exists, or was released before it was prepared.
+     * @throws FlowInvalidatedException When the consumer invalidated it.
+     * @throws FlowExhaustedException When it used all of its attempts.
+     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one.
+     * @throws VerificationKeyUnavailableException When no fingerprint key is available.
+     * @throws ActiveTransactionException Inside an open transaction.
+     */
+    public function prepareWithoutCode(FlowId $flowId): void;
 
     /**
      * Starts a flow and issues its code in one call: `startFlow` followed by `materialize`, two library-owned
@@ -169,7 +199,7 @@ interface VerificationServiceInterface
      * code, no live flow, expired flow, flow that never had a code, attempts reached) is charged to the shared
      * guess budget before the exception is thrown, so a thrown failure never cancels its own count; the missing-
      * code case performs a dummy comparison so it is charged and timed like a wrong code. Only a wrong code for
-     * a live (`open` or `active`) flow also costs that flow an attempt; the other refusals cost the budget only.
+     * a live (`open` or `active`) flow also costs that flow an attempt, prepared without a code or not; the other refusals cost the budget only.
      * When the budget is already exhausted the call is refused before any comparison and charges nothing more.
      * A flow being consumed
      * by another consumer is refused without waiting, charged to the budget like a wrong code, and yields the

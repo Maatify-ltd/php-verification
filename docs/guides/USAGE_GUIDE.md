@@ -19,7 +19,7 @@ PHP `^8.4` with `ext-pdo` and `ext-pdo_mysql`; **MariaDB 11.4** (the only qualif
 | Issue a code and verify it | `issue`, `verify` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
 | Show the user the state (attempts left, when they can retry) | `inspect` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
 | Read the attempts remaining on the newest flow after it ended (did they run out?) | `latestFlow` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
-| Run a recovery flow that must not reveal whether an account exists | `startFlow`, `materialize`, `verify` with an eligibility-neutral policy | [2](#2-an-eligibility-neutral-recovery-flow) | [`02-eligibility-neutral-reset.php`](../../examples/02-eligibility-neutral-reset.php) |
+| Run a recovery flow that must not reveal whether an account exists | `startFlow`, `materialize` or `prepareWithoutCode`, `verify` with an eligibility-neutral policy | [2](#2-an-eligibility-neutral-recovery-flow) | [`02-eligibility-neutral-reset.php`](../../examples/02-eligibility-neutral-reset.php) |
 | Consume the code in the same transaction as your own change | `verify` with `TransactionalConsume`, `finalizeConsumption`, `releaseConsumption` | [3](#3-consume-in-your-own-transaction) | [`03-transactional-consume.php`](../../examples/03-transactional-consume.php) |
 | Speed up the read that renders the state | `inspect` with `ReadConsistencyEnum::Cached` and a cache | [4](#4-the-optional-read-cache) | [`04-read-cache.php`](../../examples/04-read-cache.php) |
 | Cancel everything for an actor, or erase an actor | `invalidateAllFor`, `eraseActor` | [5](#5-invalidate-erase-and-purge) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) (erase) |
@@ -59,7 +59,15 @@ It is always read from the database, so its `flowId` may be part of a protection
 
 ## 2. An eligibility-neutral recovery flow
 
-**Input** a subject you derived (for example an HMAC of the email) used as the actor id, and a policy built with `eligibilityNeutral: true` and `maxReleasesPerWindow: 0`. **Public call** `startFlow()` for every request; call `materialize($flowId)` only when an account exists. **Result** the subject with an account and the subject without one get the same results from the library in the outcomes the qualification tests exercise: the same flow, views, attempts, cooldown and refusals (internally a code row exists only for the flow you materialized, and nothing the library returns reports it). **Boundary** you decide whether an account exists and whether to materialize and send; `releaseIssuance` is refused for this policy, so a failed delivery changes nothing the library reports. Keep your own responses and timing neutral too: that part is yours.
+**Input** a subject you derived (for example an HMAC of the email) used as the actor id, and a policy built with `eligibilityNeutral: true` and `maxReleasesPerWindow: 0`. **Public call** `startFlow()` for every request; then, in the same place for both, `materialize($flowId)` when an account exists and `prepareWithoutCode($flowId)` when it does not. **Result** the subject with an account and the subject without one get the same results from the library in the outcomes the qualification tests exercise: the same flow, views, attempts, cooldown and refusals (which of the two prepared a flow is visible only to someone who reads the tables; nothing the library returns reports it). **Boundary** you decide whether an account exists, which command to call and whether to send; `releaseIssuance` is refused for this policy, so a failed delivery changes nothing the library reports. Keep your own responses and timing neutral too: that part is yours.
+
+```php
+$account === null
+    ? $service->prepareWithoutCode($flowId)
+    : $deliver($service->materialize($flowId));
+```
+
+A flow prepared without a code stays open until it ends like any other and refuses every input, and no code can be issued for it later. A flow is prepared once: a worker that runs again gets `FlowAlreadyMaterializedException` after either command, so treat it as "already done" and send nothing. Skipping the second call still gives the same answers, but the library then does no preparation work for that subject, and a request that arrives meanwhile does not wait as it would for the other. Delivery takes time too: keep it out of what the requester can observe.
 
 ## 3. Consume in your own transaction
 

@@ -40,6 +40,7 @@ final class OwnershipTest extends EngineTestCase
         $operations = [
             'startFlow' => fn() => $this->service->startFlow($this->actor(), $this->email()),
             'materialize' => fn() => $this->service->materialize($flow),
+            'prepareWithoutCode' => fn() => $this->service->prepareWithoutCode($flow),
             'issue' => fn() => $this->service->issue($this->actor(), $this->email()),
             'verify' => fn() => $this->service->verify($this->actor('7'), $this->email(), $issued->reveal()),
             'releaseIssuance' => fn() => $this->service->releaseIssuance($issued),
@@ -101,12 +102,12 @@ final class OwnershipTest extends EngineTestCase
     }
 
     /**
-     * Test (4): `issue`, `materialize` and `verify` take no ownership parameter at all, so they cannot join a
+     * Test (4): `issue`, `materialize`, `prepareWithoutCode` and `verify` take no ownership parameter at all, so they cannot join a
      * consumer's transaction; the refusal is the same exception and the state is untouched.
      */
     public function testIssueMaterializeAndVerifyHaveNoConsumerOwnedForm(): void
     {
-        foreach (['issue', 'materialize', 'verify'] as $name) {
+        foreach (['issue', 'materialize', 'prepareWithoutCode', 'verify'] as $name) {
             $method = new \ReflectionMethod($this->service, $name);
 
             foreach ($method->getParameters() as $parameter) {

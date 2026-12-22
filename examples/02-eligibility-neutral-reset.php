@@ -5,10 +5,11 @@ declare(strict_types=1);
 // Example 2: a recovery flow that must not reveal whether an account exists (eligibility-neutral policy).
 //
 //   Input        a subject (for example an HMAC of the email) as the actor id
-//   Public call  startFlow(), materialize() only when an account exists, verify(), inspect()
+//   Public call  startFlow(), materialize() when an account exists or prepareWithoutCode() when not, verify(), inspect()
 //   Result       the same library answers for a subject with and without an account (for the outcomes shown here)
-//   Boundary     the library never learns whether the account exists; you decide whether to call materialize()
+//   Boundary     the library never learns whether the account exists; you decide which of the two commands to call
 
+use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\ValueObject\VerificationPurpose;
@@ -25,8 +26,26 @@ $a = $service->startFlow($withAccount, $purpose);
 $b = $service->startFlow($withoutAccount, $purpose);
 exampleExpect($a instanceof StartedDTO && $b instanceof StartedDTO, 'both are Started');
 
-exampleStep('2. only the subject with an account gets a code (your worker calls materialize)');
+exampleStep('2. your worker prepares both flows: with a code for the account, without one for the other');
 $code = $a instanceof StartedDTO ? $service->materialize($a->flowId)->reveal() : '';
+
+if ($b instanceof StartedDTO) {
+    $service->prepareWithoutCode($b->flowId);
+}
+
+$repeated = 0;
+
+foreach ([$a, $b] as $flow) {
+    try {
+        if ($flow instanceof StartedDTO) {
+            $service->prepareWithoutCode($flow->flowId);
+        }
+    } catch (FlowAlreadyMaterializedException) {
+        ++$repeated;
+    }
+}
+
+exampleExpect($repeated === 2, 'a worker that runs again gets the same answer for both');
 
 exampleStep('3. the views are the same shape');
 $va = $service->inspect($withAccount, $purpose);
