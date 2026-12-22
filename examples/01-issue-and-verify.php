@@ -52,7 +52,7 @@ try {
     exampleExpect(true, 'the same code cannot be used twice');
 }
 
-exampleStep('6. the flow has ended: latestFlow still says how, inspect no longer shows it');
+exampleStep('6. latestFlow still shows attempts remaining after the flow ends; inspect shows no live flow');
 $latest = $service->latestFlow($actor, $purpose);
 exampleExpect($service->inspect($actor, $purpose)->liveFlows === [], 'no live flow is left to inspect');
 exampleExpect($latest !== null && !$latest->live && $latest->flowAttemptsRemaining === 2 && !$latest->exhausted, 'it ended with 2 attempts left, so it did not run out of them');

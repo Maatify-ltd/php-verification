@@ -18,7 +18,7 @@ PHP `^8.4` with `ext-pdo` and `ext-pdo_mysql`; **MariaDB 11.4** (the only qualif
 |---|---|---|---|
 | Issue a code and verify it | `issue`, `verify` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
 | Show the user the state (attempts left, when they can retry) | `inspect` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
-| Know what became of the last flow after it ended (did its attempts run out?) | `latestFlow` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
+| Read the attempts remaining on the newest flow after it ended (did they run out?) | `latestFlow` | [1](#1-issue-and-verify) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php) |
 | Run a recovery flow that must not reveal whether an account exists | `startFlow`, `materialize`, `verify` with an eligibility-neutral policy | [2](#2-an-eligibility-neutral-recovery-flow) | [`02-eligibility-neutral-reset.php`](../../examples/02-eligibility-neutral-reset.php) |
 | Consume the code in the same transaction as your own change | `verify` with `TransactionalConsume`, `finalizeConsumption`, `releaseConsumption` | [3](#3-consume-in-your-own-transaction) | [`03-transactional-consume.php`](../../examples/03-transactional-consume.php) |
 | Speed up the read that renders the state | `inspect` with `ReadConsistencyEnum::Cached` and a cache | [4](#4-the-optional-read-cache) | [`04-read-cache.php`](../../examples/04-read-cache.php) |
