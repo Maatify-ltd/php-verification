@@ -58,13 +58,17 @@ use SensitiveParameter;
  * the consumer's transaction, and `releaseConsumption`, `eraseActor` and the periodic purge only in the library's.
  *
  * Failure model: expected refusals of starting a flow are results ({@see StartOutcomeInterface}, {@see IssueOutcomeInterface});
- * every failure of verification or misuse is an exception from the {@see \Maatify\Verification\Exception\VerificationExceptionInterface}
- * family. A storage failure after which nothing is left half-done (a deadlock (the server rolls the whole transaction back) or, in a library-owned transaction, a lock wait timeout (the runner rolled it back)) throws a retryable
+ * a refused verification, and a misuse the library detects, is an exception from the
+ * {@see \Maatify\Verification\Exception\VerificationExceptionInterface} family. Not every failure is: only the
+ * failures the library classifies join that family, as described next. A storage failure after which nothing is left half-done (a deadlock (the server rolls the whole transaction back) or, in a library-owned transaction, a lock wait timeout (the runner rolled it back)) throws a retryable
  * {@see VerificationInfrastructureException} that keeps the original as its cause. A failure the library cannot
  * classify is not converted: a storage error of another kind (a lost connection whose commit outcome is unknown, a
  * missing table) reaches the caller as the original `PDOException`, and a programming error as the original `Error`.
- * An exception that a shared dependency owns (for example the transaction runner's) is not wrapped either. No
- * result or exception carries a raw code, a key or derived key material.
+ * An exception that a shared dependency owns (for example the transaction runner's) is not wrapped either.
+ *
+ * Secrets: the raw code is carried only by the {@see IssuedCode} that `materialize` returns and that `issue` returns
+ * inside its `IssuedDTO`, where `reveal()` reads it as often as it is called. No other result carries it, and no
+ * exception of the library carries a raw code, a key or derived key material.
  */
 interface VerificationServiceInterface
 {
@@ -126,14 +130,17 @@ interface VerificationServiceInterface
     /**
      * Starts a flow and issues its code in one call: `startFlow` followed by `materialize`, two library-owned
      * transactions, outside any transaction of the consumer. The start commits first and on its own, so a failure
-     * of the second stage never undoes it: the started flow counts toward the ladder and the floor.
+     * of the second stage never undoes it. Inside the cooldown window the started flow counts toward the floor in
+     * any state, and toward the ladder unless it ended `released` within the policy's allowance: the oldest
+     * `maxReleasesPerWindow` released flows of the window are not ladder steps, and any further one is.
      *
      * If the second stage fails, what reached the database decides. When it was rolled back (a retryable
      * `VerificationInfrastructureException`, or any failure before its commit) no code was stored and the flow is
      * still `open`; the library then tries, on a best-effort basis, to end it `released`, and if that fails too it
      * stays `open` until it expires. When the answer to its commit was lost (the original `PDOException` reaches
      * the caller) the commit may have gone through: the flow is then `active` with its code row, an undelivered
-     * issuance that is not released and keeps counting, because only a flow still `open` is released. A failure
+     * issuance that this cleanup does not release, because it ends only a flow still `open`; not being `released`,
+     * it counts toward both the ladder and the floor. A failure
      * therefore does not prove that no code was issued, and a new `issue` is decided like any other (the cooldown,
      * the throttle, the live flow and the mode); nothing is reissued automatically.
      *

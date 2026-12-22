@@ -61,7 +61,7 @@ $service = VerificationFactory::fromPdo($pdo, new VerificationPolicyRegistry([$p
 $outcome = $service->issue($actor, $purpose);   // IssuedDTO, CooldownActiveDTO or AlreadyActiveDTO
 
 if ($outcome instanceof IssuedDTO) {
-    // deliver $outcome->code->reveal() yourself: no later call returns the code
+    // deliver $outcome->code->reveal() yourself; reveal() returns the same code on every call on this object
 } elseif ($outcome instanceof CooldownActiveDTO) {
     // too soon: retry after $outcome->retryAfterSeconds
 } else {
