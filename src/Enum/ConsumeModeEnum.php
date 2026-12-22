@@ -9,7 +9,10 @@ namespace Maatify\Verification\Enum;
  */
 enum ConsumeModeEnum: string
 {
-    /** The code is consumed finally inside `verify`. This is the default. */
+    /**
+     * The code is consumed finally inside `verify`. This is the default. Under an eligibility-neutral policy the
+     * flow outlives its code and goes on counting attempts (see `VerificationServiceInterface::verify`).
+     */
     case ImmediateConsume = 'immediate_consume';
 
     /**

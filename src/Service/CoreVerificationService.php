@@ -1108,6 +1108,10 @@ final class CoreVerificationService implements VerificationServiceInterface
         }
 
         if ($matches) {
+            if ($policy->eligibilityNeutral) {
+                return $this->proveNeutrally($scope, $policy, $flow, $now);
+            }
+
             if (!$this->flows->end($flow->id, [FlowStateEnum::Active], FlowStateEnum::Consumed, $now)) {
                 throw new VerificationInternalException('An active flow under the scope lock could not be consumed.');
             }
@@ -1124,6 +1128,27 @@ final class CoreVerificationService implements VerificationServiceInterface
         }
 
         return $this->chargeFailure($scope, $policy, $now, new InvalidVerificationCodeException('The code is not valid.'));
+    }
+
+    /**
+     * The success of an immediate consumption under an eligibility-neutral policy (DEC-008). It ends the secret, not
+     * the flow: the flow goes on counting attempts like one prepared without a code, and like that one it never
+     * accepts a code again. The attempt is charged to the flow and to the scope's budget exactly as a wrong one is,
+     * without a reset, so what another session sees next does not depend on the outcome.
+     */
+    private function proveNeutrally(ScopeRowDTO $scope, VerificationPolicy $policy, FlowRowDTO $flow, DateTimeImmutable $now): VerificationSuccessDTO
+    {
+        if (!$this->flows->spendCode($flow->id)) {
+            throw new VerificationInternalException('An active flow under the scope lock could not be consumed.');
+        }
+
+        if ($flow->flowAttempts + 1 >= $flow->maxAttempts) {
+            $this->flows->end($flow->id, [FlowStateEnum::Open], FlowStateEnum::Exhausted, $now);
+        }
+
+        $this->chargeBudget($scope, $policy, $now);
+
+        return new VerificationSuccessDTO(new FlowId($flow->id));
     }
 
     /**
@@ -1185,10 +1210,16 @@ final class CoreVerificationService implements VerificationServiceInterface
      */
     private function chargeFailure(ScopeRowDTO $scope, VerificationPolicy $policy, DateTimeImmutable $now, Throwable $refusal): Throwable
     {
-        $after = GuessBudget::afterFailure($scope, $policy, $now);
-        $this->scopes->writeBudget($scope->id, $after['total'], $after['base'], $after['startedAt']);
+        $this->chargeBudget($scope, $policy, $now);
 
         return $refusal;
+    }
+
+    /** Charges one attempt to the scope's guess budget; it starts the window when none is running. */
+    private function chargeBudget(ScopeRowDTO $scope, VerificationPolicy $policy, DateTimeImmutable $now): void
+    {
+        $after = GuessBudget::afterCharge($scope, $policy, $now);
+        $this->scopes->writeBudget($scope->id, $after['total'], $after['base'], $after['startedAt']);
     }
 
     private function releaseUnderLock(#[SensitiveParameter] IssuedCode $issued): bool|Throwable

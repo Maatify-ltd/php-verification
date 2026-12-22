@@ -64,7 +64,8 @@ final readonly class VerificationPolicy
      * @param int $ttlSeconds Flow lifetime, 1 to {@see self::MAX_TTL_SECONDS}; measured from the flow start.
      * @param int $maxAttempts Attempts allowed on one flow, 1 to 65535 (the range of the flow's stored attempt columns).
      * @param int $verificationFailureBudget Failures allowed per scope across flows in one window; at least
-     *                                       `$maxAttempts`.
+     *                                       `$maxAttempts`. On an eligibility-neutral policy it is a budget of
+     *                                       attempts: an immediate consumption also takes one unit and resets nothing.
      * @param int $failureBudgetWindowSeconds Fixed budget window, 1 to {@see self::MAX_FAILURE_WINDOW_SECONDS}.
      * @param array<mixed> $resendCooldownSchedule Non-empty, non-decreasing positive waits before the next flow, one per
      *                                          ladder step; the last value repeats and is at most
@@ -72,7 +73,8 @@ final readonly class VerificationPolicy
      * @param int $resendCooldownWindowSeconds Window the ladder is counted over; at least the last step.
      * @param int $maxReleasesPerWindow Releases that may be excluded from the ladder per window; 0 or more.
      * @param bool $eligibilityNeutral Whether the purpose must not reveal whether an account exists; it forbids
-     *                                 releases and requires `$maxReleasesPerWindow` to be 0.
+     *                                 releases and requires `$maxReleasesPerWindow` to be 0, and an immediate
+     *                                 consumption uses up the code but leaves the flow and the budget counting.
      * @param int $maxLiveFlows Live flows allowed per scope. Only 1 is supported in this contract version.
      * @param array<mixed> $issuanceLimits Windows of the built-in throttle, window seconds => allowed issuances,
      *                                        all positive and non-empty. To disable the built-in throttle a consumer

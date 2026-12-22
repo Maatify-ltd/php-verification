@@ -2,7 +2,7 @@
 
 ## Discovery Status
 
-This index is the current discovery surface for durable engineering decisions of this package. Local Owner decisions `DEC-001` to `DEC-007` are recorded and indexed with status `ACTIVE`. The design decisions D1–D22 are recorded in `docs/design.md` (see `DEC-002`).
+This index is the current discovery surface for durable engineering decisions of this package. Local Owner decisions `DEC-001` to `DEC-008` are recorded and indexed with status `ACTIVE`. The design decisions D1–D22 are recorded in `docs/design.md` (see `DEC-002`).
 
 ## Coverage of Decisions Not Recorded Individually
 
@@ -23,3 +23,4 @@ This index is the current discovery surface for durable engineering decisions of
 | DEC-005 | Proprietary License, Free by Written Request, Same Wording as the Other Maatify Libraries | ACTIVE | Package license / README License section | [DEC-005-proprietary-license-free-on-request.md](DEC-005-proprietary-license-free-on-request.md) | [`LICENSE`](../../LICENSE); `composer.json` `license`; [`README.md`](../../README.md) | None | None |
 | DEC-006 | Independent Read of the Newest Flow of a Scope | ACTIVE | Public contract / state reads | [DEC-006-latest-flow-read.md](DEC-006-latest-flow-read.md) | [`VERIFICATION_PACKAGE_REFERENCE.md`](../../VERIFICATION_PACKAGE_REFERENCE.md); [`docs/design.md`](../design.md) §3.2, §3.10 | None | None |
 | DEC-007 | Preparing a Flow Without a Code | ACTIVE | Public contract / eligibility neutrality | [DEC-007-prepare-without-code.md](DEC-007-prepare-without-code.md) | [`VERIFICATION_PACKAGE_REFERENCE.md`](../../VERIFICATION_PACKAGE_REFERENCE.md); [`docs/design.md`](../design.md) §3.2, §3.7, §3.11 | None | None |
+| DEC-008 | Attempts Go On After a Neutral Success | ACTIVE | Public contract / eligibility neutrality / guess budget | [DEC-008-attempts-after-neutral-success.md](DEC-008-attempts-after-neutral-success.md) | [`VERIFICATION_PACKAGE_REFERENCE.md`](../../VERIFICATION_PACKAGE_REFERENCE.md); [`docs/design.md`](../design.md) §3.2, §3.7, §3.11 | None (amends the budget reset of design §3.7 for a neutral immediate consumption only) | None |
