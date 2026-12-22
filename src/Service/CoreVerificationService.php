@@ -205,7 +205,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      * @throws ReservationExpiredException When it expired, no longer exists, or was released before it was prepared.
      * @throws FlowInvalidatedException When the consumer invalidated it.
      * @throws FlowExhaustedException When it used all of its attempts.
-     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one.
+     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not ended in one of the states above.
      * @throws VerificationKeyUnavailableException When no fingerprint key is available.
      * @throws ActiveTransactionException Inside an open transaction.
      * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock or a lock wait timeout); retryable, nothing is kept. Any other storage error propagates unchanged.

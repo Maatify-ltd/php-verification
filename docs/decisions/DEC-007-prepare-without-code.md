@@ -53,7 +53,7 @@ The refusal comes from the flow's state. A flow prepared without a code stays `o
 ## Consequences
 
 - `prepareWithoutCode(FlowId): void` is the twelfth operation; an implementation of `VerificationServiceInterface` of your own must add it.
-- A flow is prepared once by either command; a repeat of either is refused with `FlowAlreadyMaterializedException`, which does not say which one ran.
+- A flow is prepared at most once by either command. A repeat of either is refused with `FlowAlreadyMaterializedException`, which does not say which one ran, while the prepared flow is live or after its code was used or its issuance released; once the flow was replaced, invalidated, exhausted, recorded as expired or deleted, the exception of that state comes first.
 - Both commands take the same lock, ask for the same keys and send the same number of statements; a refused `verify` compares under the key version stored at preparation for both, so a rotation or an unavailable old key treats them alike.
 - `materialize`, `startFlow`, the attempts, the budget, the cooldown, the read cache and the schema keep their contracts. A flow that is not prepared yet is still supported.
 - The two commands do not write the same bytes: one changes the flow's row and the other updates it to the values it has. The difference was measured inside the tolerance of the D15 gate on one machine; it is not proven to be zero.

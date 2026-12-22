@@ -123,7 +123,7 @@ interface VerificationServiceInterface
      * @throws ReservationExpiredException When it expired, no longer exists, or was released before a code was issued.
      * @throws FlowInvalidatedException When the consumer invalidated it.
      * @throws FlowExhaustedException When it used all of its attempts.
-     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one.
+     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not ended in one of the states above.
      * @throws VerificationKeyUnavailableException When no fingerprint key is available.
      * @throws ActiveTransactionException Inside an open transaction.
      */
@@ -138,13 +138,17 @@ interface VerificationServiceInterface
      * refuses every input with the ordinary refusals and charges, whatever the comparison says, and no code can be
      * issued for it afterwards.
      *
-     * It does the work of `materialize` (the same lock, checks, key requests, number of statements and refusals) and
-     * a flow is prepared once: after either command both refuse it, without saying which one prepared it. This is
-     * comparable work, not a promise about the response time of a request; everything the consumer does around the
-     * call, delivery included, stays the consumer's to keep neutral.
+     * It does the work of `materialize` (the same lock, checks, key requests, number of statements and refusals), and
+     * a flow is prepared at most once, by either command. While the prepared flow is live, and after its code was
+     * used or its issuance released, both commands refuse it with {@see FlowAlreadyMaterializedException}, without
+     * saying which one prepared it. Once it was replaced, invalidated, exhausted, recorded as expired or deleted,
+     * the exception of that state comes instead. An earlier code is never returned again.
+     *
+     * This is comparable work, not a promise about the response time of a request; everything the consumer does
+     * around the call, delivery included, stays the consumer's to keep neutral.
      *
      * If the outcome of the commit is unknown the storage error reaches the caller as it is; a repeated call then
-     * either prepares the flow or is refused because it is already prepared.
+     * prepares the flow if that is still possible, or is refused by the same rules.
      *
      * @param FlowId $flowId The flow returned by `startFlow`.
      *
@@ -152,7 +156,7 @@ interface VerificationServiceInterface
      * @throws ReservationExpiredException When it expired, no longer exists, or was released before it was prepared.
      * @throws FlowInvalidatedException When the consumer invalidated it.
      * @throws FlowExhaustedException When it used all of its attempts.
-     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one.
+     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not ended in one of the states above.
      * @throws VerificationKeyUnavailableException When no fingerprint key is available.
      * @throws ActiveTransactionException Inside an open transaction.
      */

@@ -147,6 +147,11 @@ final class PrepareWithoutCodeTest extends RaceTestCase
 
         self::assertSame(FlowStateEnum::Exhausted, $this->stateOf($flow));
         self::assertTrue($this->service->latestFlow($this->actor(), $this->email())?->exhausted);
+
+        // The flow is still prepared, but its state now answers a repeat of either command.
+        self::assertSame(1, $this->countRows(Tables::CODES));
+        self::assertSame(FlowExhaustedException::class, $this->thrown(fn() => $this->service->materialize($flow)));
+        self::assertSame(FlowExhaustedException::class, $this->thrown(fn() => $this->service->prepareWithoutCode($flow)));
     }
 
     /** Every order of the two commands on one flow: the second is refused, with the same answer, and changes nothing. */

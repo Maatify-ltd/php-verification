@@ -67,7 +67,14 @@ $account === null
     : $deliver($service->materialize($flowId));
 ```
 
-A flow prepared without a code stays open until it ends like any other and refuses every input, and no code can be issued for it later. A flow is prepared once: a worker that runs again gets `FlowAlreadyMaterializedException` after either command, so treat it as "already done" and send nothing. Skipping the second call still gives the same answers, but the library then does no preparation work for that subject, and a request that arrives meanwhile does not wait as it would for the other. Delivery takes time too: keep it out of what the requester can observe.
+A flow prepared without a code stays open until it ends like any other and refuses every input, and no code can be issued for it later. A flow is prepared once, and an earlier code is never returned again. What a worker that runs again gets depends on the flow by then, not on which command prepared it:
+
+- `FlowAlreadyMaterializedException` while the prepared flow is still live, and after its code was used or its issuance released;
+- `ReservationSupersededException`, `FlowInvalidatedException`, `FlowExhaustedException` or `ReservationExpiredException` once it was replaced, invalidated, ran out of attempts, or was recorded as expired or deleted.
+
+Each of these is final for that flow: end the job and send nothing. Catching only the first one would reschedule work that is over. Run the same call again only after a failure that is not about the flow: a retryable `VerificationInfrastructureException`, an unavailable key, or a storage error that leaves the commit unknown.
+
+Skipping the second call still gives the same answers, but the library then does no preparation work for that subject, and a request that arrives meanwhile does not wait as it would for the other. Delivery takes time too: keep it out of what the requester can observe.
 
 ## 3. Consume in your own transaction
 
