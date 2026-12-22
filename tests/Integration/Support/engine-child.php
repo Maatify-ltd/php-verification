@@ -9,7 +9,7 @@ namespace Maatify\Verification\Tests\Integration\Support;
 // waits for the file `go`; the parent writes `go` only after every child has signalled, so the operations start
 // together by handshake, never by a guessed delay.
 //
-//   php engine-child.php '<json>'   with { op, clock, actor, gate?, pause?, code?, flow?, fingerprint? }
+//   php engine-child.php '<json>'   with { op, clock, actor, gate?, pause?, purpose?, code?, flow?, fingerprint? }
 
 use Maatify\Verification\Service\CoreVerificationService;
 use Maatify\Verification\Factory\VerificationFactory;
@@ -64,7 +64,7 @@ $service = VerificationFactory::fromPdo(
 );
 
 $actor = new ActorKey(new ActorType('customer'), field($payload, 'actor'));
-$purpose = new VerificationPurpose('email_verification');
+$purpose = new VerificationPurpose(isset($payload['purpose']) ? field($payload, 'purpose') : 'email_verification');
 
 if (isset($payload['gate'])) {
     $gate = field($payload, 'gate');

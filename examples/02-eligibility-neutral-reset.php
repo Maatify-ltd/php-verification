@@ -12,6 +12,7 @@ declare(strict_types=1);
 use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\DTO\StartedDTO;
+use Maatify\Verification\ValueObject\ActorKey;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 
 require __DIR__ . '/bootstrap.php';
@@ -68,6 +69,21 @@ foreach ([[$withAccount, $a], [$withoutAccount, $b]] as [$actor, $flow]) {
 
 exampleExpect($refused === 2, 'both refusals are InvalidVerificationCodeException');
 exampleExpect($service->verify($withAccount, $purpose, $code, $a instanceof StartedDTO ? $a->flowId : null)->flowId->value > 0, 'the real code verifies');
+
+exampleStep('5. another session cannot tell that the code was used: the flow goes on counting, and the used code is refused');
+$leftAfter = static function (ActorKey $actor) use ($service, $purpose, $code): ?int {
+    try {
+        $service->verify($actor, $purpose, $code);
+        exampleExpect(false, 'a used code must be refused');
+    } catch (InvalidVerificationCodeException) {
+        // The ordinary refusal: it does not say that the code was used.
+    }
+
+    return $service->latestFlow($actor, $purpose)?->flowAttemptsRemaining;
+};
+$leftAfter($withoutAccount); // the attempt that has just succeeded for the other subject
+$left = $leftAfter($withAccount);
+exampleExpect($left !== null && $left === $leftAfter($withoutAccount), 'the used code is refused and both flows have the same attempts left');
 
 $service->eraseActor($withAccount);
 $service->eraseActor($withoutAccount);

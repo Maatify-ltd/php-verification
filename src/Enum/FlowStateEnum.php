@@ -11,7 +11,9 @@ namespace Maatify\Verification\Enum;
  * never changes spelling between code and storage. A flow is live while it is `open`, `active` or
  * `consuming`: live flows hold the single active slot and count against `maxLiveFlows`; every other state is
  * terminal and holds no slot. `consuming` exists only under {@see ConsumeModeEnum::TransactionalConsume}.
- * `consume_unconfirmed` is terminal and is never restored to `active`.
+ * `consume_unconfirmed` is terminal and is never restored to `active`. Under an eligibility-neutral policy an
+ * immediate consumption does not end the flow as `consumed`: the flow returns to `open`, in which no code is
+ * accepted, and ends later like any other flow.
  */
 enum FlowStateEnum: string
 {

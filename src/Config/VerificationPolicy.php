@@ -72,7 +72,8 @@ final readonly class VerificationPolicy
      * @param int $resendCooldownWindowSeconds Window the ladder is counted over; at least the last step.
      * @param int $maxReleasesPerWindow Releases that may be excluded from the ladder per window; 0 or more.
      * @param bool $eligibilityNeutral Whether the purpose must not reveal whether an account exists; it forbids
-     *                                 releases and requires `$maxReleasesPerWindow` to be 0.
+     *                                 releases and requires `$maxReleasesPerWindow` to be 0, and an immediate
+     *                                 consumption uses up the code but leaves the flow counting attempts.
      * @param int $maxLiveFlows Live flows allowed per scope. Only 1 is supported in this contract version.
      * @param array<mixed> $issuanceLimits Windows of the built-in throttle, window seconds => allowed issuances,
      *                                        all positive and non-empty. To disable the built-in throttle a consumer

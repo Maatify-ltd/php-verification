@@ -659,6 +659,28 @@ final readonly class FlowRepository
         return $statement->rowCount() === 1;
     }
 
+    /**
+     * `active` back to `open` after an immediate consumption under an eligibility-neutral policy: the code is used
+     * up and the attempt that used it is counted, in one update. The flow keeps its slot and loses the code link, so
+     * it is in the state of a flow prepared without a code: no code is accepted for it, and the stored row, which
+     * stays, refuses any further preparation. Succeeds only for a flow still `active` with an attempt left.
+     */
+    public function spendCode(int $flowId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE `' . Tables::LEDGER . '` SET `state` = :to_state, `code_id` = :code_id, `flow_attempts` = `flow_attempts` + 1 '
+            . 'WHERE `id` = :id AND `state` = :from_state AND `flow_attempts` < `max_attempts`',
+        );
+        $statement->execute([
+            'to_state' => FlowStateEnum::Open->value,
+            'code_id' => null,
+            'id' => $flowId,
+            'from_state' => FlowStateEnum::Active->value,
+        ]);
+
+        return $statement->rowCount() === 1;
+    }
+
     /** @param array<string, int|string> $bindings */
     private function fetchOne(string $where, array $bindings): ?FlowRowDTO
     {

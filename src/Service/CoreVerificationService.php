@@ -1108,8 +1108,18 @@ final class CoreVerificationService implements VerificationServiceInterface
         }
 
         if ($matches) {
-            if (!$this->flows->end($flow->id, [FlowStateEnum::Active], FlowStateEnum::Consumed, $now)) {
+            // Under a neutral policy the success ends the secret, not the flow (DEC-008): the flow goes on counting
+            // attempts exactly like one prepared without a code, and like that one it never accepts a code again.
+            $consumed = $policy->eligibilityNeutral
+                ? $this->flows->spendCode($flow->id)
+                : $this->flows->end($flow->id, [FlowStateEnum::Active], FlowStateEnum::Consumed, $now);
+
+            if (!$consumed) {
                 throw new VerificationInternalException('An active flow under the scope lock could not be consumed.');
+            }
+
+            if ($policy->eligibilityNeutral && $flow->flowAttempts + 1 >= $flow->maxAttempts) {
+                $this->flows->end($flow->id, [FlowStateEnum::Open], FlowStateEnum::Exhausted, $now);
             }
 
             $this->scopes->writeBudget($scope->id, $scope->failureTotal, $scope->failureTotal, null);

@@ -53,7 +53,7 @@ final class Policies
      *
      * @param array<int, int>|null $limits
      */
-    public static function reset(?array $limits = null): VerificationPolicy
+    public static function reset(?array $limits = null, int $maxAttempts = 3, int $budget = 5): VerificationPolicy
     {
         return new VerificationPolicy(
             actorType: new ActorType('customer'),
@@ -61,8 +61,8 @@ final class Policies
             codeKind: CodeKindEnum::Otp,
             codeLength: 6,
             ttlSeconds: 600,
-            maxAttempts: 3,
-            verificationFailureBudget: 5,
+            maxAttempts: $maxAttempts,
+            verificationFailureBudget: $budget,
             failureBudgetWindowSeconds: 3600,
             resendCooldownSchedule: [60],
             resendCooldownWindowSeconds: 3600,
