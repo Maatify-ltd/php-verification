@@ -145,7 +145,7 @@ foreach ([
         'contract type loads from the installed package through the production autoloader: ' . $reflection->getShortName(),
     );
 }
-check(count((new ReflectionClass(VerificationServiceInterface::class))->getMethods()) === 10, 'the service exposes the ten operations');
+check(count((new ReflectionClass(VerificationServiceInterface::class))->getMethods()) === 11, 'the service exposes the eleven operations');
 
 // A consumer-supplied throttle and key provider implement the published interfaces.
 $throttle = new class implements ErasableIssuanceThrottleInterface {
@@ -316,6 +316,27 @@ try {
     $success = $service->verify($actor, $purpose, $rawCode);
     check($first instanceof IssuedDTO && $success->flowId->equals($first->code->flowId) && !$success->isReserved(), 'the correct code verifies and consumes the flow');
     check($service->inspect($actor, $purpose)->liveFlows === [], 'after the success no flow is live');
+    $latest = $service->latestFlow($actor, $purpose);
+    check(
+        $latest !== null && $latest->flowId->equals($success->flowId) && !$latest->live && !$latest->exhausted && $latest->flowAttemptsRemaining === 4,
+        'latestFlow reports the consumed flow as ended with its attempts left, not as exhausted',
+    );
+
+    $spent = new ActorKey(new ActorType('customer'), 'latest-exhausted');
+    check($service->latestFlow($spent, $purpose) === null, 'latestFlow of an actor without a flow is null');
+    $spentIssue = $service->issue($spent, $purpose);
+    $spentWrong = $spentIssue instanceof IssuedDTO && $spentIssue->code->reveal() === '000000' ? '000001' : '000000';
+    for ($i = 0; $i < 5; ++$i) {
+        try {
+            $service->verify($spent, $purpose, $spentWrong);
+            check(false, 'a wrong code is refused');
+        } catch (InvalidVerificationCodeException) {
+        }
+    }
+    $exhausted = $service->latestFlow($spent, $purpose);
+    check($exhausted !== null && !$exhausted->live && $exhausted->exhausted && $exhausted->flowAttemptsRemaining === 0, 'latestFlow reports the flow that used all of its attempts as exhausted');
+    $service->eraseActor($spent);
+    check($service->latestFlow($spent, $purpose) === null, 'after erasure no flow is on record');
 
     try {
         $service->verify($actor, $purpose, $rawCode);

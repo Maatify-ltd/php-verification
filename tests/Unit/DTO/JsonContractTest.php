@@ -15,6 +15,7 @@ use Maatify\Verification\DTO\FlowRowDTO;
 use Maatify\Verification\DTO\FlowViewDTO;
 use Maatify\Verification\DTO\InvalidationReportDTO;
 use Maatify\Verification\DTO\IssuedDTO;
+use Maatify\Verification\DTO\LatestFlowDTO;
 use Maatify\Verification\DTO\LedgerEntryDTO;
 use Maatify\Verification\DTO\LiveFlowDTO;
 use Maatify\Verification\DTO\PurgeReportDTO;
@@ -78,6 +79,8 @@ final class JsonContractTest extends TestCase
             'FlowView' => new FlowViewDTO([$live], false, $until),
             'FlowViewEmpty' => new FlowViewDTO([], true, null),
             'LiveFlow' => $live,
+            'LatestFlow' => new LatestFlowDTO($flow, self::at(), $until, 2, true),
+            'LatestFlowExhausted' => new LatestFlowDTO($flow, self::at(), $until, 0, false),
             'ErasureReport' => new ErasureReportDTO(ErasureStatusEnum::Erased, ErasureStatusEnum::Failed, ErasureStatusEnum::NotApplicable),
             'InvalidationReport' => new InvalidationReportDTO(3, true),
             'PurgeReport' => new PurgeReportDTO(1, 2, 3, 4, 5),

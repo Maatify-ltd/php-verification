@@ -5,8 +5,8 @@ declare(strict_types=1);
 // Example 1: issue a one-time code, refuse a wrong one, accept the right one (ImmediateConsume, the default).
 //
 //   Input        actor + purpose, then the code the user typed
-//   Public call  issue(), inspect(), verify()
-//   Result       Issued | CooldownActive, a FlowView, a VerificationSuccess or a library exception
+//   Public call  issue(), inspect(), verify(), latestFlow()
+//   Result       Issued | CooldownActive, a FlowView, a LatestFlow, a VerificationSuccess or a library exception
 //   Boundary     delivering the code (email/SMS) and acting on the success are yours
 
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
@@ -51,6 +51,11 @@ try {
 } catch (InvalidVerificationCodeException) {
     exampleExpect(true, 'the same code cannot be used twice');
 }
+
+exampleStep('6. latestFlow still shows attempts remaining after the flow ends; inspect shows no live flow');
+$latest = $service->latestFlow($actor, $purpose);
+exampleExpect($service->inspect($actor, $purpose)->liveFlows === [], 'no live flow is left to inspect');
+exampleExpect($latest !== null && !$latest->live && $latest->flowAttemptsRemaining === 2 && !$latest->exhausted, 'it ended with 2 attempts left, so it did not run out of them');
 
 $service->eraseActor($actor);
 exampleStep('done');

@@ -123,7 +123,7 @@
 
 | الطبقة | مسؤوليتها | قابلة للاستبدال؟ |
 |---|---|---|
-| `VerificationService` | واجهة الاستخدام العامة (`startFlow` / `materialize` / `issue` / `verify` / `finalizeConsumption` / `releaseConsumption` / `inspect` / `releaseIssuance` / `invalidateAllFor` / `eraseActor`) | نعم (اختيارية) |
+| `VerificationService` | واجهة الاستخدام العامة (`startFlow` / `materialize` / `issue` / `verify` / `finalizeConsumption` / `releaseConsumption` / `inspect` / `latestFlow` / `releaseIssuance` / `invalidateAllFor` / `eraseActor`) | نعم (اختيارية) |
 | القلب (Core) | **دورة التحقق** (بدء، إصدار الكود، تحقق)، بصمة HMAC، cooldown تصاعدي، ميزانية تخمين، `releaseIssuance`؛ محرك واحد بدورة حياة واحدة للإصدار المباشر والمؤجل | لا |
 | `IssuanceThrottle` | حدود الإصدار الزمنية (عدد أكواد في 5 دقائق / ساعة / 24 ساعة) | نعم |
 | Persistence | التخزين والمعاملات والتزامن (عبر `php-persistence`) | وفق المعيار |
@@ -204,6 +204,7 @@ interface IssuanceThrottleInterface
 - **`finalizeConsumption(reservation)`** (D21، `TransactionalConsume` فقط): تعمل **داخل معاملة المستهلك** (`Consumer` حصرًا) وتلمس **صف الدورة فقط**: `consuming → consumed` وتحرير الـ slot وختم `ended_at`، بشروط الحالة والرمز وبقاء الحجز والدورة (3.8أ). لا تأخذ قفل النطاق.
 - **`releaseConsumption(reservation)`** (D20): تعمل في معاملة تملكها المكتبة (`Library`) بعد Rollback مؤكد للمستهلك؛ تعيد الدورة `active` **محتفظة بالـ slot** (D22) إن أثبتت قاعدة البيانات عدم التثبيت وبقيت الدورة صالحة؛ وإلا ترفض.
 - **`inspect(actor, purpose, consistency): FlowViewDTO`** محايد للقراءة فقط (3.10، 3.2 الكاش)، و**`eraseActor(actor): ErasureReportDTO`** (3.8).
+- **`latestFlow(actor, purpose): ?LatestFlowDTO`** *(أُضيفت بقرار المالك 2026-12-22، `DEC-006`)*: قراءة آخر دورة في النطاق ولو انتهت: رقمها وبدايتها وانقضاؤها ومحاولاتها المتبقية، وهل هي سارية (قواعد `inspect` نفسها، والحجز الساري سارٍ)، وهل استُنفدت **محاولاتها هي** (لا ميزانية النطاق ولا أي انتهاء آخر). من قاعدة البيانات دائمًا بعبارة واحدة (لقطة واحدة) وبلا قفل ولا كاش ولا شحن محاولة، ومحايدة (لا تكشف كودًا ولا حجزًا ولا سبب الانتهاء)، **ولا تمنح صلاحية (D14)**. تقرأ عبر `latest_flow_id`، فإن حُذف صف الأحدث بالتنضيف أو المحو أعادت `null` ولا تعرض دورة أقدم مكانها.
 
 **الصلاحية والإلغاء والسباق (D14):** صلاحية الدورة **حالتها** داخل مجموعة الدورات الحيّة المحدودة بـ `maxLiveFlows`، لا ترتيبها بين الدورات. مثال: الطلب A يبدأ دورته 1 ثم يتأخر عامله؛ يبدأ B دورته 2 فتُلغى الأقدم (1 `superseded`)؛ يصل عامل A فيجد دورته ليست `open` فيرمي `ReservationSupersededException` ولا يستبدل شيئًا، **ولو تأخر العامل ساعات**؛ ولا يُتحقق بكود تلك الدورة أبدًا. وإن وصل عامل A **قبل** بدء B فصدر كوده ثم بدأت B فالدورة 1 تُلغى وكودها لا يُقبل. هذا يغني عن `ordering_token` و`bindingContext`.
 
@@ -527,6 +528,7 @@ $verification->releaseIssuance($issuedCode);  // يناديها الـ Host فق
 | `startFlow` و`releaseIssuance` و`invalidateAllFor` | `Library` (الافتراضي) أو `Consumer` |
 | `issue` و`materialize` و`verify` | `Library` فقط |
 | `inspect` | قراءة (`Fresh` من DB، أو `Cached` للعرض، D17) |
+| `latestFlow` | قراءة من DB دائمًا (`DEC-006`) |
 | `eraseActor` والتنضيف الدوري | `Library` فقط (دفعات، D16) |
 | `finalizeConsumption` (D21؛ تُستعمل في M1، 3.8أ) | `Consumer` فقط (معتمد بـ D21: يلمس صف الدورة فقط ولا يأخذ قفل النطاق)؛ و`releaseConsumption` و`verify` بوضعيه `Library` فقط |
 
@@ -668,7 +670,8 @@ $verification->releaseIssuance($issuedCode);  // يناديها الـ Host فق
 | سياسة الغرض (TTL ومحاولات وcooldown تختلف بين أنواع الـ actor) | السياسة بمفتاح `(actor_type, purpose)` (3.5) |
 | ربط الكود بسياق دورة العمل (generation) | **يُحل داخل المكتبة** بالحجز: رقم الدورة هو السياق، و`materialize` على دورة تجاوزتها أحدث أو أُصدر كودها من قبل يُرفض (3.11) |
 | إصدار شرطي (لا استبدال كود صالح، أو الإصدار بعد انقضاء الـ cooldown) | `IssueModeEnum::ReplaceActive` (الافتراضي) و`IssueModeEnum::OnlyIfNoActive`؛ والـ cooldown مدمج (3.6) |
-| قراءات الحالة (وجود دورة، إمكان إعادة الإرسال، استنفاد المحاولات) | `inspect(actor, purpose): FlowViewDTO` للقراءة فقط **ومحايد دائمًا**: `flowId` والدورة الحيّة (نعم/لا) و`expiresAt` و`flowAttemptsRemaining` و`exhausted` و`nextStartAllowedAt`، بلا أي معلومة عن وجود كود أو `materialize`؛ لا يقرر شيئًا |
+| قراءات الحالة (وجود دورة، إمكان إعادة الإرسال، استنفاد ميزانية التخمين المشتركة) | `inspect(actor, purpose): FlowViewDTO` للقراءة فقط **ومحايد دائمًا**: `flowId` والدورة الحيّة (نعم/لا) و`expiresAt` و`flowAttemptsRemaining` و`exhausted` و`nextStartAllowedAt`، بلا أي معلومة عن وجود كود أو `materialize`؛ لا يقرر شيئًا. و`exhausted` هنا ميزانية النطاق المشتركة لا محاولات الدورة |
+| حالة آخر دورة بعد انتهائها، ومنها استنفاد محاولاتها هي | `latestFlow(actor, purpose): ?LatestFlowDTO` (3.2، `DEC-006`): قراءة محايدة من DB دائمًا؛ وتعود `null` بعد حذف الدورة بالتنضيف أو المحو |
 | تحرير الـ cooldown عند فشل التسليم | `releaseIssuance` (3.6) |
 | إبطال كل أكواد الـ actor | `invalidateAllFor(actor, purpose?)` تُبطل الدورات الحيّة والمعلّقة والمحجوزة (`open` و`active` و`consuming`) فلا يصدر كود بعدها، وتُبقي سجلات الحماية؛ والمحو الفعلي `eraseActor` عملية منفصلة بعقد منفصل يقرره المستهلك (D16) |
 | حالة عامة بهوية مرسَلة قد لا يوجد لها حساب (استرداد كلمة المرور مثلًا) | الإصدار على مرحلتين مع actor مستعار (3.11) |
@@ -693,7 +696,7 @@ $verification->releaseIssuance($issuedCode);  // يناديها الـ Host فق
 **عقد الحياد (D15):**
 
 1. **محرك واحد:** الدورة بكود (`active`) والدورة بلا كود (`open` تنتهي `expired`) تمرّان على القلب نفسه، بحالاته وعدّاداته وعقود الحماية نفسها (3.2 و3.7).
-2. **واجهة محايدة:** `inspect` وكل ما تُرجعه المكتبة لا يكشف وجود الكود ولا حالة `materialize` (3.10).
+2. **واجهة محايدة:** `inspect` و`latestFlow` وكل ما تُرجعه المكتبة لا يكشف وجود الكود ولا حالة `materialize` (3.10).
 3. **تطابق السلوك المرئي:** الصلاحية والمحاولات المتبقية والـ cooldown (والسلم والأرضية) ونتائج التحقق الفاشلة، **وتأثير فشل التسليم** (لا تأثير؛ `releaseIssuance` مرفوضة للسياسة المحايدة، 3.6).
 4. **المكتبة لا تعرف الأحقية:** لا تتلقى ولا تُرجع ولا تخزّن ما يدل على وجود حساب. المستهلك وحده يحدد ذلك ويقرر هل يستدعي `materialize` وهل يُرسل الكود.
 5. **الإثبات بالاختبارات** بما يشمل الفروق الزمنية: بوابة تأهيل إلزامية (بند الاختبار في "ما لم يُثبت" أدناه، والقسم 5).

@@ -8,6 +8,7 @@ use Maatify\Verification\DTO\FlowRowDTO;
 use Maatify\Verification\DTO\LedgerEntryDTO;
 use Maatify\Verification\Exception\VerificationInternalException;
 use DateTimeImmutable;
+use Maatify\Verification\ValueObject\ActorKey;
 use Maatify\Verification\ValueObject\ActorType;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 use Maatify\Verification\Enum\FlowStateEnum;
@@ -67,6 +68,22 @@ final readonly class FlowRepository
     public function findForUpdate(int $flowId): ?FlowRowDTO
     {
         return $this->fetchOne('WHERE `id` = :id FOR UPDATE', ['id' => $flowId]);
+    }
+
+    /**
+     * The flow the scope points at as its newest (`latest_flow_id`), in any state; `null` when the scope does not
+     * exist, never had a flow, or that flow's row was deleted. The pointer is written with every new flow under the
+     * scope lock and is left alone by deletions, so an older row that outlived the newest is never returned, which
+     * ordering the remaining rows could not tell. One statement, so the pointer and the row come from one snapshot.
+     * Plain read; takes no lock.
+     */
+    public function findLatest(ActorKey $actor, VerificationPurpose $purpose): ?FlowRowDTO
+    {
+        return $this->fetchOne(
+            'WHERE `id` = (SELECT `latest_flow_id` FROM `' . Tables::SCOPES . '` '
+            . 'WHERE `actor_type` = :actor_type AND `actor_id` = :actor_id AND `purpose` = :purpose)',
+            ['actor_type' => $actor->type->value, 'actor_id' => $actor->id, 'purpose' => $purpose->value],
+        );
     }
 
     /**

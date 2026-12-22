@@ -31,6 +31,7 @@ use Maatify\Verification\ValueObject\ConsumeReservation;
 use Maatify\Verification\DTO\ErasureReportDTO;
 use Maatify\Verification\DTO\FlowViewDTO;
 use Maatify\Verification\DTO\InvalidationReportDTO;
+use Maatify\Verification\DTO\LatestFlowDTO;
 use Maatify\Verification\ValueObject\IssuedCode;
 use Maatify\Verification\DTO\IssueOutcomeInterface;
 use Maatify\Verification\DTO\StartOutcomeInterface;
@@ -48,7 +49,7 @@ use SensitiveParameter;
  * {@see \Maatify\Verification\Enum\FlowStateEnum}). The code is only a means of proving the flow. At most one flow is live per scope in
  * this contract version.
  *
- * Contract status: this interface fixes the shape and the documented semantics of the ten operations.
+ * Contract status: this interface fixes the shape and the documented semantics of the eleven operations.
  * {@see CoreVerificationService} implements them; the status and the guarantees per operation are in
  * `VERIFICATION_PACKAGE_REFERENCE.md`.
  *
@@ -269,6 +270,38 @@ interface VerificationServiceInterface
         VerificationPurpose $purpose,
         ReadConsistencyEnum $consistency = ReadConsistencyEnum::Fresh,
     ): FlowViewDTO;
+
+    /**
+     * Reads the newest flow of the scope, ended or not, without deciding anything.
+     *
+     * It answers what `inspect` cannot once a flow has ended: which flow was the newest, when it started and
+     * expires, how many attempts it has left, whether it is live (the rule of `inspect`, a reservation inside its
+     * time included) and whether its own attempts ran out. `exhausted` here is about the flow; the scope's shared
+     * guess budget is {@see FlowViewDTO::$exhausted}. A flow that was consumed, expired, replaced, invalidated or
+     * released with attempts left is not exhausted, and the result does not say which of those happened.
+     *
+     * The result is eligibility-neutral: it never reveals whether a code exists or was issued. It grants nothing
+     * and costs nothing: no attempt is charged, no row is written or locked, and only `verify` accepts a code.
+     *
+     * It always reads the database, never the read cache, in one statement and therefore one snapshot: a flow
+     * replaced meanwhile is seen whole, before or after, never mixed with its successor. Inside an open transaction
+     * on the library's connection it sees that transaction's own writes and snapshot.
+     *
+     * Retention: a flow is known only while its record is kept. `null` means the scope never had a flow or the
+     * newest one was deleted by the purge or by erasure; an older flow whose record is still kept is never reported
+     * in its place, until a new flow starts.
+     *
+     * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
+     * @param VerificationPurpose $purpose The purpose that, with the actor, identifies the scope.
+     *
+     * @return LatestFlowDTO|null The newest flow, or `null` when the scope has none on record.
+     *
+     * @throws PolicyNotRegisteredException When no policy exists for the pair.
+     */
+    public function latestFlow(
+        ActorKey $actor,
+        VerificationPurpose $purpose,
+    ): ?LatestFlowDTO;
 
     /**
      * Releases one issuance after the consumer confirmed that delivery failed.

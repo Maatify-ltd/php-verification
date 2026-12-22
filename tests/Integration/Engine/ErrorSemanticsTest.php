@@ -83,6 +83,16 @@ final class ErrorSemanticsTest extends EngineTestCase
         self::assertInstanceOf(PDOException::class, $thrown);
     }
 
+    public function testAnUnclassifiedStorageErrorDuringLatestFlowPropagatesUnchanged(): void
+    {
+        $this->started();
+
+        $thrown = $this->withoutLedger(fn() => $this->service->latestFlow($this->actor(), $this->email()));
+
+        self::assertInstanceOf(PDOException::class, $thrown);
+        self::assertSame('42S02', $thrown->getCode());
+    }
+
     public function testAnUnclassifiedStorageErrorDuringTheLookupOfAnActorsScopesPropagatesUnchanged(): void
     {
         $this->started();

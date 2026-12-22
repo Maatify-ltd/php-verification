@@ -77,7 +77,7 @@ final class PublicSurfaceTest extends TestCase
         return $position === false ? $type : substr($type, $position + 1);
     }
 
-    public function testTheServiceExposesExactlyTheTenOperations(): void
+    public function testTheServiceExposesExactlyTheElevenOperations(): void
     {
         self::assertSame([
             'eraseActor' => 'eraseActor(ActorKey $actor): ErasureReportDTO',
@@ -88,6 +88,7 @@ final class PublicSurfaceTest extends TestCase
                 . 'TransactionOwnershipEnum $ownership = Maatify\Verification\Enum\TransactionOwnershipEnum::Library): InvalidationReportDTO',
             'issue' => 'issue(ActorKey $actor, VerificationPurpose $purpose, IssueModeEnum $mode = '
                 . 'Maatify\Verification\Enum\IssueModeEnum::ReplaceActive): IssueOutcomeInterface',
+            'latestFlow' => 'latestFlow(ActorKey $actor, VerificationPurpose $purpose): ?LatestFlowDTO',
             'materialize' => 'materialize(FlowId $flowId): IssuedCode',
             'releaseConsumption' => 'releaseConsumption(#[Sensitive] ConsumeReservation $reservation): bool',
             'releaseIssuance' => 'releaseIssuance(#[Sensitive] IssuedCode $issued, TransactionOwnershipEnum $ownership = '
