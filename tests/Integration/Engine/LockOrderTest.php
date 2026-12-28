@@ -15,11 +15,14 @@ use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Integration\Support\InterleavingPdo;
 use Maatify\Verification\Tests\Support\Policies;
+use Maatify\Verification\ValueObject\IssuedCode;
 use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * Deleting a scope against a request for the same scope. A request (`startFlow`, `verify`) locks the scope's unique key
- * first and its row next; a delete needs both too. Whoever holds the row and then waits for the key makes a deadlock.
+ * The order of a scope's two locks. A request (`startFlow`, `verify`) locks the scope's unique key first and its row
+ * next. Whoever holds the row and then waits for the key makes a deadlock with it: a delete, which needs both, or a
+ * consumer's transaction that locked the scope and then starts a flow.
  *
  * Every test reads the server's own deadlock counter: a library-owned transaction is replayed after a deadlock, so its
  * result alone would hide one. The request runs in its own process and is placed right before a chosen statement.
@@ -83,33 +86,104 @@ final class LockOrderTest extends RaceTestCase
     }
 
     /**
-     * A consumer's transaction that holds the row through `invalidateAllFor` and then starts a flow takes the key last.
-     * The erasure waits for the row holding nothing, so it is never in the way of that key.
+     * The erasure waits for the row holding nothing, so it is never in the way of what the consumer's transaction, which
+     * holds the row, does next.
      */
     public function testAnErasureWaitingForAConsumersTransactionHoldsNothingItNeeds(): void
     {
-        $this->issued();
-        $this->clock->advance('+1 day');
+        $verdict = $this->whileAnotherWaitsForAConsumersTransaction(
+            ['op' => 'erase'],
+            static fn(self $test): mixed => $test->service->invalidateAllFor($test->actor(), $test->email(), TransactionOwnershipEnum::Consumer),
+        );
+
+        self::assertSame('erased', $verdict['result']);
+        self::assertSame(0, $this->countRows(Tables::SCOPES));
+    }
+
+    /** @return iterable<string, array{Closure(self, IssuedCode): mixed}> */
+    public static function consumerOwnedLocks(): iterable
+    {
+        yield 'invalidateAllFor, one purpose' => [static fn(self $test, IssuedCode $code): mixed => $test->service->invalidateAllFor($test->actor(), $test->email(), TransactionOwnershipEnum::Consumer)];
+        yield 'invalidateAllFor, every purpose' => [static fn(self $test, IssuedCode $code): mixed => $test->service->invalidateAllFor($test->actor(), ownership: TransactionOwnershipEnum::Consumer)];
+        yield 'releaseIssuance' => [static fn(self $test, IssuedCode $code): mixed => $test->service->releaseIssuance($code, TransactionOwnershipEnum::Consumer)];
+    }
+
+    /**
+     * The consumer's transaction goes on to need the key of the scope it already locked. A request must not be holding
+     * that key while it waits for the row, and nothing replays the consumer's transaction when it is the one that fails.
+     *
+     * @param Closure(self, IssuedCode): mixed $lock
+     */
+    #[DataProvider('consumerOwnedLocks')]
+    public function testAConsumersTransactionThatEndsAFlowAndStartsAnotherNeverDeadlocksWithARequest(Closure $lock): void
+    {
+        $verdict = $this->whileAnotherWaitsForAConsumersTransaction(['op' => 'start'], $lock);
+
+        self::assertSame('cooldown', $verdict['result'], 'The request sees the flow the consumer committed.');
+        self::assertSame(1, $this->liveFlows());
+    }
+
+    /**
+     * What the consumer's transaction holds until it commits is its own scope, not those of the actors next to it.
+     *
+     * @param Closure(self, IssuedCode): mixed $lock
+     */
+    #[DataProvider('consumerOwnedLocks')]
+    public function testAConsumersTransactionDoesNotHoldBackOtherActorsWhoHaveAScope(Closure $lock): void
+    {
+        $code = $this->issued();
+        $this->other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $others = $this->build(pdo: $this->other);
+        $neighbours = ['41', '411', '42-', '420'];
+
+        foreach ($neighbours as $id) {
+            $others->startFlow($this->actor($id), $this->email());
+        }
+
+        $this->clock->advance('+301 seconds');
+        $this->pdo->beginTransaction();
+        $lock($this, $code);
+
+        foreach ($neighbours as $id) {
+            self::assertInstanceOf(StartedDTO::class, $others->startFlow($this->actor($id), $this->email()), 'Actor ' . $id . ' did not wait.');
+        }
+
+        $this->pdo->commit();
+    }
+
+    /**
+     * Locks the scope in a consumer's transaction, waits until `$job` in another process waits for it, then starts a flow
+     * in that same transaction and commits.
+     *
+     * @param array<string, mixed> $job
+     * @param Closure(self, IssuedCode): mixed $lock
+     *
+     * @return array<string, int|string> What the other process answered.
+     */
+    private function whileAnotherWaitsForAConsumersTransaction(array $job, Closure $lock): array
+    {
+        $code = $this->issued();
         $deadlocks = $this->counter('Innodb_deadlocks');
         $gate = $this->openGate();
 
         try {
-            $erasure = $this->spawn(['op' => 'erase', 'actor' => '42', 'clock' => self::CLOCK, 'gate' => $gate]);
+            $other = $this->spawn(['actor' => '42', 'clock' => self::CLOCK, 'gate' => $gate] + $job);
             $this->pdo->beginTransaction();
-            $this->service->invalidateAllFor($this->actor(), $this->email(), TransactionOwnershipEnum::Consumer);
+            $lock($this, $code);
+            $this->clock->advance('+1 day');
             $this->release($gate, 1);
             $this->waitUntilATransactionWaits();
             $started = $this->service->startFlow($this->actor(), $this->email(), ownership: TransactionOwnershipEnum::Consumer);
             $this->pdo->commit();
-            $verdict = $this->finish($erasure);
+            $verdict = $this->finish($other);
         } finally {
             $this->closeGate($gate);
         }
 
         self::assertInstanceOf(StartedDTO::class, $started);
-        self::assertSame('erased', $verdict['result']);
-        self::assertSame($deadlocks, $this->counter('Innodb_deadlocks'));
-        self::assertSame(0, $this->countRows(Tables::SCOPES));
+        self::assertSame($deadlocks, $this->counter('Innodb_deadlocks'), 'The server found no deadlock, so no replay hid one.');
+
+        return $verdict;
     }
 
     private function purge(): PurgeReportDTO
@@ -156,7 +230,7 @@ final class LockOrderTest extends RaceTestCase
         $deadline = microtime(true) + 30;
 
         while ($this->counter('Innodb_row_lock_current_waits') === 0) {
-            self::assertLessThan($deadline, microtime(true), 'The erasure never waited for the scope.');
+            self::assertLessThan($deadline, microtime(true), 'The other process never waited for the scope.');
             usleep(1_000);
         }
     }

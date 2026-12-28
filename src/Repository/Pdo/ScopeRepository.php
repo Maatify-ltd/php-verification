@@ -77,6 +77,29 @@ final readonly class ScopeRepository
     }
 
     /**
+     * The purposes the actor has a scope for, in the fixed order of the scopes' ids. Plain read.
+     *
+     * @return list<VerificationPurpose>
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
+     */
+    public function purposesOf(ActorKey $actor): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT `purpose` FROM `' . Tables::SCOPES . '` WHERE `actor_type` = :actor_type AND `actor_id` = :actor_id ORDER BY `id` ASC',
+        );
+        $statement->execute(['actor_type' => $actor->type->value, 'actor_id' => $actor->id]);
+
+        $purposes = [];
+
+        while (($row = Column::row($statement->fetch(PDO::FETCH_ASSOC))) !== null) {
+            $purposes[] = new VerificationPurpose(Column::string($row, 'purpose'));
+        }
+
+        return $purposes;
+    }
+
+    /**
      * Locks the scope row if no other transaction holds it (`SKIP LOCKED`); `null` when it is gone or locked
      * elsewhere, which a periodic purge treats alike: it leaves the scope for the next run.
      */
@@ -219,10 +242,35 @@ final readonly class ScopeRepository
     }
 
     /**
-     * Locks an existing scope by its id (`SELECT ... FOR UPDATE`); `null` when it no longer exists.
+     * Locks an existing scope (`SELECT ... FOR UPDATE`) in the order {@see self::lock()} does: its unique key first and
+     * its row next. `null` when it does not exist; nothing is created.
      *
-     * For the operations that start from a flow id (`materialize`, `prepareWithoutCode`, `releaseIssuance`): they find
-     * the flow without a lock, then take the scope lock first, as the lock order requires, and re-read the flow under it.
+     * For every operation that can run in the consumer's transaction, where a flow of the same scope can be started
+     * next. With the row alone locked, that start would wait for the key of a request that is waiting for the row: a
+     * deadlock.
+     */
+    public function lockExisting(ActorKey $actor, VerificationPurpose $purpose): ?ScopeRowDTO
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT ' . self::COLUMNS . ' FROM `' . Tables::SCOPES . '` '
+            . 'WHERE `actor_type` = :actor_type AND `actor_id` = :actor_id AND `purpose` = :purpose FOR UPDATE',
+        );
+        $statement->execute([
+            'actor_type' => $actor->type->value,
+            'actor_id' => $actor->id,
+            'purpose' => $purpose->value,
+        ]);
+
+        return $this->hydrate(Column::row($statement->fetch(PDO::FETCH_ASSOC)));
+    }
+
+    /**
+     * Locks the row of an existing scope by its id (`SELECT ... FOR UPDATE`), and not its unique key; `null` when it no
+     * longer exists. Only for a transaction the library owns and that never waits for the key afterwards; any other uses
+     * {@see self::lockExisting()}.
+     *
+     * The operations that start from a flow id (`materialize`, `prepareWithoutCode`) find the flow without a lock, then
+     * take the scope lock first, as the lock order requires, and re-read the flow under it.
      */
     public function lockById(int $scopeId): ?ScopeRowDTO
     {

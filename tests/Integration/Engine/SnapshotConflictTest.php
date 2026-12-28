@@ -19,6 +19,7 @@ use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Integration\Support\InterleavingPdo;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\ValueObject\ConsumeReservation;
+use Maatify\Verification\ValueObject\IssuedCode;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -324,5 +325,39 @@ final class SnapshotConflictTest extends RaceTestCase
         self::assertRetryableConflict($thrown);
         self::assertSame(0, $this->countRows('consumer_work'), 'The consumer\'s own work is gone too: it starts a new transaction.');
         self::assertSame(FlowStateEnum::Consuming, $this->stateOf($code->flowId));
+    }
+
+    /**
+     * @return iterable<string, array{Closure(self, IssuedCode): mixed}>
+     */
+    public static function consumerOwnedLocks(): iterable
+    {
+        yield 'invalidateAllFor' => [static fn(self $test, IssuedCode $code): mixed => $test->service->invalidateAllFor($test->actor(), $test->email(), TransactionOwnershipEnum::Consumer)];
+        yield 'releaseIssuance' => [static fn(self $test, IssuedCode $code): mixed => $test->service->releaseIssuance($code, TransactionOwnershipEnum::Consumer)];
+    }
+
+    /**
+     * Only a change of the scope itself is a conflict. Scopes of other actors, whose keys sit right next to it in the
+     * unique key, are created here between the consumer's snapshot and the lock.
+     *
+     * @param Closure(self, IssuedCode): mixed $operation
+     */
+    #[DataProvider('consumerOwnedLocks')]
+    public function testScopesOfOtherActorsCreatedAfterTheSnapshotAreNoConflict(Closure $operation): void
+    {
+        $code = $this->issued();
+        $this->pdo->beginTransaction();
+        self::assertSame(1, $this->countRows(Tables::SCOPES), 'This plain read opens the snapshot.');
+        $others = $this->build(pdo: $this->other);
+
+        foreach (['41', '420', '43'] as $id) {
+            $others->startFlow($this->actor($id), $this->email());
+        }
+
+        $operation($this, $code);
+        $this->pdo->commit();
+
+        self::assertNotSame(FlowStateEnum::Active, $this->stateOf($code->flowId));
+        self::assertSame(3, $this->liveFlows());
     }
 }
