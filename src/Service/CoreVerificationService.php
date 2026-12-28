@@ -594,9 +594,9 @@ final class CoreVerificationService implements VerificationServiceInterface
                 $stalls = 0;
 
                 while (true) {
-                    [$deleted, $remaining] = $this->erasePass($scopeId);
+                    [$deleted, $gone] = $this->erasePass($scopeId);
 
-                    if ($remaining === 0) {
+                    if ($gone) {
                         break;
                     }
 
@@ -792,8 +792,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      * rows deferred because another transaction holds them are passed over, not re-read. Ends when no candidate is
      * left above the cursor.
      *
-     * @return array{int, int} The flows deleted by the pass and the flows the scope still holds afterwards (`0`
-     *                         once the scope row itself is deleted).
+     * @return array{int, bool} The flows deleted by the pass, and whether the scope row itself is gone.
      */
     private function erasePass(int $scopeId): array
     {
@@ -803,15 +802,15 @@ final class CoreVerificationService implements VerificationServiceInterface
         while (true) {
             $result = $this->transact(TransactionOwnershipEnum::Library, 'eraseActor', fn(): array => $this->eraseScopeBatch($scopeId, $cursor));
 
-            if (!is_array($result) || count($result) !== 4 || !is_int($result[0]) || !is_int($result[1]) || !is_int($result[2]) || !is_int($result[3])) {
+            if (!is_array($result) || count($result) !== 4 || !is_int($result[0]) || !is_int($result[1]) || !is_int($result[2]) || !is_bool($result[3])) {
                 throw new VerificationInternalException('Unexpected erase batch result.');
             }
 
-            [$deleted, $cursor, $candidates, $remaining] = $result;
+            [$deleted, $cursor, $candidates, $gone] = $result;
             $deletedInPass += $deleted;
 
-            if ($remaining === 0 || $candidates < self::ERASE_BATCH) {
-                return [$deletedInPass, $remaining];
+            if ($gone || $candidates < self::ERASE_BATCH) {
+                return [$deletedInPass, $gone];
             }
         }
     }
@@ -819,23 +818,25 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * One batch of erasing a scope under its lock.
      *
-     * @return array{int, int, int, int} The flows deleted, the new cursor, the candidates read and the flows the
-     *                                   scope still holds afterwards (`0` once the scope row itself is deleted).
+     * The scope row is deleted only by a batch that also holds its unique key. A request that is waiting for the row
+     * holds that key; the batch then leaves the row, and a later pass takes its turn after that request. The key is
+     * tried before the first plain read, which would open the snapshot and can make a later lock fail.
+     *
+     * @return array{int, int, int, bool} The flows deleted, the new cursor, the candidates read, and whether the scope
+     *                                    row itself is gone.
      */
     private function eraseScopeBatch(int $scopeId, int $afterId): array
     {
-        if ($this->scopes->lockById($scopeId) === null) {
-            return [0, $afterId, 0, 0];
+        $scope = $this->scopes->lockById($scopeId);
+
+        if ($scope === null) {
+            return [0, $afterId, 0, true];
         }
 
+        $deletable = $this->scopes->lockKeyOf($scope);
         [$deleted, $cursor, $candidates] = $this->flows->eraseBatch($scopeId, $afterId, self::ERASE_BATCH);
-        $remaining = $this->flows->countFor($scopeId);
 
-        if ($remaining === 0) {
-            $this->scopes->delete($scopeId);
-        }
-
-        return [$deleted, $cursor, $candidates, $remaining];
+        return [$deleted, $cursor, $candidates, $deletable && $this->flows->countFor($scopeId) === 0 && $this->scopes->delete($scopeId)];
     }
 
     /**

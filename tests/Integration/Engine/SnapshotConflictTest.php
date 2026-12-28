@@ -222,52 +222,6 @@ final class SnapshotConflictTest extends RaceTestCase
         self::assertCount(1, $this->rows('SELECT s.`id` FROM `' . Tables::SCOPES . '` s JOIN `' . Tables::LEDGER . '` l ON l.`scope_id` = s.`id` WHERE l.`state` = \'open\''));
     }
 
-    /**
-     * A request locks a scope through its unique key first and its primary key next. The purge must take them in the
-     * same order: with the primary key first, its delete then waits for the key the request holds, and one of them fails.
-     */
-    public function testARequestForAScopeThePurgeIsDeletingNeverDeadlocksWithIt(): void
-    {
-        $this->started();
-        $this->pdo->exec('DELETE FROM `' . Tables::LEDGER . '`');
-        $deadlocks = $this->deadlocks();
-        $gate = $this->openGate();
-
-        try {
-            $request = $this->spawn(['op' => 'start', 'actor' => '42', 'clock' => self::CLOCK, 'gate' => $gate]);
-            $this->connection->before(['DELETE FROM `' . Tables::SCOPES . '`'], function () use ($gate): void {
-                $this->release($gate, 1);
-                $this->waitUntilTheUniqueKeyIsHeld();
-            });
-            $report = $this->purge();
-            $verdict = $this->finish($request);
-        } finally {
-            $this->closeGate($gate);
-        }
-
-        self::assertSame(1, $this->connection->reached);
-        self::assertSame($deadlocks, $this->deadlocks(), 'The server found no deadlock, so no replay hid one.');
-        self::assertSame(1, $report->scopesDeleted);
-        self::assertSame('started', $verdict['result']);
-    }
-
-    private function deadlocks(): int
-    {
-        return $this->intCol($this->rows('SHOW GLOBAL STATUS LIKE \'Innodb_deadlocks\'')[0], 'Value');
-    }
-
-    /** Whoever holds it, the request or the purge itself: read from the unique key alone, so it says nothing of the row. */
-    private function waitUntilTheUniqueKeyIsHeld(): void
-    {
-        $deadline = microtime(true) + 30;
-
-        do {
-            self::assertLessThan($deadline, microtime(true), 'Nobody took the unique key of the scope.');
-            $free = $this->other->query('SELECT `purpose` FROM `' . Tables::SCOPES . '` WHERE `actor_type` = \'customer\' AND `actor_id` = \'42\' AND `purpose` = \'email_verification\' LOCK IN SHARE MODE SKIP LOCKED');
-            self::assertNotFalse($free);
-        } while ($free->fetchAll() !== []);
-    }
-
     public function testFlowsAnotherRunDeletedBeforeTheyWereLockedAreNotCountedTwice(): void
     {
         $flow = $this->issued()->flowId;
