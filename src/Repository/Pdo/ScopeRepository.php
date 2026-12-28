@@ -175,8 +175,8 @@ final readonly class ScopeRepository
     }
 
     /**
-     * Deletes the scope row, which the caller holds locked. The caller has checked that nothing refers to it. Returns
-     * whether a row was deleted: `false` means no scope with this id existed.
+     * Deletes the scope row, which the caller holds locked together with its unique key. The caller has checked that
+     * nothing refers to it. Returns whether a row was deleted: `false` means no scope with this id existed.
      */
     public function delete(int $scopeId): bool
     {
@@ -232,6 +232,23 @@ final readonly class ScopeRepository
         $statement->execute(['id' => $scopeId]);
 
         return $this->hydrate(Column::row($statement->fetch(PDO::FETCH_ASSOC)));
+    }
+
+    /**
+     * Locks the unique key of a scope whose row the caller holds locked, unless another transaction holds it
+     * (`SKIP LOCKED`). Returns whether the caller holds both now, as {@see self::delete()} needs.
+     *
+     * {@see self::lock()} takes the key first and the row next, so a transaction that holds the key may be waiting for
+     * the caller's row: waiting for the key here, or deleting without it, would be a deadlock.
+     */
+    public function lockKeyOf(ScopeRowDTO $scope): bool
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT `id` FROM `' . Tables::SCOPES . '` WHERE `actor_type` = ? AND `actor_id` = ? AND `purpose` = ? FOR UPDATE SKIP LOCKED',
+        );
+        $statement->execute([$scope->actorType, $scope->actorId, $scope->purpose]);
+
+        return $statement->fetchAll() !== [];
     }
 
     /**
