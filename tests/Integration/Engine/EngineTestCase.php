@@ -302,6 +302,12 @@ abstract class EngineTestCase extends TestCase
         return $rows;
     }
 
+    /** A counter of the server, such as `Innodb_deadlocks` or `Innodb_row_lock_waits`. */
+    protected function counter(string $name): int
+    {
+        return $this->intCol($this->rows('SHOW GLOBAL STATUS LIKE \'' . $name . '\'')[0], 'Value');
+    }
+
     protected function countRows(string $table): int
     {
         $statement = $this->pdo->query('SELECT COUNT(*) FROM `' . $table . '`');

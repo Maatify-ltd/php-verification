@@ -228,7 +228,7 @@ final class SnapshotConflictTest extends RaceTestCase
         $flow = $this->issued()->flowId;
         $this->pdo->exec('UPDATE `' . Tables::LEDGER . '` SET `state` = \'expired\', `active_slot` = NULL, `ended_at` = `created_at`');
         $this->clock->advance('+2 days');
-        $this->connection->before([Tables::LEDGER, 'IN (', 'SKIP LOCKED'], function (): void {
+        $this->connection->before([Tables::LEDGER, 'SKIP LOCKED'], function (): void {
             $this->other->exec('DELETE FROM `' . Tables::CODES . '`');
             $this->other->exec('DELETE FROM `' . Tables::LEDGER . '`');
         });

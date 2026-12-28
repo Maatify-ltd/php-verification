@@ -22,6 +22,9 @@ final class InterleavingPdo extends PDO
 
     private bool $everyTime = false;
 
+    /** @var null|Closure(): mixed */
+    private ?Closure $atCommit = null;
+
     /** How many times the chosen statement was reached. */
     public int $reached = 0;
 
@@ -35,6 +38,27 @@ final class InterleavingPdo extends PDO
         $this->action = $action;
         $this->everyTime = $everyTime;
         $this->reached = 0;
+    }
+
+    /**
+     * Acts right before every commit, when the transaction holds everything it locked.
+     *
+     * @param Closure(): mixed $action
+     */
+    public function beforeEachCommit(Closure $action): void
+    {
+        $this->atCommit = $action;
+        $this->reached = 0;
+    }
+
+    public function commit(): bool
+    {
+        if ($this->atCommit !== null) {
+            ++$this->reached;
+            ($this->atCommit)();
+        }
+
+        return parent::commit();
     }
 
     /** @param array<mixed> $options */

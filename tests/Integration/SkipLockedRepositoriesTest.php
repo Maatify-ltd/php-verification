@@ -111,16 +111,18 @@ final class SkipLockedRepositoriesTest extends TestCase
         self::assertSame([$scope], $this->scopes->lockPurgeable($candidates, $this->now->modify('+1 day')));
     }
 
-    public function testTheLiveFlowAReservationHoldsIsSkipped(): void
+    public function testALapsedReservationAConsumerHoldsIsNotEnded(): void
     {
         $scope = $this->scope();
         $flow = $this->flows->insertOpen($scope, $this->now, $this->now->modify('+10 minutes'), 5);
+        $this->pdo->exec('UPDATE `' . Tables::LEDGER . "` SET `state` = 'active', `code_id` = 1 WHERE `id` = " . $flow);
+        self::assertTrue($this->flows->reserve($flow, 'token', $this->now, 0));
         $this->hold(Tables::LEDGER, '`id` = ?', $flow);
 
-        self::assertSame([], $this->flows->lockLiveSkipLocked($scope));
+        self::assertSame(0, $this->flows->endDueReservations($scope, $this->now));
 
         $this->release();
-        self::assertSame([$flow], array_map(static fn($row) => $row->id, $this->flows->lockLiveSkipLocked($scope)));
+        self::assertSame(1, $this->flows->endDueReservations($scope, $this->now));
     }
 
     public function testASingleHeldFlowRowIsSkipped(): void
@@ -141,27 +143,31 @@ final class SkipLockedRepositoriesTest extends TestCase
         $this->hold(Tables::LEDGER, '`id` = ?', $flow);
 
         self::assertSame([$flow], $this->flows->purgeCandidates($this->now->modify('-1 day'), 0, 10), 'A plain read sees it.');
-        self::assertSame([], $this->flows->lockEnded([$flow]));
+        self::assertSame([], $this->flows->lockFlows([$flow], endedOnly: true));
 
         $this->release();
-        self::assertSame([$flow], $this->flows->lockEnded([$flow]));
+        self::assertSame([$flow], $this->flows->lockFlows([$flow], endedOnly: true));
     }
 
-    public function testAHeldFlowIsLeftAloneByTheEraseBatch(): void
+    public function testAHeldFlowIsLeftAloneByTheErasure(): void
     {
         $scope = $this->scope();
         $flow = $this->endedFlow($scope);
         $this->hold(Tables::LEDGER, '`id` = ?', $flow);
 
-        $this->pdo->beginTransaction();
-        $deleted = $this->flows->eraseBatch($scope, 0, 10);
-        $this->pdo->rollBack();
-        self::assertSame(0, $deleted[0], 'A flow another transaction holds is not erased, and not waited for.');
+        self::assertSame([$flow], $this->flows->idsOf($scope, 0, 10), 'A plain read sees it.');
+        self::assertSame([], $this->flows->lockFlows([$flow], endedOnly: false), 'It is not erased, and not waited for.');
 
         $this->release();
-        $this->pdo->beginTransaction();
-        self::assertSame(1, $this->flows->eraseBatch($scope, 0, 10)[0]);
-        $this->pdo->rollBack();
+        self::assertSame([$flow], $this->flows->lockFlows([$flow], endedOnly: false));
+    }
+
+    public function testThePurgeNeverLocksALiveFlowAndTheErasureDoes(): void
+    {
+        $flow = $this->flows->insertOpen($this->scope(), $this->now, $this->now->modify('+10 minutes'), 5);
+
+        self::assertSame([], $this->flows->lockFlows([$flow], endedOnly: true));
+        self::assertSame([$flow], $this->flows->lockFlows([$flow], endedOnly: false));
     }
 
     public function testAFlowWhoseCodeRowIsHeldIsDeferredWholeByDeleteWithCodes(): void

@@ -153,51 +153,43 @@ final class PurgeExpiredCodes
         // this run, so it cannot hide the due scopes behind it. A scope has at most one live flow, so one visit
         // is enough.
         for ($batch = 0; $batch < $this->maxBatches; ++$batch) {
-            $scopeIds = $this->flows->scopesWithDueFlows($now, $after, $this->batchSize);
+            $due = $this->flows->dueFlows($now, $after, $this->batchSize);
 
-            foreach ($scopeIds as $scopeId) {
-                $counts = $this->runner->run(fn(): array => $this->endDueFlowsOf($scopeId, $now));
+            foreach ($due as $scopeId => $flowId) {
+                $counts = $this->runner->run(fn(): array => $this->endDueFlow($scopeId, $flowId, $now));
                 $expired += $counts[0];
                 $unconfirmed += $counts[1];
             }
 
-            if ($scopeIds === [] || count($scopeIds) < $this->batchSize) {
+            if ($due === [] || count($due) < $this->batchSize) {
                 break;
             }
 
-            $after = max($scopeIds);
+            $after = max(array_keys($due));
         }
 
         return [$expired, $unconfirmed];
     }
 
     /**
+     * Ends one due flow under its scope's lock. The flow is locked by its id: found through an index of the ledger, the
+     * lock would cover the gap where the scope before this one stores its next flow.
+     *
      * @return array{int, int}
      */
-    private function endDueFlowsOf(int $scopeId, DateTimeImmutable $now): array
+    private function endDueFlow(int $scopeId, int $flowId, DateTimeImmutable $now): array
     {
-        if ($this->scopes->lockByIdSkipLocked($scopeId) === null) {
+        $flow = $this->scopes->lockByIdSkipLocked($scopeId) === null ? null : $this->flows->findForUpdateSkipLocked($flowId);
+
+        if ($flow === null) {
             return [0, 0];
         }
 
-        $expired = 0;
-        $unconfirmed = 0;
-
-        foreach ($this->flows->lockLiveSkipLocked($scopeId) as $flow) {
-            if ($flow->state === FlowStateEnum::Consuming) {
-                if ($flow->consumeUntil !== null && $flow->consumeUntil <= $now && $this->flows->markUnconfirmed($flow->id, $now)) {
-                    ++$unconfirmed;
-                }
-
-                continue;
-            }
-
-            if ($flow->expiresAt <= $now && $this->flows->end($flow->id, [FlowStateEnum::Open, FlowStateEnum::Active], FlowStateEnum::Expired, $now)) {
-                ++$expired;
-            }
+        if ($flow->state === FlowStateEnum::Consuming) {
+            return [0, $flow->consumeUntil !== null && $flow->consumeUntil <= $now && $this->flows->markUnconfirmed($flow->id, $now) ? 1 : 0];
         }
 
-        return [$expired, $unconfirmed];
+        return [$flow->expiresAt <= $now && $this->flows->end($flow->id, [FlowStateEnum::Open, FlowStateEnum::Active], FlowStateEnum::Expired, $now) ? 1 : 0, 0];
     }
 
     /**
@@ -219,7 +211,7 @@ final class PurgeExpiredCodes
                 break;
             }
 
-            [$deleted, $codeCount] = $this->runner->run(fn(): array => $this->flows->deleteWithCodes($this->flows->lockEnded($candidates)));
+            [$deleted, $codeCount] = $this->runner->run(fn(): array => $this->flows->deleteWithCodes($this->flows->lockFlows($candidates, endedOnly: true)));
             $flows += $deleted;
             $codes += $codeCount;
 
