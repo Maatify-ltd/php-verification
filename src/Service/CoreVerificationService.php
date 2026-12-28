@@ -802,18 +802,21 @@ final class CoreVerificationService implements VerificationServiceInterface
         $cursor = 0;
 
         while (true) {
-            $result = $this->transact(TransactionOwnershipEnum::Library, 'eraseActor', fn(): array => $this->eraseScopeBatch($scopeId, $cursor));
+            $candidates = $this->beforeTheLock('eraseActor', fn(): array => $this->flows->idsOf($scopeId, $cursor, self::ERASE_BATCH));
+            $result = $this->transact(TransactionOwnershipEnum::Library, 'eraseActor', fn(): array => $this->eraseScopeBatch($scopeId, $candidates));
 
-            if (!is_array($result) || count($result) !== 4 || !is_int($result[0]) || !is_int($result[1]) || !is_int($result[2]) || !is_bool($result[3])) {
+            if (!is_array($result) || count($result) !== 2 || !is_int($result[0]) || !is_bool($result[1])) {
                 throw new VerificationInternalException('Unexpected erase batch result.');
             }
 
-            [$deleted, $cursor, $candidates, $gone] = $result;
+            [$deleted, $gone] = $result;
             $deletedInPass += $deleted;
 
-            if ($gone || $candidates < self::ERASE_BATCH) {
+            if ($gone || count($candidates) < self::ERASE_BATCH) {
                 return [$deletedInPass, $gone];
             }
+
+            $cursor = max($candidates);
         }
     }
 
@@ -824,21 +827,22 @@ final class CoreVerificationService implements VerificationServiceInterface
      * holds that key; the batch then leaves the row, and a later pass takes its turn after that request. The key is
      * tried before the first plain read, which would open the snapshot and can make a later lock fail.
      *
-     * @return array{int, int, int, bool} The flows deleted, the new cursor, the candidates read, and whether the scope
-     *                                    row itself is gone.
+     * @param list<int> $candidates The flows to erase, read before the transaction.
+     *
+     * @return array{int, bool} The flows deleted, and whether the scope row itself is gone.
      */
-    private function eraseScopeBatch(int $scopeId, int $afterId): array
+    private function eraseScopeBatch(int $scopeId, array $candidates): array
     {
         $scope = $this->scopes->lockById($scopeId);
 
         if ($scope === null) {
-            return [0, $afterId, 0, true];
+            return [0, true];
         }
 
         $deletable = $this->scopes->lockKeyOf($scope);
-        [$deleted, $cursor, $candidates] = $this->flows->eraseBatch($scopeId, $afterId, self::ERASE_BATCH);
+        [$deleted] = $this->flows->deleteWithCodes($this->flows->lockFlows($candidates, endedOnly: false));
 
-        return [$deleted, $cursor, $candidates, $deletable && $this->flows->countFor($scopeId) === 0 && $this->scopes->delete($scopeId)];
+        return [$deleted, $deletable && $this->flows->countFor($scopeId) === 0 && $this->scopes->delete($scopeId)];
     }
 
     /**
