@@ -52,7 +52,7 @@ A consumer reads the Package Reference, which is written for that purpose and sh
 
 - Where the two files differ about the public contract, the Package Reference decides and the design is corrected.
 - `docs/design.md` keeps the reasons, the approved decisions D1–D22 and the internal invariants, such as the Redis key layout and script rules.
-- A public guarantee or a rule a consumer must follow belongs in the Package Reference even when the design explains it. One was missing and is added with this record: how to choose `maxTtlSeconds` in the `history` of a Redis adapter.
+- A public guarantee or a rule a consumer must follow belongs in the Package Reference even when the design explains it. The rules found missing when this record was written are added with it: how to declare the `history` of a Redis adapter (`maxTtlSeconds`, removed purposes, a key that contradicts the declaration) and what to do when an adapter is removed; stopping `startFlow` and `verify` before an erasure, or before an invalidation that must be complete; and ids that are unique only within a tenant.
 - The DocBlocks of the public types state the same contract symbol by symbol and must agree with the Package Reference.
 - The Decision Index names the current owner. The records of `DEC-006` to `DEC-008` keep their text; the design sections they name are where their rationale is.
 
