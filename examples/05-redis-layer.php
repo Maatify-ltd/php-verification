@@ -5,7 +5,7 @@ declare(strict_types=1);
 // Example 5: the optional Redis layer (read cache and issuance throttle), over Predis.
 //
 //   Input        a Redis client library you chose (here Predis; phpredis has its own bridge) wrapped by a bridge
-//   Public call  the same service, with two optional constructor arguments: `throttle` and `cache`
+//   Public call  the same service, with two optional arguments of VerificationFactory::fromPdo(): `throttle` and `cache`
 //   Result       the same verification decisions from the database; the cache only speeds display reads and the
 //                throttle refuses issuance early from counts kept in Redis
 //   Boundary     Redis is not a source of truth: flushing it loses throttle counts (a weaker issuance limit) and

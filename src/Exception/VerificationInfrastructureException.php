@@ -10,8 +10,10 @@ use Maatify\Exceptions\Exception\System\SystemMaatifyException;
 use Throwable;
 
 /**
- * An infrastructure or configuration failure: a database error, a lock timeout, a failed or unknown commit, or a
- * throttle backend that cannot answer.
+ * An infrastructure or configuration failure the library classifies: a deadlock, a lock wait timeout in a
+ * library-owned transaction, a scope purged while it was being created, a key that cannot be used
+ * ({@see VerificationKeyUnavailableException}), or a throttle or cache backend that cannot answer or whose reply the
+ * library does not accept. Any other storage error, a commit whose outcome is unknown included, keeps its own type.
  *
  * The operation rolled back or its outcome is treated conservatively (see each operation); nothing is charged to
  * the guess budget for it. A throttle or cache whose backend cannot answer throws this (or a subclass) so the

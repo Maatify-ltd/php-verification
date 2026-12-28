@@ -6,7 +6,7 @@ declare(strict_types=1);
 //
 //   Input        actor + purpose, then the code the user typed
 //   Public call  issue(), inspect(), verify(), latestFlow()
-//   Result       Issued | CooldownActive, a FlowView, a LatestFlow, a VerificationSuccess or a library exception
+//   Result       IssuedDTO | CooldownActiveDTO, a FlowViewDTO, a LatestFlowDTO, a VerificationSuccessDTO or a library exception
 //   Boundary     delivering the code (email/SMS) and acting on the success are yours
 
 use Maatify\Verification\Exception\InvalidVerificationCodeException;

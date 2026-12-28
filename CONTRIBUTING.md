@@ -55,13 +55,23 @@ The style baseline is PER Coding Style 3.0 through PHP-CS-Fixer (`composer forma
 
 ## CI tooling installation policy
 
-The CI workflow standard (§12) allows a downloaded CI validator when the repository documents an integrity-verifiable installation policy. This repository has exactly one such download, `scripts/lint-workflows.sh` (run as `scripts/lint-workflows.sh .github/workflows`; it is development tooling and is not shipped in the distributed archive):
+The CI workflow standard (§12) allows a downloaded CI tool when the repository documents an integrity-verifiable installation policy. This repository has two such downloads. Both are development tooling and neither is shipped in the distributed archive.
+
+**Composer**, through `scripts/install-composer.sh [target]` (CI runs it in every PHP job):
+
+- it installs **one pinned Composer release** (`COMPOSER_VERSION` in the script) from getcomposer.org, never a floating one;
+- the file is checked against a **pinned SHA-256** (`COMPOSER_SHA256`) before it is made executable, and the script fails if the checksum differs or no checksum tool is available;
+- the default target is `/usr/local/bin/composer`, so on your own machine pass a path you own, or keep the Composer you have.
+
+`composer verify:composer-capability` then checks that the Composer in use is 2.10.0 or newer, whoever installed it: the dependency-policy gate needs the policy model of that release, and an older Composer would ignore the policy silently. To move to a newer Composer, change `COMPOSER_VERSION` and `COMPOSER_SHA256` together from the release's published checksum.
+
+**actionlint**, through `scripts/lint-workflows.sh` (run as `scripts/lint-workflows.sh .github/workflows`):
 
 - it installs **actionlint at one pinned version** (the `version` variable of the script) from the project's GitHub release, never a floating one;
 - the archive is checked against a **pinned SHA-256 per platform** (Linux and macOS, amd64 and arm64) before anything is extracted, and the script fails if the checksum differs or the platform has no pinned build;
 - it runs in a temporary directory that is removed on exit, so nothing is installed into the repository or the host, and it never edits a workflow.
 
-It downloads on each run on purpose: the validator is small, a cache would add state that the integrity check already makes unnecessary, and the gate stays reproducible on a clean machine. To move to a newer actionlint, change `version` and all four SHA-256 values together from the release's published checksums, and run `scripts/lint-workflows.sh .github/workflows` on Linux and macOS in the same change.
+This validator is downloaded on each run on purpose: the validator is small, a cache would add state that the integrity check already makes unnecessary, and the gate stays reproducible on a clean machine. To move to a newer actionlint, change `version` and all four SHA-256 values together from the release's published checksums, and run `scripts/lint-workflows.sh .github/workflows` on Linux and macOS in the same change.
 
 ## PHP interpreter check
 

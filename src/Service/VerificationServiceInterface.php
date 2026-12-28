@@ -53,8 +53,8 @@ use SensitiveParameter;
  * {@see CoreVerificationService} implements them; the status and the guarantees per operation are in
  * `VERIFICATION_PACKAGE_REFERENCE.md`.
  *
- * Transactions: `issue`, `materialize` and `verify` always run in a transaction the library owns and refuse an
- * already open one. `startFlow`, `releaseIssuance` and `invalidateAllFor` accept either ownership. The library
+ * Transactions: `issue`, `materialize`, `prepareWithoutCode` and `verify` always run in a transaction the library owns
+ * and refuse an already open one. `startFlow`, `releaseIssuance` and `invalidateAllFor` accept either ownership. The library
  * never begins, commits or replays inside a consumer-owned transaction. `finalizeConsumption` runs only inside
  * the consumer's transaction, and `releaseConsumption`, `eraseActor` and the periodic purge only in the library's.
  *
@@ -124,6 +124,7 @@ interface VerificationServiceInterface
      * @throws FlowInvalidatedException When the consumer invalidated it.
      * @throws FlowExhaustedException When it used all of its attempts.
      * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not ended in one of the states above.
+     * @throws PolicyNotRegisteredException When no policy is registered for the flow's actor type and purpose.
      * @throws VerificationKeyUnavailableException When no fingerprint key is available.
      * @throws ActiveTransactionException Inside an open transaction.
      */
@@ -157,6 +158,7 @@ interface VerificationServiceInterface
      * @throws FlowInvalidatedException When the consumer invalidated it.
      * @throws FlowExhaustedException When it used all of its attempts.
      * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not ended in one of the states above.
+     * @throws PolicyNotRegisteredException When no policy is registered for the flow's actor type and purpose.
      * @throws VerificationKeyUnavailableException When no fingerprint key is available.
      * @throws ActiveTransactionException Inside an open transaction.
      */
@@ -359,6 +361,7 @@ interface VerificationServiceInterface
      *              no longer the live flow, or not a genuine issuance: its raw code must re-derive the stored
      *              fingerprint, so a copied fingerprint alone releases nothing).
      *
+     * @throws PolicyNotRegisteredException When no policy is registered for the flow's actor type and purpose.
      * @throws ReleaseNotAllowedException For an eligibility-neutral policy.
      * @throws VerificationKeyUnavailableException When the key of the stored fingerprint is unavailable; nothing is released.
      * @throws ActiveTransactionException With `Library` ownership inside an open transaction.

@@ -14,10 +14,11 @@ One name per concept, used by the design, the code and the DDL. A column listed 
 |---|---|
 | `id` | Scope identifier. |
 | `actor_type`, `actor_id`, `purpose` | The scope key. Byte-exact binary collation; formats of `ActorType`, `ActorKey` and `VerificationPurpose`. |
-| `latest_flow_id` | Pointer to the newest flow, for ordering and diagnosis only. It is never a validity criterion. |
+| `latest_flow_id` | Pointer to the newest flow, which `latestFlow` reads. It is never a validity criterion. |
 | `failure_total` | Monotonic count of charged attempts; never decreases. Failed attempts are charged; under an eligibility-neutral policy the attempt that an immediate consumption proved is charged too, so there the column counts attempts, not failures only (`DEC-008`). |
 | `failure_base` | Non-decreasing reset base. A neutral immediate success leaves the base unchanged during a running window. The first charge after expiry sets it to the previous total, including when that charge is a neutral immediate success. The effective count is zero outside the window and otherwise equals `failure_total - failure_base`; it is not a column. |
 | `failure_window_started_at` | Start of the fixed guess-budget window, set when an attempt is charged and no window is running. |
+| `created_at` | UTC time the scope row was created. |
 
 ### `verification_issuance_ledger` — one row per accepted flow
 

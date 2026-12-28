@@ -43,7 +43,7 @@ A standalone Composer library that issues short-lived one-time codes to a generi
 
 ## Requirements
 
-- PHP `^8.4` with `ext-pdo` and `ext-pdo_mysql`. Verified minors: 8.4 (lowest and latest dependencies), 8.5 and 8.6.
+- PHP `^8.4` with `ext-ctype`, `ext-pdo` and `ext-pdo_mysql`. Verified minors: 8.4 (lowest and latest dependencies), 8.5 and 8.6.
 - MariaDB 11.4. It is the only qualified database; MySQL, other MariaDB versions and other engines are not supported.
 - Installed with Composer: `maatify/exceptions`, `maatify/php-persistence`, `maatify/shared-common` and `psr/log`.
 - Optional: `ext-redis` or `predis/predis` only if you use the Redis layer; the package does not require either (this repository lists both in `require-dev` to test the layer, which is a development requirement only).
@@ -87,7 +87,7 @@ Three tables (`verification_codes`, `verification_scopes`, `verification_issuanc
 
 ## Exception and Error Propagation
 
-Every refusal of a verification is an exception from the library's hierarchy (wrong, used, expired, exhausted, rate limited), carrying an HTTP status and, where it applies, `retryAfterSeconds`. A deadlock, or a lock wait timeout in a library-owned transaction, is a retryable `VerificationInfrastructureException` (inside your own transaction a lock wait timeout rolls back only its statement, so it reaches you as the original `PDOException` and you roll your transaction back);a key that cannot be used is its subclass `VerificationKeyUnavailableException`: retryable when the key store did not answer, not retryable when the key or version is invalid as configured (withdrawn, unknown, too short), since a rerun cannot fix that. The shipped Redis throttle and cache fail with a non-retryable `VerificationInfrastructureException` (a failed command or a reply the library does not accept), and the throttle fails closed. A replacement throttle's own exception is not renamed or reclassified: it reaches you as it is (retryable or not, inside the library's family or not), and nothing is started. Nothing the library cannot classify is renamed: any other storage error reaches you as the original `PDOException`, and a programming error as the original `Error`. Never read any of these as a verification result. Cooldown and "already active" are results, not exceptions. An exception does not by itself tell what happened to a transaction, `VerificationInternalException` included (it can be raised before any transaction, inside one, or after a commit): the library rolls back only a transaction it began, and with `Consumer` ownership it never rolls yours back, so on any exception you roll your transaction back yourself. A `maxDeadlockRetries` outside 0 to 3 makes `VerificationFactory::fromPdo()` and `purgeFromPdo()` throw the persistence package's `InvalidTransactionConfigurationException`, unwrapped.
+Every refusal of a verification is an exception from the library's hierarchy (wrong, used, expired, exhausted, rate limited), carrying an HTTP status and, where it applies, `retryAfterSeconds`. A deadlock, or a lock wait timeout in a library-owned transaction, is a retryable `VerificationInfrastructureException` (inside your own transaction a lock wait timeout rolls back only its statement, so it reaches you as the original `PDOException` and you roll your transaction back); a key that cannot be used is its subclass `VerificationKeyUnavailableException`: retryable when the key store did not answer, not retryable when the key or version is invalid as configured (withdrawn, unknown, too short), since a rerun cannot fix that. The shipped Redis throttle and cache fail with a non-retryable `VerificationInfrastructureException` (a failed command or a reply the library does not accept), and the throttle fails closed. A replacement throttle's own exception is not renamed or reclassified: it reaches you as it is (retryable or not, inside the library's family or not), and nothing is started. Nothing the library cannot classify is renamed: any other storage error reaches you as the original `PDOException`, and a programming error as the original `Error`. Never read any of these as a verification result. Cooldown and "already active" are results, not exceptions. An exception does not by itself tell what happened to a transaction, `VerificationInternalException` included (it can be raised before any transaction, inside one, or after a commit): the library rolls back only a transaction it began, and with `Consumer` ownership it never rolls yours back, so on any exception you roll your transaction back yourself. A `maxDeadlockRetries` outside 0 to 3 makes `VerificationFactory::fromPdo()` and `purgeFromPdo()` throw the persistence package's `InvalidTransactionConfigurationException`, unwrapped.
 
 ## Security and Trust Boundaries
 
@@ -95,7 +95,7 @@ A raw code or key never reaches a log, a message or a serialization; the fingerp
 
 ## Examples
 
-[`examples/`](examples/) holds five runnable examples (issue and verify, an eligibility-neutral recovery flow, consuming in your own transaction, the read cache, the optional Redis layer). They use the public API and the production autoloader; `composer verify:examples` runs them against a disposable database.
+[`examples/`](examples/) holds six runnable examples (issue and verify, an eligibility-neutral recovery flow, consuming in your own transaction, the read cache, the optional Redis layer, releasing an undelivered code and the purge). They use the public API and the production autoloader; `composer verify:examples` runs them against a disposable database.
 
 ## Documentation
 
@@ -106,7 +106,7 @@ A raw code or key never reaches a log, a message or a serialization; the fingerp
 
 ## Quality Status
 
-PHPStan level max on the resolved dependency graph, PER-CS formatting, Unit and Integration suites on MariaDB 11.4 (twice per run, with a residue check), a Consumer Verification Harness from two clean states, an examples smoke run, and the qualification gates listed in the Package Reference (eligibility neutrality with a timing distribution, a single time source, the dependency boundary). All run in CI on PHP 8.4 (lowest and latest), 8.5 and 8.6.
+PHPStan level max on the resolved dependency graph, Unit and Integration suites on MariaDB 11.4 (twice per run, with a residue check), a Consumer Verification Harness from two clean states, an examples smoke run, and the qualification gates listed in the Package Reference (eligibility neutrality with a timing distribution, a single time source, the dependency boundary). All of these run in CI on PHP 8.4 (lowest and latest dependencies), 8.5 and 8.6. The PER-CS formatting check and the distributed-archive check run once, on PHP 8.4.
 
 ## Development and Testing
 
@@ -128,7 +128,7 @@ PHPStan level max on the resolved dependency graph, PER-CS formatting, Unit and 
 | `composer verify:consumer` | Consumer Verification Harness from two clean states, installing what `git archive` ships: the public workflow, reservation consumption, invalidation, read cache, erasure, purge and a two-process race | tests |
 | `composer verify:examples` | Every example against a disposable database | tests |
 | `composer verify:archive` | The tree `git archive` ships: consumer files present, no development asset, and the Unit suite passes inside the installed archive | quality |
-| `composer verify:composer-capability` (runs `scripts/verify-composer-capability.sh`) | The pinned Composer version and its capabilities | quality, tests |
+| `composer verify:composer-capability` (runs `scripts/verify-composer-capability.sh`) | The installed Composer is 2.10.0 or newer, which the dependency-policy gate needs | quality, tests |
 | `scripts/lint-workflows.sh .github/workflows` | Workflow files | workflow-lint |
 
 **Local requirements.** `composer test:integration`, `composer verify:consumer` and `composer verify:examples` need Docker with the Compose plugin and `openssl` (they start and remove a disposable MariaDB 11.4 and Redis 7.4). The Redis layer's tests need `ext-redis` (pinned `6.3.0` in CI); without it run `composer install --ignore-platform-req=ext-redis` and expect those tests to fail. See [CONTRIBUTING.md](CONTRIBUTING.md#development-prerequisites).

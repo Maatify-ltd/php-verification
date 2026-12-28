@@ -28,6 +28,7 @@ use Maatify\Verification\Exception\FlowExhaustedException;
 use Maatify\Verification\Exception\FlowInvalidatedException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
 use Maatify\Verification\Exception\NoActiveTransactionException;
+use Maatify\Verification\Exception\PolicyNotRegisteredException;
 use Maatify\Verification\Exception\ReleaseNotAllowedException;
 use Maatify\Verification\Exception\ReservationExpiredException;
 use Maatify\Verification\Exception\ReservationSupersededException;
@@ -101,7 +102,10 @@ use Throwable;
  * that the next write under the scope lock applies.
  *
  * Each operation reads the injected clock once and uses that instant throughout, the built-in throttle
- * included; `issue` is two operations (`startFlow`, then `materialize`), each with its own read.
+ * included. The exceptions: `issue` is two operations (`startFlow`, then `materialize`), each with its own read, and
+ * releasing the flow of a failed second one reads it again; `invalidateAllFor` reads it once per scope; a `Cached`
+ * `inspect` reads it for the lookup and again when the database has to answer; and a transaction replayed after a
+ * deadlock reads it anew.
  */
 final class CoreVerificationService implements VerificationServiceInterface
 {
@@ -118,7 +122,7 @@ final class CoreVerificationService implements VerificationServiceInterface
 
     private const int ERASE_BATCH = 100;
 
-    /** Consecutive batches that deleted nothing because the rows were locked elsewhere, before erasure reports `Failed`. */
+    /** Consecutive passes over a scope that deleted nothing because the rows were locked elsewhere, before erasure reports `Failed`. */
     private const int ERASE_STALLS = 3;
 
     /**
@@ -191,7 +195,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::materialize()
      *
-     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function materialize(FlowId $flowId): IssuedCode
     {
@@ -206,6 +210,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      * @throws FlowInvalidatedException When the consumer invalidated it.
      * @throws FlowExhaustedException When it used all of its attempts.
      * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not ended in one of the states above.
+     * @throws PolicyNotRegisteredException When no policy is registered for the flow's actor type and purpose.
      * @throws VerificationKeyUnavailableException When no fingerprint key is available.
      * @throws ActiveTransactionException Inside an open transaction.
      * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock or a lock wait timeout); retryable, nothing is kept. Any other storage error propagates unchanged.
@@ -278,7 +283,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::verify()
      *
-     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function verify(
         ActorKey $actor,

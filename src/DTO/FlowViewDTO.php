@@ -18,8 +18,7 @@ use JsonSerializable;
  * issued or was materialized: a flow that has a code and a flow that never will look the same, and a reserved
  * (`consuming`) flow is reported as live. The view never decides anything; a cached copy may lag by the cache TTL
  * and must not feed a protection key.
- */
-/**
+ *
  * @implements IteratorAggregate<int, LiveFlowDTO>
  */
 final readonly class FlowViewDTO implements IteratorAggregate, JsonSerializable

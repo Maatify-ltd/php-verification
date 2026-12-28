@@ -112,7 +112,8 @@ final readonly class ScopeRepository
     }
 
     /**
-     * Deletes the scope row, which the caller holds locked. The caller has checked that nothing refers to it.
+     * Deletes the scope row, which the caller holds locked. The caller has checked that nothing refers to it. Returns
+     * whether a row was deleted: `false` means no scope with this id existed.
      */
     public function delete(int $scopeId): bool
     {
@@ -157,8 +158,8 @@ final readonly class ScopeRepository
     /**
      * Locks an existing scope by its id (`SELECT ... FOR UPDATE`); `null` when it no longer exists.
      *
-     * For the operations that start from a flow id (`materialize`, `releaseIssuance`): they find the flow without
-     * a lock, then take the scope lock first, as the lock order requires, and re-read the flow under it.
+     * For the operations that start from a flow id (`materialize`, `prepareWithoutCode`, `releaseIssuance`): they find
+     * the flow without a lock, then take the scope lock first, as the lock order requires, and re-read the flow under it.
      */
     public function lockById(int $scopeId): ?ScopeRowDTO
     {
@@ -175,7 +176,8 @@ final readonly class ScopeRepository
      *
      * `$base` must not exceed `$total` (the schema refuses otherwise) and neither may decrease; the caller
      * derives both from the locked row, so a plain assignment is race-free. A `null` `$windowStartedAt` clears the
-     * window, which is what a successful verification does.
+     * window, which is what a successful verification does when it resets the budget (an immediate one under an
+     * eligibility-neutral policy does not).
      */
     public function writeBudget(int $scopeId, int $total, int $base, ?DateTimeImmutable $windowStartedAt): void
     {
@@ -192,7 +194,7 @@ final readonly class ScopeRepository
     }
 
     /**
-     * Points the scope at its newest flow (ordering and diagnosis only). Returns whether the row **changed**: it
+     * Points the scope at its newest flow, which `latestFlow` reads; it is never a validity criterion. Returns whether the row **changed**: it
      * is `false` both for a missing scope and for a scope that already pointed at this flow, because MariaDB
      * counts changed rows, not matched ones.
      */
