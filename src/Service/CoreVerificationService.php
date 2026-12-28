@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Service;
 
+use Closure;
 use Maatify\Verification\Exception\VerificationInternalException;
 use Maatify\Verification\Exception\VerificationKeyUnavailableException;
 use Maatify\Verification\Exception\InvalidValueException;
@@ -220,8 +221,13 @@ final class CoreVerificationService implements VerificationServiceInterface
         $this->prepare($flowId, false);
     }
 
-    /** The one preparation path of both commands; `null` when the flow was prepared without a code. */
-    private function prepare(FlowId $flowId, bool $withCode): ?IssuedCode
+    /**
+     * The one preparation path of both commands; `null` when the flow was prepared without a code.
+     *
+     * @param null|Closure(): void $onFailedCommit Called when the work was done and its commit then failed, whatever
+     *                                             reached the database, before the failure reaches the caller.
+     */
+    private function prepare(FlowId $flowId, bool $withCode, ?Closure $onFailedCommit = null): ?IssuedCode
     {
         $this->assertOwnership(TransactionOwnershipEnum::Library);
 
@@ -238,13 +244,22 @@ final class CoreVerificationService implements VerificationServiceInterface
             throw new ReservationExpiredException('The flow no longer exists.');
         }
 
+        $onlyTheCommitIsLeft = false;
+        $work = function () use ($flowId, $scopeId, $withCode, &$onlyTheCommitIsLeft): IssuedCode|Throwable|null {
+            $prepared = $this->prepareUnderLock($flowId, $scopeId, $withCode);
+            $onlyTheCommitIsLeft = true;
+
+            return $prepared;
+        };
+
         try {
-            $result = $this->transact(
-                TransactionOwnershipEnum::Library,
-                self::PREPARATION,
-                fn(): IssuedCode|Throwable|null => $this->prepareUnderLock($flowId, $scopeId, $withCode),
-            );
+            $result = $this->transact(TransactionOwnershipEnum::Library, self::PREPARATION, $work);
+            $onlyTheCommitIsLeft = false;
         } finally {
+            if ($onlyTheCommitIsLeft && $onFailedCommit !== null) {
+                $onFailedCommit();
+            }
+
             $this->afterFlowWrite($flowId->value, self::PREPARATION);
         }
 
@@ -258,7 +273,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::issue()
      *
-     * @throws VerificationInfrastructureException When a stage was rolled back and can be rerun (a deadlock, or a lock wait timeout; both stages are library-owned); retryable. A failed start keeps nothing; a failed second stage keeps the start, which committed first, and the still `open` flow is released on a best-effort basis. A lost commit answer is not classified: it propagates as the original PDOException, and the second stage may then have committed (the flow `active` with its code, not released). Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When a stage was rolled back and can be rerun (a deadlock, or a lock wait timeout; both stages are library-owned); retryable. A failed start keeps nothing; a failed second stage keeps the start, which committed first, and the still `open` flow is released on a best-effort basis. A failed commit of the second stage is not classified: it propagates as the original PDOException, nothing is released, and the stage may have committed (the flow `active` with its code) or not (the flow `open` until it expires or is replaced). Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function issue(
         ActorKey $actor,
@@ -271,10 +286,23 @@ final class CoreVerificationService implements VerificationServiceInterface
             return $started instanceof IssueOutcomeInterface ? $started : throw new VerificationInternalException('Unexpected start outcome.');
         }
 
+        $commitFailed = false;
+        $onFailedCommit = static function () use (&$commitFailed): void {
+            $commitFailed = true;
+        };
+
         try {
-            return new IssuedDTO($this->materialize($started->flowId));
+            return new IssuedDTO($this->prepare($started->flowId, true, $onFailedCommit) ?? throw new VerificationInternalException('Unexpected materialize result.'));
         } catch (Throwable $failure) {
-            $this->releaseUnissued($started->flowId);
+            if ($commitFailed) {
+                // A failed commit is no evidence that the connection can be used again, so nothing is cleaned up on it (DEC-009).
+                $this->log('warning', 'The commit that issues a code failed; its flow is left as the database has it.', [
+                    'flow_id' => $started->flowId->value,
+                    'exception' => $failure::class,
+                ]);
+            } else {
+                $this->releaseUnissued($started->flowId);
+            }
 
             throw $failure;
         }
@@ -1275,14 +1303,14 @@ final class CoreVerificationService implements VerificationServiceInterface
     }
 
     /**
-     * Best effort after a failed second stage of `issue`, safe whatever the outcome of that stage's commit.
+     * Best effort after a second stage of `issue` that failed before its commit; never after a failed commit, which
+     * says nothing about whether the connection can be used again (DEC-009).
      *
      * A raw code is returned only after its transaction commits, and that same transaction moves the flow from
      * `open` to `active`. A flow still `open` therefore never had a code issued, and only such a flow is ended
-     * (the update is conditional on `open`): when the failed commit in fact went through, the flow is `active`
-     * and stays untouched, an undelivered but committed issuance that the ladder, the floor and the throttle keep
-     * counting. An `open` flow that another caller prepared without a code meanwhile is not ended either: it is
-     * prepared, not unissued. Failing here leaves the flow `open` until it expires, equally counted (conservative).
+     * (the update is conditional on `open`). An `open` flow that another caller prepared without a code meanwhile is
+     * not ended either: it is prepared, not unissued. Failing here leaves the flow `open` until it expires, equally
+     * counted (conservative).
      */
     private function releaseUnissued(FlowId $flowId): void
     {

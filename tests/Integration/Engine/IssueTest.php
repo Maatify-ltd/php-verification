@@ -24,6 +24,7 @@ use Maatify\Verification\DTO\IssuedDTO;
 use Maatify\Verification\Tests\Integration\Support\FaultingPdo;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Support\Policies;
+use Maatify\Verification\Tests\Support\CollectingLogger;
 use Maatify\Verification\Tests\Support\StaticKeys;
 use Maatify\Verification\ValueObject\FlowId;
 
@@ -225,39 +226,54 @@ final class IssueTest extends EngineTestCase
     }
 
     /**
-     * The second stage's commit outcome is unknown and the work DID commit: the flow is `active` with its code, so
-     * the best-effort cleanup (which only ends a flow still `open`) cannot undo it. The caller gets the
-     * original storage error and never the raw code; the committed issuance stays, counted by the cooldown.
+     * The second stage's commit outcome is unknown and the work DID commit: the flow is `active` with its code. The
+     * caller gets the original storage error and never the raw code; the committed issuance stays, counted by the
+     * cooldown, and nothing more is sent on the connection whose commit failed (DEC-009).
      */
-    public function testAnUnknownMaterializeCommitThatDidCommitIsNeverUndoneByTheCleanup(): void
+    public function testAnUnknownMaterializeCommitThatDidCommitIsLeftAsItIs(): void
     {
-        $pdo = IntegrationDatabase::connect(FaultingPdo::class);
-        self::assertInstanceOf(FaultingPdo::class, $pdo);
-        $pdo->failCommit(2, true);
-        $service = $this->build(pdo: $pdo);
-
-        self::assertSame(PDOException::class, $this->thrown(fn() => $service->issue($this->actor(), $this->email())), 'A lost connection is not classified as retryable and reaches the caller as it is.');
+        $logger = $this->issueWithALostSecondCommit(true);
 
         $flow = $this->rows('SELECT `id`, `state` FROM `' . Tables::LEDGER . '`');
         self::assertCount(1, $flow);
         self::assertSame('active', $this->strCol($flow[0], 'state'), 'The committed issuance must not be released.');
         self::assertSame(1, $this->countRows(Tables::CODES), 'Its code row is kept.');
+        self::assertCount(1, $logger->lines);
     }
 
-    /** The commit never reached the server: nothing was issued, so the flow that stayed `open` is released. */
-    public function testAnUnknownMaterializeCommitThatDidNotCommitReleasesTheUnissuedFlow(): void
+    /**
+     * The commit never reached the server: nothing was issued, and the flow is left `open` until it expires or is
+     * replaced. Releasing it would need the connection whose commit has just failed (DEC-009).
+     */
+    public function testAnUnknownMaterializeCommitThatDidNotCommitLeavesTheFlowOpen(): void
+    {
+        $logger = $this->issueWithALostSecondCommit(false);
+
+        $flow = $this->rows('SELECT `id`, `state` FROM `' . Tables::LEDGER . '`');
+        self::assertCount(1, $flow);
+        self::assertSame('open', $this->strCol($flow[0], 'state'));
+        self::assertSame(0, $this->countRows(Tables::CODES), 'No code was stored.');
+        self::assertSame(['warning: The commit that issues a code failed; its flow is left as the database has it.'], $logger->lines);
+        self::assertSame([['flow_id' => $this->intCol($flow[0], 'id'), 'exception' => PDOException::class]], $logger->contexts, 'The class of the failure and never its message.');
+
+        $this->clock->advance('+301 seconds');
+        self::assertInstanceOf(IssuedDTO::class, $this->service->issue($this->actor(), $this->email()), 'After the wait a new issue replaces it, on a sound connection.');
+        self::assertSame(FlowStateEnum::Superseded, $this->stateOf($this->intCol($flow[0], 'id')));
+    }
+
+    /** `issue` on a connection that loses the answer to the second commit, the one that issues the code. */
+    private function issueWithALostSecondCommit(bool $commitFirst): CollectingLogger
     {
         $pdo = IntegrationDatabase::connect(FaultingPdo::class);
         self::assertInstanceOf(FaultingPdo::class, $pdo);
-        $pdo->failCommit(2, false);
-        $service = $this->build(pdo: $pdo);
+        $pdo->failCommit(2, $commitFirst);
+        $logger = new CollectingLogger();
+        $service = $this->build(pdo: $pdo, logger: $logger);
 
         self::assertSame(PDOException::class, $this->thrown(fn() => $service->issue($this->actor(), $this->email())), 'A lost connection is not classified as retryable and reaches the caller as it is.');
+        self::assertSame(0, $pdo->usesAfterTheFailure, 'A failed commit is no evidence that the connection can be used again.');
 
-        $flow = $this->rows('SELECT `state` FROM `' . Tables::LEDGER . '`');
-        self::assertCount(1, $flow);
-        self::assertSame('released', $this->strCol($flow[0], 'state'));
-        self::assertSame(0, $this->countRows(Tables::CODES), 'No code was stored.');
+        return $logger;
     }
 
     public function testNewIssuanceUsesTheCurrentKeyVersion(): void
