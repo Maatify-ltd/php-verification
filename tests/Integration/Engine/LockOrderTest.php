@@ -261,9 +261,10 @@ final class LockOrderTest extends RaceTestCase
 
     /**
      * A known cost, stated in the Package Reference: the server checks the one live flow of a scope by locking the next
-     * entry of that index too, and it is the next scope's. If this test fails, correct the reference with it.
+     * entry of that index too, and it is the next scope's, or the end of the index, where new scopes start. If this test
+     * fails, correct the reference with it.
      */
-    public function testReplacingAFlowInAConsumersTransactionHoldsBackOnlyTheNextScopeUntilTheCommit(): void
+    public function testReplacingAFlowInAConsumersTransactionHoldsBackTheScopeNextToItUntilTheCommit(): void
     {
         foreach (['41', '42', '43'] as $id) {
             $this->started($id);
@@ -284,6 +285,11 @@ final class LockOrderTest extends RaceTestCase
         $this->pdo->beginTransaction();
         self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor('41'), $this->email(), ownership: TransactionOwnershipEnum::Consumer));
         self::assertInstanceOf(StartedDTO::class, $others->startFlow($this->actor('42'), $this->email()), 'Nor the next one, once it has an ended flow.');
+        $this->pdo->commit();
+        $this->clock->advance('+301 seconds');
+        $this->pdo->beginTransaction();
+        self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor('43'), $this->email(), ownership: TransactionOwnershipEnum::Consumer));
+        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $others->startFlow($this->actor('44'), $this->email())), 'Nothing follows the newest scope, so a new one waits.');
         $this->pdo->commit();
     }
 
