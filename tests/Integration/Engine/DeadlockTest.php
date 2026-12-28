@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
+use Maatify\Verification\Adapter\Pdo\TableBackedIssuanceThrottle;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Enum\IssueModeEnum;
 use Maatify\Verification\Enum\TransactionOwnershipEnum;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Factory\VerificationFactory;
+use Maatify\Verification\Repository\Pdo\FlowRepository;
 use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\StaticKeys;
 use PDOException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Throwable;
 
 /**
@@ -153,5 +156,52 @@ final class DeadlockTest extends RaceTestCase
         }
 
         self::assertSame(FlowStateEnum::Open, $this->stateOf($flow), 'The flow that would have been replaced is untouched.');
+    }
+
+    /**
+     * The built-in throttle only reads, so it takes part in a deadlock only where a plain read locks what it reads: in a
+     * `SERIALIZABLE` transaction of the consumer. The peer locks the scope by its key, as the engine does: the throttle
+     * reads indexes alone, so a row locked by its id would not make it wait.
+     */
+    #[DataProvider('throttleEntryPoints')]
+    public function testADeadlockThatHitsTheBuiltInThrottle(bool $calledDirectly): void
+    {
+        $this->started();
+        $policies = new VerificationPolicyRegistry([Policies::email()]);
+        $throttle = new TableBackedIssuanceThrottle($this->pdo, $this->clock, $policies, new FlowRepository($this->pdo));
+        $this->pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+        $this->pdo->beginTransaction();
+        $wanted = 'SELECT `id` FROM `consumer_work` WHERE `id` = 1 FOR UPDATE';
+        self::assertCount(1, $this->rows($wanted), 'The consumer holds the row the peer will ask for.');
+
+        $scopeByKey = 'SELECT `id` FROM `' . Tables::SCOPES . "` WHERE `actor_type` = 'customer' AND `actor_id` = '42' AND `purpose` = 'email_verification' FOR UPDATE";
+
+        $thrown = $this->against($scopeByKey, $wanted, null, function () use ($throttle, $calledDirectly): void {
+            $actor = $this->actor();
+
+            if ($calledDirectly) {
+                $throttle->assertAllowed($actor->type, $actor->id, $this->email());
+            } else {
+                $throttle->assertAllowedAt($actor->type, $actor->id, $this->email(), $this->clock->now());
+            }
+        });
+
+        if ($this->pdo->inTransaction()) {
+            $this->pdo->rollBack();
+        }
+
+        if ($calledDirectly) {
+            $this->assertRetryableDeadlock($thrown);
+        } else {
+            self::assertInstanceOf(PDOException::class, $thrown, 'The engine gets the original, which is what its replay recognises.');
+            self::assertSame(1213, $thrown->errorInfo[1] ?? null);
+        }
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function throttleEntryPoints(): iterable
+    {
+        yield 'called by a consumer' => [true];
+        yield 'called as the engine calls it' => [false];
     }
 }

@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Integration\Engine;
 
+use Maatify\Verification\Adapter\Pdo\TableBackedIssuanceThrottle;
 use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Service\PurgeExpiredCodes;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Exception\VerificationInternalException;
+use Maatify\Verification\Repository\Pdo\FlowRepository;
 use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Enum\IssueModeEnum;
 use Maatify\Verification\Enum\TransactionOwnershipEnum;
@@ -184,6 +187,71 @@ final class ErrorSemanticsTest extends EngineTestCase
         self::assertSame(1205, $thrown->errorInfo[1]);
         self::assertTrue($stillOpen, 'The server rolled back the statement only; the consumer transaction is still open.');
         self::assertSame(1, $keptRows, 'The consumer\'s earlier change is still in the open transaction.');
+    }
+
+    /**
+     * The built-in throttle as a consumer calls it, on a ledger another connection has locked as a whole
+     * (`LOCK TABLES`, as a schema change does): its read takes no row lock, so only such a lock can make it wait.
+     */
+    private function askTheThrottleWhileTheLedgerIsLocked(): ?Throwable
+    {
+        $holder = IntegrationDatabase::connect();
+        $holder->exec('LOCK TABLES `' . Tables::LEDGER . '` WRITE');
+        $this->pdo->exec('SET SESSION lock_wait_timeout = 1');
+
+        try {
+            $this->throttle()->assertAllowed($this->actor()->type, $this->actor()->id, $this->email());
+
+            return null;
+        } catch (Throwable $exception) {
+            return $exception;
+        } finally {
+            $holder->exec('UNLOCK TABLES');
+        }
+    }
+
+    private function throttle(): TableBackedIssuanceThrottle
+    {
+        return new TableBackedIssuanceThrottle($this->pdo, $this->clock, new VerificationPolicyRegistry([Policies::email()]), new FlowRepository($this->pdo));
+    }
+
+    public function testALockWaitTimeoutOfTheBuiltInThrottleIsRetryableWhenNoTransactionIsOpen(): void
+    {
+        $this->started();
+
+        $thrown = $this->askTheThrottleWhileTheLedgerIsLocked();
+
+        self::assertInstanceOf(VerificationInfrastructureException::class, $thrown);
+        self::assertTrue($thrown->isRetryable());
+        $cause = $thrown->getPrevious();
+        self::assertInstanceOf(PDOException::class, $cause);
+        self::assertSame(1205, $cause->errorInfo[1] ?? null);
+        $this->throttle()->assertAllowed($this->actor()->type, $this->actor()->id, $this->email());
+    }
+
+    public function testALockWaitTimeoutOfTheBuiltInThrottleInsideTheConsumersTransactionIsNotReportedAsRetryable(): void
+    {
+        $this->started();
+        $this->pdo->beginTransaction();
+
+        $thrown = $this->askTheThrottleWhileTheLedgerIsLocked();
+        $stillOpen = $this->pdo->inTransaction();
+
+        if ($stillOpen) {
+            $this->pdo->rollBack();
+        }
+
+        self::assertInstanceOf(PDOException::class, $thrown, 'It propagates unchanged: the consumer owns the transaction.');
+        self::assertSame(1205, $thrown->errorInfo[1] ?? null);
+        self::assertTrue($stillOpen);
+    }
+
+    public function testAnotherStorageFailureOfTheBuiltInThrottleReachesTheCallerUnchanged(): void
+    {
+        $thrown = $this->withoutLedger(fn() => $this->throttle()->assertAllowed($this->actor()->type, $this->actor()->id, $this->email()));
+
+        self::assertInstanceOf(PDOException::class, $thrown);
+        self::assertSame(1146, $thrown->errorInfo[1] ?? null, 'The table does not exist.');
     }
 
     /**

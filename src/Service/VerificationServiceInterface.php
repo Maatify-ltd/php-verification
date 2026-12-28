@@ -171,15 +171,16 @@ interface VerificationServiceInterface
      * any state, and toward the ladder unless it ended `released` within the policy's allowance: the oldest
      * `maxReleasesPerWindow` released flows of the window are not ladder steps, and any further one is.
      *
-     * If the second stage fails, what reached the database decides. When it was rolled back (a retryable
-     * `VerificationInfrastructureException`, or any failure before its commit) no code was stored and the flow is
-     * still `open`; the library then tries, on a best-effort basis, to end it `released`, and if that fails too it
-     * stays `open` until it expires. When the answer to its commit was lost (the original `PDOException` reaches
-     * the caller) the commit may have gone through: the flow is then `active` with its code row, an undelivered
-     * issuance that this cleanup does not release, because it ends only a flow still `open`; not being `released`,
-     * it counts toward both the ladder and the floor. A failure
-     * therefore does not prove that no code was issued, and a new `issue` is decided like any other (the cooldown,
-     * the throttle, the live flow and the mode); nothing is reissued automatically.
+     * If the second stage fails, what reached the database decides. When it failed before its commit (a retryable
+     * `VerificationInfrastructureException` or any other failure) no code was stored and the flow is still `open`; the
+     * library then tries, on a best-effort basis, to end it `released`, and if that fails too it stays `open` until it
+     * expires. When the commit itself failed (normally the original `PDOException` reaches the caller) the library
+     * releases nothing, because that failure is no evidence that the connection can be used again. The commit may have
+     * gone through: the flow is then `active` with its code row, an undelivered issuance. If it did not, the flow is
+     * `open` without a code until it expires or a new start replaces it. Not being `released`, either one counts toward
+     * both the ladder and the floor. A failure therefore does not prove that no code was issued, and a new `issue` is
+     * decided like any other (the cooldown, the throttle, the live flow and the mode); nothing is reissued
+     * automatically.
      *
      * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
      * @param VerificationPurpose $purpose The purpose that, with the actor, identifies the scope.
