@@ -69,15 +69,18 @@ final class StandardsAdoptionTest extends TestCase
         sort($unresolved);
 
         $documentedNonFindings = [
+            'standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md -> docs/decisions/reservation-revision.md',
+            'standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md -> docs/decisions/snapshot-cursor.md',
+            'standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md -> docs/releases/1.4.0.md',
+            'standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md -> docs/reservation-revision.md',
+            'standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md -> docs/snapshot-cursor.md',
             'standards/packages/LIBRARY_PRESENTATION_STANDARD.md -> CHANGELOG.md',
             'standards/packages/LIBRARY_PRESENTATION_STANDARD.md -> LICENSE',
             'standards/packages/LIBRARY_PRESENTATION_STANDARD.md -> README.md',
             'standards/packages/LIBRARY_PRESENTATION_STANDARD.md -> composer.json',
             'standards/packages/LIBRARY_PRESENTATION_STANDARD.md -> {DISTRIBUTION_URL}',
             'standards/packages/LIBRARY_PRESENTATION_STANDARD.md -> {REPOSITORY_URL}',
-            'standards/profiles/COMPOSER_PACKAGE_PROFILE.md -> ../contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md',
             'standards/profiles/COMPOSER_PACKAGE_PROFILE.md -> ../integrations/EXTERNAL_PROVIDER_VERIFICATION_STANDARD.md',
-            'standards/profiles/REPOSITORY_GOVERNANCE_PROFILE.md -> ../contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md',
         ];
 
         self::assertSame(

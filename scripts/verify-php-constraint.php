@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // Deterministic constraint-boundary verification of composer.json `require.php`
 // (CI_WORKFLOW_STANDARD 7.1, COMPOSER_PACKAGE_STANDARD 15.1). Uses Composer's
-// own constraint semantics and only simulates versions: no insecure interpreter
+// own constraint semantics and only simulates versions: no rejected interpreter
 // is installed or executed.
 
 use Composer\Semver\Semver;
@@ -31,11 +31,9 @@ if (array_key_exists('php-64bit', $require)) {
 $cases = [
     ['8.3.99', false, 'below technical minimum 8.4.0'],
     ['8.4.0', true, 'technical minimum of 8.4'],
-    ['8.4.27', true, '8.4 patch below current security floor (install-time technical eligibility)'],
-    ['8.4.28', true, '8.4 canonical security floor'],
+    ['8.4.99', true, 'every patch of 8.4'],
     ['8.5.0', true, 'technical minimum of 8.5'],
-    ['8.5.12', true, '8.5 patch below current security floor (install-time technical eligibility)'],
-    ['8.5.13', true, '8.5 canonical security floor'],
+    ['8.5.99', true, 'every patch of 8.5'],
     ['8.6.0', true, 'current stable 8.6 minor'],
     ['8.7.0', true, 'forward-eligible PHP 8 minor'],
     ['8.99.0', true, 'upper forward-eligible PHP 8 minor'],

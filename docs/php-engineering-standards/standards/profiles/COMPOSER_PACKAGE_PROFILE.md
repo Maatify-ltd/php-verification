@@ -3,7 +3,7 @@
 ## Profile Metadata
 
 - **Profile ID:** `composer-package`
-- **Profile Version:** `6.0.0`
+- **Profile Version:** `7.0.0`
 - **Purpose / Applicability:** مكتبات PHP/Composer المستقلة القابلة لإعادة الاستخدام والتوزيع ضمن منظومة Maatify.
 - **Extends:** `None`
 
@@ -14,7 +14,6 @@
 - [Package Building Standard](../packages/PACKAGE_BUILDING_STANDARD.md)
 - [Composer Package Standard](../packages/COMPOSER_PACKAGE_STANDARD.md)
 - [CI Workflow Standard](../packages/CI_WORKFLOW_STANDARD.md)
-- [PHP Runtime Security Standard](../php/PHP_RUNTIME_SECURITY_STANDARD.md)
 - [Library Presentation Standard](../packages/LIBRARY_PRESENTATION_STANDARD.md)
 - [Testing Standard](../testing/TESTING_STANDARD.md)
 - [External Provider Verification Standard](../integrations/EXTERNAL_PROVIDER_VERIFICATION_STANDARD.md)

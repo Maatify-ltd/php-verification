@@ -1,4 +1,4 @@
-# Standalone verification for maatify/php-verification (CI_WORKFLOW_STANDARD 10.2.0).
+# Standalone verification for maatify/php-verification (CI_WORKFLOW_STANDARD 10.3.0).
 # Staged build: Integration verifies the MariaDB 11.4 environment and the
 # Consumer Verification Harness verifies the installation boundary and the
 # public contract from outside the package. Schema, engine workflow and
@@ -6,8 +6,8 @@
 #
 # Runs from a complete Git checkout of this standalone repository (including
 # its pinned governance assets, which are excluded from distributed consumer
-# archives via .gitattributes). Every job runs the vendor-independent PHP
-# security guard before Composer setup and calls the package's own entry points
+# archives via .gitattributes). Every PHP job checks the interpreter it
+# actually runs on before Composer setup and calls the package's own entry points
 # (documented in README "Development"), so a developer can run the same
 # sequence locally from a Git checkout.
 name: CI
@@ -53,8 +53,8 @@ jobs:
         run: |
           php -r 'if (phpversion("redis") !== "6.3.0") { fwrite(STDERR, "ext-redis " . (phpversion("redis") ?: "absent") . " is loaded, 6.3.0 is pinned\n"); exit(1); }'
 
-      - name: Verify PHP runtime security floor before Composer setup
-        run: php scripts/verify-php-floor.php
+      - name: Verify the PHP interpreter before Composer setup
+        run: php scripts/verify-php-interpreter.php "8.4"
 
       - name: Install pinned Composer 2.11.4 and verify capability
         run: |
@@ -119,8 +119,8 @@ jobs:
         run: |
           php -r 'if (phpversion("redis") !== "6.3.0") { fwrite(STDERR, "ext-redis " . (phpversion("redis") ?: "absent") . " is loaded, 6.3.0 is pinned\n"); exit(1); }'
 
-      - name: Verify PHP runtime security floor before Composer setup
-        run: php scripts/verify-php-floor.php
+      - name: Verify the PHP interpreter before Composer setup
+        run: php scripts/verify-php-interpreter.php "${{ matrix.php }}"
 
       - name: Install pinned Composer 2.11.4 and verify capability
         run: |
