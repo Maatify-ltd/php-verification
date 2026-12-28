@@ -43,6 +43,7 @@ use Throwable;
  *
  * Steps 2 and 3 pick their candidates with a plain read before the transaction, and the transaction locks before it
  * reads anything else: a commit of another session in between is met as a changed row, never as a snapshot conflict.
+ * It takes a scope's locks in the order a request takes them, so the two never deadlock over it.
  *
  * The retention must cover the longest counting window of the registered policies (cooldown, guess budget and
  * issuance limits), because those counters read the ledger; a shorter one is refused and nothing is deleted. A
@@ -261,7 +262,7 @@ final class PurgeExpiredCodes
                 break;
             }
 
-            $after = max($candidates);
+            $after = max(array_keys($candidates));
         }
 
         return $deleted;

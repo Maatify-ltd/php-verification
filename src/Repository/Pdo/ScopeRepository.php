@@ -94,20 +94,25 @@ final readonly class ScopeRepository
      * `$windowStartedBefore`. Plain read, made before the transaction that deletes them: only
      * {@see self::lockPurgeable()} decides.
      *
-     * @return list<int>
+     * @return array<int, array{string, string, string}> The actor type, actor id and purpose of each, by scope id.
      *
      * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
     public function purgeCandidates(DateTimeImmutable $windowStartedBefore, int $afterId, int $limit): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT s.`id` FROM `' . Tables::SCOPES . '` s WHERE s.`id` > ? AND ' . self::BUDGET_WINDOW_OVER
+            'SELECT s.`id`, s.`actor_type`, s.`actor_id`, s.`purpose` FROM `' . Tables::SCOPES . '` s WHERE s.`id` > ? AND ' . self::BUDGET_WINDOW_OVER
             . 'AND NOT EXISTS (SELECT 1 FROM `' . Tables::LEDGER . '` l WHERE l.`scope_id` = s.`id`) '
             . 'ORDER BY s.`id` ASC LIMIT ' . $limit,
         );
         $statement->execute([$afterId, Timestamp::toStorage($windowStartedBefore)]);
+        $candidates = [];
 
-        return self::ids($statement);
+        while (($row = Column::row($statement->fetch(PDO::FETCH_ASSOC))) !== null) {
+            $candidates[Column::int($row, 'id')] = [Column::string($row, 'actor_type'), Column::string($row, 'actor_id'), Column::string($row, 'purpose')];
+        }
+
+        return $candidates;
     }
 
     /**
@@ -118,24 +123,28 @@ final readonly class ScopeRepository
      * with `innodb_snapshot_isolation` on the server then refuses to lock a scope that changed since. Under the locks
      * no flow can start, so the plain read of the ledger that follows is final.
      *
-     * @param list<int> $scopeIds
+     * Each scope is found by its unique key, so that key is locked before the row, in the order {@see self::lock()}
+     * takes them. Found by its id, only the row would be locked, and the delete would then wait for the key of a request
+     * that is itself waiting for the row: a deadlock. One statement per scope, because a list of keys can lock others.
+     *
+     * @param array<int, array{string, string, string}> $candidates What {@see self::purgeCandidates()} returned.
      *
      * @return list<int>
      *
      * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
-    public function lockPurgeable(array $scopeIds, DateTimeImmutable $windowStartedBefore): array
+    public function lockPurgeable(array $candidates, DateTimeImmutable $windowStartedBefore): array
     {
-        if ($scopeIds === []) {
-            return [];
-        }
-
         $lock = $this->pdo->prepare(
-            'SELECT s.`id` FROM `' . Tables::SCOPES . '` s WHERE s.`id` IN (' . implode(', ', array_fill(0, count($scopeIds), '?')) . ') AND '
-            . self::BUDGET_WINDOW_OVER . 'ORDER BY s.`id` ASC FOR UPDATE SKIP LOCKED',
+            'SELECT s.`id` FROM `' . Tables::SCOPES . '` s WHERE s.`actor_type` = ? AND s.`actor_id` = ? AND s.`purpose` = ? AND '
+            . self::BUDGET_WINDOW_OVER . 'FOR UPDATE SKIP LOCKED',
         );
-        $lock->execute([...$scopeIds, Timestamp::toStorage($windowStartedBefore)]);
-        $locked = self::ids($lock);
+        $locked = [];
+
+        foreach ($candidates as $key) {
+            $lock->execute([...$key, Timestamp::toStorage($windowStartedBefore)]);
+            $locked = [...$locked, ...self::ids($lock)];
+        }
 
         if ($locked === []) {
             return [];

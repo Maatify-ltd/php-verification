@@ -103,11 +103,12 @@ final class SkipLockedRepositoriesTest extends TestCase
         $scope = $this->scope();
         $this->hold(Tables::SCOPES, '`id` = ?', $scope);
 
-        self::assertSame([$scope], $this->scopes->purgeCandidates($this->now->modify('+1 day'), 0, 10), 'A plain read sees it.');
-        self::assertSame([], $this->scopes->lockPurgeable([$scope], $this->now->modify('+1 day')));
+        $candidates = $this->scopes->purgeCandidates($this->now->modify('+1 day'), 0, 10);
+        self::assertSame([$scope], array_keys($candidates), 'A plain read sees it.');
+        self::assertSame([], $this->scopes->lockPurgeable($candidates, $this->now->modify('+1 day')));
 
         $this->release();
-        self::assertSame([$scope], $this->scopes->lockPurgeable([$scope], $this->now->modify('+1 day')));
+        self::assertSame([$scope], $this->scopes->lockPurgeable($candidates, $this->now->modify('+1 day')));
     }
 
     public function testTheLiveFlowAReservationHoldsIsSkipped(): void
