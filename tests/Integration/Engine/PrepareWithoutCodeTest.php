@@ -13,6 +13,7 @@ use Maatify\Verification\Exception\FlowAlreadyMaterializedException;
 use Maatify\Verification\Exception\FlowExhaustedException;
 use Maatify\Verification\Exception\FlowInvalidatedException;
 use Maatify\Verification\Exception\InvalidVerificationCodeException;
+use Maatify\Verification\Exception\PolicyNotRegisteredException;
 use Maatify\Verification\Exception\ReservationExpiredException;
 use Maatify\Verification\Exception\ReservationSupersededException;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
@@ -406,6 +407,21 @@ final class PrepareWithoutCodeTest extends RaceTestCase
 
         self::assertSame(ReservationExpiredException::class, $this->thrown(fn() => $this->service->prepareWithoutCode(new FlowId(999_999))));
         self::assertSame(0, $this->countRows(Tables::CODES));
+    }
+
+    /** The policy of the flow's pair was removed after the flow started. */
+    public function testBothPreparationsFailClosedWhenThePolicyIsNoLongerRegistered(): void
+    {
+        $flow = $this->started();
+        $service = $this->build([Policies::reset()]);
+
+        self::assertSame(PolicyNotRegisteredException::class, $this->thrown(fn() => $service->materialize($flow)));
+        self::assertSame(PolicyNotRegisteredException::class, $this->thrown(fn() => $service->prepareWithoutCode($flow)));
+        self::assertSame(FlowStateEnum::Open, $this->stateOf($flow));
+        self::assertSame(0, $this->countRows(Tables::CODES), 'Neither prepared the flow.');
+
+        $this->service->prepareWithoutCode($flow);
+        self::assertSame(1, $this->countRows(Tables::CODES), 'With the policy back the flow can still be prepared.');
     }
 
     public function testAFlowPastItsTimeIsEndedExpiredAndNotPrepared(): void

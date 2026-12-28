@@ -70,14 +70,15 @@ abstract class RaceTestCase extends EngineTestCase
 
     /**
      * @param array<string, mixed> $job
+     * @param string $script The child script, in `Support/`.
      *
      * @return array{process: resource, stdout: resource, stderr: resource}
      */
-    protected function spawn(array $job): array
+    protected function spawn(array $job, string $script = 'engine-child.php'): array
     {
         $pipes = [];
         $process = proc_open(
-            [PHP_BINARY, dirname(__DIR__) . '/Support/engine-child.php', json_encode($job, JSON_THROW_ON_ERROR)],
+            [PHP_BINARY, dirname(__DIR__) . '/Support/' . $script, json_encode($job, JSON_THROW_ON_ERROR)],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
         );

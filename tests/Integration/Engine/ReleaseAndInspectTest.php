@@ -18,6 +18,7 @@ use Maatify\Verification\DTO\CooldownActiveDTO;
 use Maatify\Verification\ValueObject\IssuedCode;
 use Maatify\Verification\DTO\IssuedDTO;
 use Maatify\Verification\DTO\StartedDTO;
+use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Tests\Support\StaticKeys;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 
@@ -276,6 +277,16 @@ final class ReleaseAndInspectTest extends EngineTestCase
             $this->service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Fresh),
             $this->service->inspect($this->actor(), $this->email(), ReadConsistencyEnum::Cached),
         );
+    }
+
+    /** The policy of the issuance's pair was removed after the code was issued. */
+    public function testReleasingAnIssuanceWhosePolicyIsNoLongerRegisteredFailsClosed(): void
+    {
+        $issued = $this->issued();
+
+        self::assertSame(PolicyNotRegisteredException::class, $this->thrown(fn() => $this->build([Policies::reset()])->releaseIssuance($issued)));
+        self::assertSame(FlowStateEnum::Active, $this->stateOf($issued->flowId), 'Nothing was released.');
+        self::assertTrue($this->service->releaseIssuance($issued), 'With the policy back the release still works.');
     }
 
     public function testInspectOfAnUnregisteredPolicyFailsClosed(): void

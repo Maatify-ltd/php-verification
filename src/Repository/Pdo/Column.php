@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Repository\Pdo;
 
 use Maatify\Verification\Exception\VerificationInternalException;
+use BackedEnum;
 use DateTimeImmutable;
 use SensitiveParameter;
 
@@ -116,6 +117,24 @@ final class Column
     public static function nullableString(#[SensitiveParameter] array $row, string $name): ?string
     {
         return self::value($row, $name) === null ? null : self::string($row, $name);
+    }
+
+    /**
+     * A stored backing value as its enum case. A value no case has is a storage fault like any other: the schema's
+     * CHECK constraints refuse it, so it can only come from an altered schema.
+     *
+     * @template T of BackedEnum
+     *
+     * @param array<string, mixed> $row
+     * @param class-string<T> $enum
+     *
+     * @return T
+     *
+     * @throws VerificationInternalException When the column is missing or no case has the stored value.
+     */
+    public static function enum(#[SensitiveParameter] array $row, string $name, string $enum): BackedEnum
+    {
+        return $enum::tryFrom(self::string($row, $name)) ?? throw self::fault($name);
     }
 
     /** @param array<string, mixed> $row */

@@ -12,16 +12,16 @@ use Maatify\Verification\ValueObject\ActorType;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 
-/**
- * The shared throttle suite must accept a correct throttle and catch each way of being wrong (plan 4أ item 12):
- * a suite that cannot fail proves nothing.
- */
 /** A mutable clock the reference throttle reads. */
 final class FakeNow
 {
     public function __construct(public int $now) {}
 }
 
+/**
+ * The shared throttle suite must accept a correct throttle and catch each way of being wrong (plan 4أ item 12):
+ * a suite that cannot fail proves nothing.
+ */
 final class IssuanceThrottleConformanceTest extends TestCase
 {
     /**

@@ -37,6 +37,10 @@ final class DependencyBoundaryTest extends TestCase
     private const string CLIENT_IMPORT = '~^use\s+(?:function\s+|const\s+)?\\\\?(Redis|Predis)\b~m';
     private const string CLIENT_CONSTRUCTION = '~new\s+\\\\?(Redis\b|Predis\\\\)~i';
 
+    /** Where the optional layer lives: its path under `src/` and its namespace. */
+    private const string LAYER_PATH = 'Adapter/Redis/';
+    private const string LAYER_NAMESPACE = 'Maatify\\Verification\\Adapter\\Redis\\';
+
     /** The one probe of the optional extension: only the phpredis bridge may ask whether it is loaded (B2-04). */
     private const string EXTENSION_PROBE = '~extension_loaded\(\s*[\'"]redis~i';
 
@@ -167,13 +171,22 @@ final class DependencyBoundaryTest extends TestCase
 
     public function testTheCoreNeverPointsAtTheRedisLayer(): void
     {
+        $layer = 0;
+
         foreach (self::sources() as $file) {
-            if (str_starts_with(self::relative($file), 'Redis/')) {
+            $code = (string) file_get_contents($file->getPathname());
+
+            if (str_starts_with(self::relative($file), self::LAYER_PATH)) {
+                ++$layer;
+                self::assertMatchesRegularExpression('~^namespace ' . preg_quote(rtrim(self::LAYER_NAMESPACE, '\\'), '~') . '\b~m', $code, self::relative($file) . ' is in the namespace the scan looks for.');
+
                 continue;
             }
 
-            self::assertStringNotContainsString('Verification\\Redis\\', (string) file_get_contents($file->getPathname()), self::relative($file) . ': the dependency runs from the layer to the core only.');
+            self::assertStringNotContainsString(self::LAYER_NAMESPACE, $code, self::relative($file) . ': the dependency runs from the layer to the core only.');
         }
+
+        self::assertGreaterThan(0, $layer, 'The layer must be where the scan expects it, or the scan checks nothing.');
     }
 
     public function testTheScansCatchWhatTheyMustAndAllowWhatTheyShould(): void
