@@ -31,7 +31,11 @@
 --   * `failure_total`: under an eligibility-neutral policy the attempt that an immediate consumption proved is
 --     charged here too, so it counts attempts there and not failures only (see schema/README.md).
 --   * `active_slot`: 1 while a flow is live, NULL otherwise (this contract version allows
---     one live flow per scope). Live states are open, active and consuming.
+--     one live flow per scope). Live states are open, active and consuming. Within the
+--     transaction that starts it, a flow that follows another holds a higher number first and
+--     then moves to 1, so that its entry in the live-slot index is followed by one of its own
+--     scope; without that, the server also locks an entry of another scope. A flow outside
+--     slot 1 can only be open, so it can never be given a code or be reserved there.
 
 CREATE TABLE `maa_verification_scopes` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'Scope id; the lock row of every operation on the scope.',
@@ -62,7 +66,7 @@ CREATE TABLE `maa_verification_issuance_ledger` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'Flow id (FlowId). A smaller id in a scope is an older flow.',
     `scope_id` BIGINT UNSIGNED NOT NULL COMMENT 'Owning scope id. Consistency kept by the library under the scope lock; no FK.',
     `state` VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'FlowStateEnum backing value.',
-    `active_slot` TINYINT UNSIGNED NULL COMMENT '1 while the flow is live, NULL otherwise.',
+    `active_slot` BIGINT UNSIGNED NULL COMMENT '1 while the flow is live, NULL otherwise. A higher number only while the flow is being started.',
     `created_at` DATETIME(6) NOT NULL COMMENT 'UTC time the flow was accepted.',
     `expires_at` DATETIME(6) NOT NULL COMMENT 'UTC expiry: created_at plus the policy TTL.',
     `ended_at` DATETIME(6) NULL COMMENT 'UTC time a terminal state was reached; NULL while live.',
@@ -81,7 +85,9 @@ CREATE TABLE `maa_verification_issuance_ledger` (
         `state` IN ('open', 'active', 'consuming', 'consumed', 'expired', 'exhausted',
                     'superseded', 'invalidated', 'released', 'consume_unconfirmed')
     ),
-    CONSTRAINT `chk_maa_verification_ledger_slot_value` CHECK (`active_slot` IS NULL OR `active_slot` = 1),
+    CONSTRAINT `chk_maa_verification_ledger_slot_value` CHECK (
+        `active_slot` IS NULL OR `active_slot` = 1 OR (`active_slot` > 1 AND `state` = 'open')
+    ),
     CONSTRAINT `chk_maa_verification_ledger_live_holds_slot` CHECK (
         (`state` IN ('open', 'active', 'consuming')) = (`active_slot` IS NOT NULL)
     ),

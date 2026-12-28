@@ -9,7 +9,7 @@
 - **Canonical Contract / Current Owner:** [`docs/design.md`](../design.md); [`docs/build-plan.md`](../build-plan.md)
 - **Supersedes:** None
 - **Superseded By:** None
-- **Amended By:** `DEC-004` (adds clause (8) to D17 only)
+- **Amended By:** `DEC-004` (adds clause (8) to D17 only); `DEC-011` (the `CHECK` clause of D4 only)
 
 ---
 

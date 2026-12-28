@@ -91,6 +91,36 @@ final class BatchLockTest extends EngineTestCase
         self::assertSame([], $this->endedRows());
     }
 
+    /**
+     * The scope before this one replaced its flow, and its transaction is still open.
+     *
+     * @param Closure(self): void $batch
+     */
+    #[DataProvider('batches')]
+    public function testABatchDoesNotWaitForAFlowReplacedNextToIt(Closure $batch): void
+    {
+        $this->started('before');
+        $this->endedFlows();
+        $this->clock->advance('+301 seconds');
+        $this->replaceTheFlowBefore();
+
+        $batch($this);
+
+        self::assertSame([], $this->endedRows());
+    }
+
+    public function testThePurgeEndsAFlowNextToOneThatIsBeingReplaced(): void
+    {
+        $this->started('before');
+        $due = $this->started('due');
+        $this->clock->advance('+601 seconds');
+        $this->pdo->exec('UPDATE `' . Tables::LEDGER . '` SET `expires_at` = \'2026-07-01 10:00:00\' WHERE `id` < ' . $due->value);
+        $this->replaceTheFlowBefore();
+
+        self::assertSame(1, $this->purge()->flowsExpired);
+        self::assertSame(FlowStateEnum::Expired, $this->stateOf($due));
+    }
+
     /** @param Closure(self): void $batch */
     #[DataProvider('batches')]
     public function testABatchHoldsBackNoOtherActorUntilItsCommit(Closure $batch): void
@@ -161,6 +191,12 @@ final class BatchLockTest extends EngineTestCase
 
         self::assertSame(1, $this->connection->reached);
         self::assertSame(FlowStateEnum::ConsumeUnconfirmed, $this->stateOf($due->flowId));
+    }
+
+    private function replaceTheFlowBefore(): void
+    {
+        $this->other->beginTransaction();
+        self::assertInstanceOf(StartedDTO::class, $this->others->startFlow($this->actor('before'), $this->email(), ownership: TransactionOwnershipEnum::Consumer));
     }
 
     private function beforeTheFlowEnds(): void
