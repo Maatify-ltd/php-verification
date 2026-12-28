@@ -117,6 +117,26 @@ final class JsonContractTest extends TestCase
         }
     }
 
+    /** The internal storage rows hold the fingerprint and the reservation token; a dump of either shows neither. */
+    public function testAStorageRowShowsItsSecretInNoDumpAndNoJson(): void
+    {
+        $until = self::at()->modify('+600 seconds');
+        $flow = static fn(?string $token): FlowRowDTO => new FlowRowDTO(7, 3, FlowStateEnum::Consuming, 1, self::at(), $until, null, 1, 5, 9, $token, $token === null ? null : $until, 2);
+        $rows = [$flow(self::TOKEN), new CodeRowDTO(9, 7, self::FINGERPRINT, CodeKindEnum::Otp, 1, self::at(), $until)];
+
+        foreach ($rows as $row) {
+            self::assertStringNotContainsString('SECRET', (string) json_encode($row));
+            self::assertStringNotContainsString('SECRET', print_r($row, true));
+            ob_start();
+            var_dump($row);
+            $dump = (string) ob_get_clean();
+            self::assertStringNotContainsString('SECRET', $dump);
+            self::assertStringContainsString('[redacted]', $dump, 'The dump says that a value is hidden.');
+        }
+
+        self::assertStringNotContainsString('[redacted]', print_r($flow(null), true), 'A flow that was never reserved hides nothing.');
+    }
+
     public function testTheSecretHoldersCannotBeSerializedOrRestored(): void
     {
         foreach ([self::issued(), self::reservation()] as $holder) {

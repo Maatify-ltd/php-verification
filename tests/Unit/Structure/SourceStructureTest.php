@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
 /**
- * The source layout is a contract (Package Building Standard 7.2.1 §§4, 5, 9): `src/{Responsibility}/` under the
+ * The source layout is a contract (Package Building Standard §§4, 5, 9): `src/{Responsibility}/` under the
  * declared `Single Capability` topology, technology after responsibility, type suffixes, filename = type name, and
  * DTOs that are `final readonly` and `JsonSerializable`. This guard keeps the layout from drifting.
  */

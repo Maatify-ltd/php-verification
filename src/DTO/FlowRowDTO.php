@@ -37,6 +37,12 @@ final readonly class FlowRowDTO implements JsonSerializable
         public ?int $budgetMark,
     ) {}
 
+    /** @return array<string, mixed> */
+    public function __debugInfo(): array
+    {
+        return [...$this->jsonSerialize(), 'consumeToken' => $this->consumeToken === null ? null : '[redacted]'];
+    }
+
     /**
      * The public, safe representation: exactly these fields and nothing else (no secret, fingerprint or token).
      *

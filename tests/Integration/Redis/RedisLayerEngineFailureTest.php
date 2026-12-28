@@ -40,8 +40,11 @@ final class RedisLayerEngineFailureTest extends EngineTestCase
         return is_array($keys) ? count($keys) : 0;
     }
 
-    /** The three cache operations, told apart by the number of keys their script gets (1, 2, 3) and by the DEL of erasure. */
-    /** @param array<mixed> $keys */
+    /**
+     * The three cache operations, told apart by the number of keys their script gets (1, 2, 3) and by the DEL of erasure.
+     *
+     * @param array<mixed> $keys
+     */
     private static function isBeginRead(string $script, array $keys): bool
     {
         return count($keys) === 1 && !str_contains($script, "'DEL'");

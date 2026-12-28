@@ -600,7 +600,7 @@ final readonly class FlowRepository
             $entries[] = new LedgerEntryDTO(
                 Column::int($row, 'id'),
                 Column::time($row, 'created_at'),
-                FlowStateEnum::from(Column::string($row, 'state')),
+                Column::enum($row, 'state', FlowStateEnum::class),
             );
         }
 
@@ -697,7 +697,7 @@ final readonly class FlowRepository
         return new FlowRowDTO(
             Column::int($row, 'id'),
             Column::int($row, 'scope_id'),
-            FlowStateEnum::from(Column::string($row, 'state')),
+            Column::enum($row, 'state', FlowStateEnum::class),
             Column::nullableInt($row, 'active_slot'),
             Column::time($row, 'created_at'),
             Column::time($row, 'expires_at'),

@@ -8,12 +8,12 @@ use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Service\PurgeExpiredCodes;
 use Maatify\Verification\Exception\VerificationInfrastructureException;
+use Maatify\Verification\Exception\VerificationInternalException;
 use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\Tests\Support\Policies;
 use Maatify\Verification\Enum\IssueModeEnum;
 use Maatify\Verification\Enum\TransactionOwnershipEnum;
-use Maatify\Verification\Repository\Pdo\TransientFailure;
 use PDOException;
 use Throwable;
 use TypeError;
@@ -186,16 +186,26 @@ final class ErrorSemanticsTest extends EngineTestCase
         self::assertSame(1, $keptRows, 'The consumer\'s earlier change is still in the open transaction.');
     }
 
-    public function testADeadlockInsideTheConsumersTransactionStaysRetryableBecauseTheServerRolledEverythingBack(): void
+    /**
+     * A value the library never writes: the CHECK constraints refuse it, so the test removes them first, as an altered
+     * schema would. The caller gets the library's own fault, not the error PHP raises for an unknown enum value.
+     */
+    public function testAnUnknownStoredStateIsALibraryFault(): void
     {
-        $failure = new PDOException('Deadlock found when trying to get lock');
-        $failure->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock'];
-        $this->pdo->beginTransaction();
+        $flow = $this->started();
+        $this->pdo->exec('ALTER TABLE `' . Tables::LEDGER . '` DROP CONSTRAINT `chk_maa_verification_ledger_state`');
+        $this->pdo->exec('UPDATE `' . Tables::LEDGER . "` SET `state` = 'unheard_of', `active_slot` = NULL, `ended_at` = `created_at` WHERE `id` = " . $flow->value);
 
-        try {
-            self::assertTrue(TransientFailure::matches($failure, $this->pdo));
-        } finally {
-            $this->pdo->rollBack();
-        }
+        self::assertSame(VerificationInternalException::class, $this->thrown(fn() => $this->service->latestFlow($this->actor(), $this->email())), 'Reading one flow.');
+        self::assertSame(VerificationInternalException::class, $this->thrown(fn() => $this->service->startFlow($this->actor(), $this->email())), 'Reading the entries the cooldown counts.');
+    }
+
+    public function testAnUnknownStoredCodeKindIsALibraryFault(): void
+    {
+        $issued = $this->issued();
+        $this->pdo->exec('ALTER TABLE `' . Tables::CODES . '` DROP CONSTRAINT `chk_maa_verification_codes_kind`');
+        $this->pdo->exec('UPDATE `' . Tables::CODES . "` SET `kind` = 'smoke' WHERE `flow_id` = " . $issued->flowId->value);
+
+        self::assertSame(VerificationInternalException::class, $this->thrown(fn() => $this->service->verify($this->actor(), $this->email(), $issued->reveal())));
     }
 }

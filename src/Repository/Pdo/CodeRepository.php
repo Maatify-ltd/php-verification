@@ -69,7 +69,7 @@ final readonly class CodeRepository
             Column::int($row, 'id'),
             Column::int($row, 'flow_id'),
             Column::string($row, 'fingerprint'),
-            CodeKindEnum::from(Column::string($row, 'kind')),
+            Column::enum($row, 'kind', CodeKindEnum::class),
             Column::int($row, 'key_version'),
             Column::time($row, 'created_at'),
             Column::time($row, 'expires_at'),

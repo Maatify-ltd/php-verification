@@ -139,12 +139,6 @@ final class ConcurrencyTest extends RaceTestCase
     }
 
     /**
-     * Issue x Verify (design 3.8): the replacing issue and the verification of the code it replaces are serialized
-     * by the scope lock. Whichever goes first, the old code is consumed XOR its flow superseded; a verification
-     * that comes after the replacement meets the new flow, is charged exactly once and never consumes the old
-     * one; exactly one flow is live at the end.
-     */
-    /**
      * Lock-presence evidence for the race below (F7-R1-04): that test checks the outcome invariants, which a missing
      * lock could also satisfy by luck of timing. Here another connection holds the scope row; `verify` and `issue`
      * must each wait for it (and, with a one-second wait limit, fail as infrastructure failures) instead of
@@ -164,6 +158,12 @@ final class ConcurrencyTest extends RaceTestCase
         self::assertFalse($this->service->verify($this->actor('7'), $this->email(), $code->reveal())->isReserved(), 'Once the scope is free the same code still verifies.');
     }
 
+    /**
+     * Issue x Verify (design 3.8): the replacing issue and the verification of the code it replaces are serialized
+     * by the scope lock. Whichever goes first, the old code is consumed XOR its flow superseded; a verification
+     * that comes after the replacement meets the new flow, is charged exactly once and never consumes the old
+     * one; exactly one flow is live at the end.
+     */
     public function testIssueAndVerifyRacingNeverAcceptASupersededFlowAndChargeExactlyOnce(): void
     {
         $consumedFirst = 0;

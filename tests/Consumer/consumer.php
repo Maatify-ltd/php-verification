@@ -11,8 +11,8 @@ declare(strict_types=1);
 // boundary, and that the public contract (interfaces, value objects, policy,
 // exceptions) loads through the production autoloader and can be consumed and
 // implemented from outside the package, and (P3) that a realistic workflow runs through the public
-// API against the real database: issue, refuse by cooldown, verify wrongly, verify correctly, inspect,
-// release, with the observable results checked, then reservation consumption (commit, rollback and release,
+// API against the real database: issue, refuse by cooldown, verify wrongly, verify correctly and inspect,
+// with the observable results checked, then reservation consumption (commit, rollback and release,
 // a forged token), invalidation, the read cache, erasure, purge and a real two-process race on one code.
 
 use Composer\InstalledVersions;

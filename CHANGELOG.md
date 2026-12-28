@@ -30,6 +30,7 @@ Pre-release. The public contract, the schema, both consume modes, invalidation, 
 
 ### Fixed
 
+- A stored flow state or code kind the library does not know, which only an altered schema can hold, is reported as `VerificationInternalException` like every other malformed column. It surfaced as PHP's own `ValueError`.
 - `ext-ctype` is now a declared requirement; the ledger path calls `ctype_digit`, so an install on a PHP built without the extension failed only at run time.
 - Stored secret columns (fingerprint, reservation token) and the issued code no longer reach exception trace arguments when `zend.exception_ignore_args` is Off: `#[SensitiveParameter]` on every row-taking method and on the private release step.
 - `TableBackedIssuanceThrottle::assertAllowed()` reports a deadlock, or a lock wait timeout while no transaction is open, as a retryable `VerificationInfrastructureException` and lets every other storage failure through as the original `PDOException`; the engine's in-transaction entry point still passes `PDOException` through so a deadlock stays replayable.
