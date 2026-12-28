@@ -91,8 +91,8 @@ use Throwable;
  * (database error, missing key, lock timeout, failed commit) rolls back everything of a library-owned transaction, with
  * nothing charged and no raw code returned, and reaches the caller as the failure it is: a retryable infrastructure
  * error only for the classified cases of {@see self::classified()}, otherwise unchanged. In the consumer's transaction
- * the library rolls nothing back: a deadlock has already rolled the whole transaction back, but a lock wait timeout
- * rolls back only its statement, so it propagates unchanged and the consumer rolls its own transaction back.
+ * the library rolls nothing back: a deadlock or a snapshot conflict has already rolled the whole transaction back, but
+ * a lock wait timeout rolls back only its statement, so it propagates unchanged and the consumer rolls its own transaction back.
  *
  * `TransactionalConsume` (design 3.8a, D19-D22): `verify` reserves the flow (`consuming`, with a token, a bounded
  * end and a budget mark) in its own library transaction; the consumer calls `finalizeConsumption` inside its own
@@ -106,11 +106,12 @@ use Throwable;
  * included. The exceptions: `issue` is two operations (`startFlow`, then `materialize`), each with its own read, and
  * releasing the flow of a failed second one reads it again; `invalidateAllFor` reads it once per scope; a `Cached`
  * `inspect` reads it for the lookup and again when the database has to answer; and a transaction replayed after a
- * deadlock reads it anew.
+ * deadlock or a snapshot conflict reads it anew.
  */
 final class CoreVerificationService implements VerificationServiceInterface
 {
-    private const int MAX_SCOPE_RETRIES = 3;
+    /** How many times the library runs one transaction of its own that a purged scope or a snapshot conflict undid. */
+    private const int MAX_RUNS = 3;
 
     /** The one name both preparation commands carry in failures and logs, so neither says which of them ran. */
     private const string PREPARATION = 'flow preparation';
@@ -165,7 +166,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::startFlow()
      *
-     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock or a snapshot conflict, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged.
      */
     public function startFlow(
         ActorKey $actor,
@@ -196,7 +197,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::materialize()
      *
-     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock or a snapshot conflict, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function materialize(FlowId $flowId): IssuedCode
     {
@@ -214,7 +215,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      * @throws PolicyNotRegisteredException When no policy is registered for the flow's actor type and purpose.
      * @throws VerificationKeyUnavailableException When no fingerprint key is available.
      * @throws ActiveTransactionException Inside an open transaction.
-     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock or a lock wait timeout); retryable, nothing is kept. Any other storage error propagates unchanged.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, a snapshot conflict or a lock wait timeout); retryable, nothing is kept. Any other storage error propagates unchanged.
      */
     public function prepareWithoutCode(FlowId $flowId): void
     {
@@ -231,14 +232,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     {
         $this->assertOwnership(TransactionOwnershipEnum::Library);
 
-        // The scope of a flow never changes, so it is read before the transaction. Read inside it, before the lock, it
-        // would open the transaction's snapshot too early: a preparation that committed while this one waited for
-        // the lock would then be missing from the plain read of the preparation row.
-        try {
-            $scopeId = $this->flows->find($flowId->value)?->scopeId;
-        } catch (Throwable $exception) {
-            throw $this->classified(self::PREPARATION, $exception);
-        }
+        $scopeId = $this->scopeIdOf($flowId->value, self::PREPARATION);
 
         if ($scopeId === null) {
             throw new ReservationExpiredException('The flow no longer exists.');
@@ -273,7 +267,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::issue()
      *
-     * @throws VerificationInfrastructureException When a stage was rolled back and can be rerun (a deadlock, or a lock wait timeout; both stages are library-owned); retryable. A failed start keeps nothing; a failed second stage keeps the start, which committed first, and the still `open` flow is released on a best-effort basis. A failed commit of the second stage is not classified: it propagates as the original PDOException, nothing is released, and the stage may have committed (the flow `active` with its code) or not (the flow `open` until it expires or is replaced). Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When a stage was rolled back and can be rerun (a deadlock or a snapshot conflict, or a lock wait timeout; both stages are library-owned); retryable. A failed start keeps nothing; a failed second stage keeps the start, which committed first, and the still `open` flow is released on a best-effort basis. A failed commit of the second stage is not classified: it propagates as the original PDOException, nothing is released, and the stage may have committed (the flow `active` with its code) or not (the flow `open` until it expires or is replaced). Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function issue(
         ActorKey $actor,
@@ -311,7 +305,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::verify()
      *
-     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock or a snapshot conflict, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function verify(
         ActorKey $actor,
@@ -468,7 +462,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::releaseIssuance()
      *
-     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock or a snapshot conflict, or a lock wait timeout in a library-owned transaction); retryable, nothing is kept. Inside the consumer's transaction a lock wait timeout rolls back only the statement, so it propagates as the original PDOException and the consumer rolls its own transaction back. Any other storage error propagates unchanged. A key the provider cannot supply is a VerificationKeyUnavailableException.
      */
     public function releaseIssuance(
         #[SensitiveParameter]
@@ -478,10 +472,11 @@ final class CoreVerificationService implements VerificationServiceInterface
         $this->assertOwnership($ownership);
 
         try {
-            $result = $this->transact(
+            $scopeId = $this->scopeIdOf($issued->flowId->value, 'releaseIssuance');
+            $result = $scopeId === null ? false : $this->transact(
                 $ownership,
                 'releaseIssuance',
-                fn(): bool|Throwable => $this->releaseUnderLock($issued),
+                fn(): bool|Throwable => $this->releaseUnderLock($issued, $scopeId),
             );
         } finally {
             if ($ownership === TransactionOwnershipEnum::Library) {
@@ -512,7 +507,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      *
      * @throws ActiveTransactionException With `Library` ownership inside an open transaction.
      * @throws NoActiveTransactionException With `Consumer` ownership without an open transaction.
-     * @throws VerificationInfrastructureException On a deadlock, or a lock wait timeout in a library-owned transaction; retryable. A lock wait timeout inside the consumer's transaction, and any other storage error, propagates unchanged as the original PDOException.
+     * @throws VerificationInfrastructureException On a deadlock or a snapshot conflict, or a lock wait timeout in a library-owned transaction; retryable. A lock wait timeout inside the consumer's transaction, and any other storage error, propagates unchanged as the original PDOException.
      */
     public function invalidateAllFor(
         ActorKey $actor,
@@ -580,7 +575,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      * @see \Maatify\Verification\Service\VerificationServiceInterface::eraseActor()
      *
      * @throws ActiveTransactionException Inside an open transaction.
-     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock, or a lock wait timeout in a library-owned transaction); retryable, progress already made stays. Any other storage error propagates unchanged.
+     * @throws VerificationInfrastructureException When the work was rolled back and can be rerun (a deadlock or a snapshot conflict, or a lock wait timeout in a library-owned transaction); retryable, progress already made stays. Any other storage error propagates unchanged.
      */
     public function eraseActor(ActorKey $actor): ErasureReportDTO
     {
@@ -629,7 +624,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::finalizeConsumption()
      *
-     * @throws VerificationInfrastructureException On a deadlock (the server rolled the whole transaction back); retryable, the consumer starts a new transaction.
+     * @throws VerificationInfrastructureException On a deadlock or a snapshot conflict (the server rolled the whole transaction back); retryable, the consumer starts a new transaction.
      * @throws PDOException A lock wait timeout (it rolls back only its statement, so the consumer's transaction is still open and the consumer must roll it back) and any other storage error, unchanged.
      */
     public function finalizeConsumption(
@@ -665,7 +660,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * @see \Maatify\Verification\Service\VerificationServiceInterface::releaseConsumption()
      *
-     * @throws VerificationInfrastructureException On a deadlock or a lock wait timeout (the library-owned transaction was rolled back); retryable, nothing is restored. Any other storage error propagates unchanged.
+     * @throws VerificationInfrastructureException On a deadlock, a snapshot conflict or a lock wait timeout (the library-owned transaction was rolled back); retryable, nothing is restored. Any other storage error propagates unchanged.
      */
     public function releaseConsumption(
         #[SensitiveParameter]
@@ -987,6 +982,21 @@ final class CoreVerificationService implements VerificationServiceInterface
     }
 
     /**
+     * The scope of a flow, which never changes, read before the transaction that locks it; `null` when the flow does not
+     * exist. Read inside it, before the lock, it would open the transaction's snapshot too early: what another session
+     * committed while this one waited for the lock would then be missing from the plain reads that follow, and with
+     * `innodb_snapshot_isolation` on, the lock itself would be refused as a snapshot conflict.
+     */
+    private function scopeIdOf(int $flowId, string $operation): ?int
+    {
+        try {
+            return $this->flows->find($flowId)?->scopeId;
+        } catch (Throwable $exception) {
+            throw $this->classified($operation, $exception);
+        }
+    }
+
+    /**
      * Prepares an `open` flow once, with a code or without one, doing the same work in the same order for both: the
      * same locks, checks, key requests and fingerprint, one inserted row and one update of the flow.
      *
@@ -1255,15 +1265,9 @@ final class CoreVerificationService implements VerificationServiceInterface
         $this->scopes->writeBudget($scope->id, $after['total'], $after['base'], $after['startedAt']);
     }
 
-    private function releaseUnderLock(#[SensitiveParameter] IssuedCode $issued): bool|Throwable
+    private function releaseUnderLock(#[SensitiveParameter] IssuedCode $issued, int $scopeId): bool|Throwable
     {
-        $probe = $this->flows->find($issued->flowId->value);
-
-        if ($probe === null) {
-            return false;
-        }
-
-        $scope = $this->scopes->lockById($probe->scopeId);
+        $scope = $this->scopes->lockById($scopeId);
 
         if ($scope === null) {
             return false;
@@ -1315,7 +1319,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     private function releaseUnissued(FlowId $flowId): void
     {
         try {
-            // Read before the transaction for the reason given in `prepare`: the row check below must see the latest commit.
+            // Read before the transaction for the reason given in `scopeIdOf`: the row check below must see the latest commit.
             $probe = $this->flows->find($flowId->value);
 
             $this->transact(TransactionOwnershipEnum::Library, 'issue', function () use ($flowId, $probe): bool {
@@ -1358,9 +1362,10 @@ final class CoreVerificationService implements VerificationServiceInterface
     /**
      * Runs the callback in a library-owned transaction, or directly inside the consumer's.
      *
-     * A scope row purged between its creation and its lock re-runs a library-owned transaction a few times; in
-     * the consumer's transaction nothing can be re-run, so it is reported as a retryable infrastructure error.
-     * Any other failure is classified by {@see self::classified()}: it is not blindly converted.
+     * A scope row purged between its creation and its lock re-runs a library-owned transaction a few times, and so
+     * does a snapshot conflict: a consumer ends its reservation without the scope lock, so its commit can land between
+     * the plain read of a flow and the lock on it. In the consumer's transaction nothing can be re-run, so both are
+     * reported as a retryable infrastructure error. Any other failure is classified by {@see self::classified()}: it is not blindly converted.
      */
     private function transact(TransactionOwnershipEnum $ownership, string $operation, callable $callback): mixed
     {
@@ -1369,14 +1374,14 @@ final class CoreVerificationService implements VerificationServiceInterface
         while (true) {
             try {
                 return $ownership === TransactionOwnershipEnum::Library ? $this->runner->run($callback) : $callback();
-            } catch (ScopeVanishedException $exception) {
-                if ($ownership === TransactionOwnershipEnum::Library && ++$attempt < self::MAX_SCOPE_RETRIES) {
+            } catch (Throwable $exception) {
+                $vanished = $exception instanceof ScopeVanishedException;
+
+                if (($vanished || TransientFailure::isSnapshotConflict($exception)) && $ownership === TransactionOwnershipEnum::Library && ++$attempt < self::MAX_RUNS) {
                     continue;
                 }
 
-                throw $this->retryable($operation, $exception);
-            } catch (Throwable $exception) {
-                throw $this->classified($operation, $exception);
+                throw $vanished ? $this->retryable($operation, $exception) : $this->classified($operation, $exception);
             }
         }
     }
@@ -1385,7 +1390,7 @@ final class CoreVerificationService implements VerificationServiceInterface
      * What a caller sees for a failure: a library exception and any failure the library cannot classify surface
      * unchanged (a programming error, an unclassified storage or external error, a shared dependency's own exception),
      * and only a storage failure after which nothing is left half-done becomes a retryable infrastructure error that
-     * keeps the original as its cause: a deadlock, or a lock wait timeout once no transaction is open (the runner has
+     * keeps the original as its cause: a deadlock, a snapshot conflict, or a lock wait timeout once no transaction is open (the runner has
      * rolled a library-owned one back; the consumer's own open transaction keeps its earlier work after a timeout, so
      * the failure stays the original and the consumer rolls back). See {@see TransientFailure}.
      */

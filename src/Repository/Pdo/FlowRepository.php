@@ -534,28 +534,64 @@ final readonly class FlowRepository
     }
 
     /**
-     * Locks, skipping rows another transaction holds, up to `$limit` ended flows old enough to delete: terminal,
-     * created before `$createdBefore`, and (for `consumed`) with no pending budget reset left, that is a
-     * `budget_mark` that is `NULL` or already at or below the scope's `failure_base`. Locks only ledger rows.
-     * Only ids after `$afterId` are taken, so that a caller pages forward past candidates it had to defer.
+     * Up to `$limit` ended flows old enough to delete: terminal, created before `$createdBefore`, and (for `consumed`)
+     * with no pending budget reset left, that is a `budget_mark` that is `NULL` or already at or below the scope's
+     * `failure_base`. Only ids after `$afterId` are taken, so that a caller pages forward past candidates it had to
+     * defer.
+     *
+     * Plain read, made before the transaction that deletes them, so that it does not open that transaction's snapshot
+     * ({@see self::lockEnded()}). An answer stays true: an ended flow never changes again, and `failure_base` never
+     * decreases.
      *
      * @return list<int>
      *
      * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
-    public function lockPurgeable(DateTimeImmutable $createdBefore, int $afterId, int $limit): array
+    public function purgeCandidates(DateTimeImmutable $createdBefore, int $afterId, int $limit): array
     {
         $statement = $this->pdo->prepare(
             'SELECT l.`id` FROM `' . Tables::LEDGER . '` l WHERE l.`id` > :after AND l.`active_slot` IS NULL AND l.`created_at` < :created_before '
             . 'AND (l.`state` <> :consumed OR l.`budget_mark` IS NULL OR l.`budget_mark` <= '
             . '(SELECT s.`failure_base` FROM `' . Tables::SCOPES . '` s WHERE s.`id` = l.`scope_id`)) '
-            . 'ORDER BY l.`id` ASC LIMIT ' . $limit . ' FOR UPDATE SKIP LOCKED',
+            . 'ORDER BY l.`id` ASC LIMIT ' . $limit,
         );
         $statement->execute([
             'after' => $afterId,
             'created_before' => Timestamp::toStorage($createdBefore),
             'consumed' => FlowStateEnum::Consumed->value,
         ]);
+
+        $ids = [];
+
+        foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            $ids[] = Column::exactInt($id) ?? throw new VerificationInternalException('The ledger returned an unexpected id.');
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Locks those of the given flows that still exist and are ended, skipping rows another transaction holds. Locks only
+     * ledger rows, and reads nothing plainly first: with `innodb_snapshot_isolation` on, the server refuses to lock a
+     * row that changed after the transaction's snapshot was opened.
+     *
+     * @param list<int> $flowIds
+     *
+     * @return list<int>
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
+     */
+    public function lockEnded(array $flowIds): array
+    {
+        if ($flowIds === []) {
+            return [];
+        }
+
+        $statement = $this->pdo->prepare(
+            'SELECT `id` FROM `' . Tables::LEDGER . '` WHERE `id` IN (' . implode(', ', array_fill(0, count($flowIds), '?')) . ') '
+            . 'AND `active_slot` IS NULL ORDER BY `id` ASC FOR UPDATE SKIP LOCKED',
+        );
+        $statement->execute($flowIds);
 
         $ids = [];
 
