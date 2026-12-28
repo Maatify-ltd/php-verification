@@ -232,7 +232,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     {
         $this->assertOwnership(TransactionOwnershipEnum::Library);
 
-        $scopeId = $this->scopeIdOf($flowId->value, self::PREPARATION);
+        $scopeId = $this->beforeTheLock(self::PREPARATION, fn(): ?int => $this->flows->find($flowId->value)?->scopeId);
 
         if ($scopeId === null) {
             throw new ReservationExpiredException('The flow no longer exists.');
@@ -472,11 +472,11 @@ final class CoreVerificationService implements VerificationServiceInterface
         $this->assertOwnership($ownership);
 
         try {
-            $scopeId = $this->scopeIdOf($issued->flowId->value, 'releaseIssuance');
-            $result = $scopeId === null ? false : $this->transact(
+            $owner = $this->beforeTheLock('releaseIssuance', fn(): ?array => $this->flows->ownerOf($issued->flowId->value));
+            $result = $owner === null ? false : $this->transact(
                 $ownership,
                 'releaseIssuance',
-                fn(): bool|Throwable => $this->releaseUnderLock($issued, $scopeId),
+                fn(): bool|Throwable => $this->releaseUnderLock($issued, new ActorKey(new ActorType($owner[0]), $owner[1]), new VerificationPurpose($owner[2])),
             );
         } finally {
             if ($ownership === TransactionOwnershipEnum::Library) {
@@ -517,12 +517,12 @@ final class CoreVerificationService implements VerificationServiceInterface
         $this->assertOwnership($ownership);
 
         try {
-            if ($purpose === null) {
-                $scopeIds = $this->scopes->idsOf($actor);
-            } else {
-                $scope = $this->scopes->find($actor, $purpose);
-                $scopeIds = $scope === null ? [] : [$scope->id];
-            }
+            // A scope that does not exist is not locked: that would lock the gap where other scopes are inserted.
+            $purposes = match (true) {
+                $purpose === null => $this->scopes->purposesOf($actor),
+                $this->scopes->find($actor, $purpose) === null => [],
+                default => [$purpose],
+            };
         } catch (Throwable $exception) {
             throw $this->classified('invalidateAllFor', $exception);
         }
@@ -530,8 +530,8 @@ final class CoreVerificationService implements VerificationServiceInterface
         $invalidated = 0;
 
         try {
-            foreach ($scopeIds as $scopeId) {
-                $count = $this->transact($ownership, 'invalidateAllFor', fn(): int => $this->invalidateScope($scopeId));
+            foreach ($purposes as $each) {
+                $count = $this->transact($ownership, 'invalidateAllFor', fn(): int => $this->invalidateScope($actor, $each));
                 $invalidated += is_int($count) ? $count : throw new VerificationInternalException('Unexpected invalidation count.');
             }
         } catch (Throwable $failure) {
@@ -769,16 +769,18 @@ final class CoreVerificationService implements VerificationServiceInterface
         return $this->flows->findForUpdate($flowId);
     }
 
-    private function invalidateScope(int $scopeId): int
+    private function invalidateScope(ActorKey $actor, VerificationPurpose $purpose): int
     {
-        if ($this->scopes->lockById($scopeId) === null) {
+        $scope = $this->scopes->lockExisting($actor, $purpose);
+
+        if ($scope === null) {
             return 0;
         }
 
         $now = $this->clock->now();
         $count = 0;
 
-        foreach ($this->flows->findLive($scopeId) as $flow) {
+        foreach ($this->flows->findLive($scope->id) as $flow) {
             if ($this->flows->invalidate($flow->id, $now)) {
                 ++$count;
             }
@@ -983,15 +985,21 @@ final class CoreVerificationService implements VerificationServiceInterface
     }
 
     /**
-     * The scope of a flow, which never changes, read before the transaction that locks it; `null` when the flow does not
-     * exist. Read inside it, before the lock, it would open the transaction's snapshot too early: what another session
-     * committed while this one waited for the lock would then be missing from the plain reads that follow, and with
-     * `innodb_snapshot_isolation` on, the lock itself would be refused as a snapshot conflict.
+     * Reads which scope a flow belongs to, which never changes, before the transaction that locks it. Read inside it,
+     * before the lock, it would open the transaction's snapshot too early: what another session committed while this one
+     * waited for the lock would then be missing from the plain reads that follow, and with `innodb_snapshot_isolation`
+     * on, the lock itself would be refused as a snapshot conflict.
+     *
+     * @template T
+     *
+     * @param Closure(): T $read
+     *
+     * @return T
      */
-    private function scopeIdOf(int $flowId, string $operation): ?int
+    private function beforeTheLock(string $operation, Closure $read): mixed
     {
         try {
-            return $this->flows->find($flowId)?->scopeId;
+            return $read();
         } catch (Throwable $exception) {
             throw $this->classified($operation, $exception);
         }
@@ -1266,15 +1274,13 @@ final class CoreVerificationService implements VerificationServiceInterface
         $this->scopes->writeBudget($scope->id, $after['total'], $after['base'], $after['startedAt']);
     }
 
-    private function releaseUnderLock(#[SensitiveParameter] IssuedCode $issued, int $scopeId): bool|Throwable
+    private function releaseUnderLock(#[SensitiveParameter] IssuedCode $issued, ActorKey $actor, VerificationPurpose $purpose): bool|Throwable
     {
-        $scope = $this->scopes->lockById($scopeId);
-
-        if ($scope === null) {
+        if ($this->scopes->lockExisting($actor, $purpose) === null) {
             return false;
         }
 
-        $policy = $this->policies->get(new ActorType($scope->actorType), new VerificationPurpose($scope->purpose));
+        $policy = $this->policies->get($actor->type, $purpose);
 
         if ($policy->eligibilityNeutral) {
             return new ReleaseNotAllowedException('This policy does not accept releasing an issuance.');
@@ -1296,8 +1302,6 @@ final class CoreVerificationService implements VerificationServiceInterface
         // The fingerprint is not a capability: the proof is the raw code that produced it, re-derived from the
         // stored kind and key version (never the ones the caller states). A missing key is an infrastructure
         // fault, as in `verify`: nothing is released.
-        $actor = new ActorKey(new ActorType($scope->actorType), $scope->actorId);
-        $purpose = new VerificationPurpose($scope->purpose);
         $derived = $this->fingerprinter->fingerprint($actor, $purpose, $flow->id, $stored->kind, $stored->keyVersion, $issued->reveal());
 
         if (!hash_equals($stored->fingerprint, $derived)) {
@@ -1320,7 +1324,7 @@ final class CoreVerificationService implements VerificationServiceInterface
     private function releaseUnissued(FlowId $flowId): void
     {
         try {
-            // Read before the transaction for the reason given in `scopeIdOf`: the row check below must see the latest commit.
+            // Read before the transaction for the reason given in `beforeTheLock`: the row check below must see the latest commit.
             $probe = $this->flows->find($flowId->value);
 
             $this->transact(TransactionOwnershipEnum::Library, 'issue', function () use ($flowId, $probe): bool {
