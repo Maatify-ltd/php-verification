@@ -22,6 +22,10 @@
 --     gathered without foreign keys; a foreign key adds parent-row locks that evidence
 --     does not cover, and the consume-confirmation path must not wait on the scope row.
 --     No row relates to a host table: `actor_id` is "Host-provided ID. No FK."
+--   * Uniqueness: one scope per (`actor_type`, `actor_id`, `purpose`); at most one live flow per scope, through
+--     `scope_id` with `active_slot`, where ended flows hold NULL and never conflict; at most one code row per
+--     flow (`flow_id`); and a code row linked by at most one flow (`code_id`, where NULL never conflicts).
+--   * Order: there is no display order. A smaller flow id in a scope is an older flow.
 --   * Deletion: rows are never deleted by the lifecycle. The periodic purge (`PurgeExpiredCodes`) removes
 --     terminal rows by primary key after the derived retention.
 --   * `failure_total`: under an eligibility-neutral policy the attempt that an immediate consumption proved is
@@ -34,10 +38,10 @@ CREATE TABLE `maa_verification_scopes` (
     `actor_type` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'Actor type, [a-z][a-z0-9_]*, at most 32 bytes. Byte-exact.',
     `actor_id` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'Host-provided ID. No FK. [A-Za-z0-9._:-], 1 to 64 bytes. Byte-exact.',
     `purpose` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'Purpose, [a-z][a-z0-9_]*, at most 64 bytes. Byte-exact.',
-    `latest_flow_id` BIGINT UNSIGNED NULL COMMENT 'Newest flow id, for ordering and diagnosis only; never a validity criterion.',
-    `failure_total` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Monotonic count of charged failures; never decreases.',
-    `failure_base` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Reset base; only rises. Effective failures = failure_total - failure_base.',
-    `failure_window_started_at` DATETIME(6) NULL COMMENT 'Start of the fixed guess-budget window; set when a failure is recorded.',
+    `latest_flow_id` BIGINT UNSIGNED NULL COMMENT 'Newest flow id, read by latestFlow; never a validity criterion.',
+    `failure_total` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Monotonic count of charged attempts (see header); never decreases.',
+    `failure_base` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Reset base; only rises. Effective count = failure_total - failure_base.',
+    `failure_window_started_at` DATETIME(6) NULL COMMENT 'Start of the fixed guess-budget window; set when an attempt is charged and none is running.',
     `created_at` DATETIME(6) NOT NULL COMMENT 'UTC time the scope row was created.',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uq_maa_verification_scopes_key` (`actor_type`, `actor_id`, `purpose`),
@@ -57,14 +61,14 @@ CREATE TABLE `maa_verification_scopes` (
 CREATE TABLE `maa_verification_issuance_ledger` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'Flow id (FlowId). A smaller id in a scope is an older flow.',
     `scope_id` BIGINT UNSIGNED NOT NULL COMMENT 'Owning scope id. Consistency kept by the library under the scope lock; no FK.',
-    `state` VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'FlowState backing value.',
+    `state` VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'FlowStateEnum backing value.',
     `active_slot` TINYINT UNSIGNED NULL COMMENT '1 while the flow is live, NULL otherwise.',
     `created_at` DATETIME(6) NOT NULL COMMENT 'UTC time the flow was accepted.',
     `expires_at` DATETIME(6) NOT NULL COMMENT 'UTC expiry: created_at plus the policy TTL.',
     `ended_at` DATETIME(6) NULL COMMENT 'UTC time a terminal state was reached; NULL while live.',
     `flow_attempts` SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Attempts used on this flow.',
     `max_attempts` SMALLINT UNSIGNED NOT NULL COMMENT 'Attempt limit this flow was created with.',
-    `code_id` BIGINT UNSIGNED NULL COMMENT 'Stored code row once issued; NULL before issuance. No FK (see header).',
+    `code_id` BIGINT UNSIGNED NULL COMMENT 'Stored code row once issued; NULL before that and after a neutral immediate use. No FK (see header).',
     `consume_token` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL COMMENT 'TransactionalConsume only: reservation proof.',
     `consume_until` DATETIME(6) NULL COMMENT 'TransactionalConsume only: end of the bounded reservation.',
     `budget_mark` BIGINT UNSIGNED NULL COMMENT 'TransactionalConsume only: failure_total when the flow was reserved.',
@@ -100,9 +104,9 @@ CREATE TABLE `maa_verification_issuance_ledger` (
 
 CREATE TABLE `maa_verification_codes` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'Code row id.',
-    `flow_id` BIGINT UNSIGNED NOT NULL COMMENT 'Flow the code belongs to; at most one code per flow. No FK (see header).',
-    `fingerprint` VARBINARY(32) NOT NULL COMMENT 'Raw 32-byte HMAC-SHA256 fingerprint. The raw code is never stored.',
-    `kind` VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'CodeKind backing value: otp or token.',
+    `flow_id` BIGINT UNSIGNED NOT NULL COMMENT 'Flow the row belongs to; at most one row per flow. No FK (see header).',
+    `fingerprint` VARBINARY(32) NOT NULL COMMENT 'Raw 32-byte HMAC-SHA256 fingerprint, or random bytes for a flow prepared without a code. The raw code is never stored.',
+    `kind` VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'CodeKindEnum backing value: otp or token.',
     `key_version` SMALLINT UNSIGNED NOT NULL COMMENT 'Key version the fingerprint was derived with; at least 1.',
     `created_at` DATETIME(6) NOT NULL COMMENT 'UTC issue time.',
     `expires_at` DATETIME(6) NOT NULL COMMENT 'UTC expiry; equals the flow expiry.',

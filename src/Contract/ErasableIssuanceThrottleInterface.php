@@ -22,8 +22,9 @@ interface ErasableIssuanceThrottleInterface extends IssuanceThrottleInterface
      * @param string $actorId The actor id in its documented format.
      *
      * @throws VerificationInfrastructureException When the store cannot erase; the engine then reports the throttle
-     *                                              as `Failed` and the erasure can be rerun. Any other throwable is not
-     *                                              hidden: it reaches the caller.
+     *                                              as `Failed` and the erasure can be rerun. Any other throwable is
+     *                                              treated the same way: the engine logs it and reports `Failed`,
+     *                                              because the actor's rows are already deleted by then.
      */
     public function eraseActor(ActorType $actorType, string $actorId): void;
 }

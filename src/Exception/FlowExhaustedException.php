@@ -9,7 +9,8 @@ use Maatify\Exceptions\Enum\ErrorCodeEnum;
 use Maatify\Exceptions\Exception\Conflict\ConflictMaatifyException;
 
 /**
- * The flow used all of its attempts before a code could be materialized for it.
+ * The flow used all of its attempts, so it can no longer be prepared (`materialize` or `prepareWithoutCode`), whether
+ * or not it was prepared before.
  */
 final class FlowExhaustedException extends ConflictMaatifyException implements VerificationExceptionInterface
 {

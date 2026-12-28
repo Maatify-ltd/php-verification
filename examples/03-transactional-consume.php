@@ -6,7 +6,7 @@ declare(strict_types=1);
 //
 //   Input        the code, and your own work to do atomically with consuming it
 //   Public call  verify(..., ConsumeModeEnum::TransactionalConsume), then finalizeConsumption() inside your transaction
-//   Result       a ConsumeReservation, then a CacheInvalidationHandle after your commit
+//   Result       a ConsumeReservation, then a CacheInvalidationHandleInterface to call after your commit
 //   Boundary     your transaction, your effect, and calling releaseConsumption() only after a CONFIRMED rollback
 //
 // The "effect" here is a row in a temporary table on the same connection (a stand-in for your own write, for

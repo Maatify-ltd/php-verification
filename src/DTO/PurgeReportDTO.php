@@ -16,7 +16,7 @@ final readonly class PurgeReportDTO implements JsonSerializable
      * @param int $flowsExpired Live flows (`open` or `active`) past their expiry that were ended `expired`.
      * @param int $reservationsUnconfirmed Reservations (`consuming`) past their end that became `consume_unconfirmed`.
      * @param int $flowsDeleted Ended flows deleted from the ledger.
-     * @param int $codesDeleted Stored code fingerprints deleted with them.
+     * @param int $codesDeleted Code rows deleted with them; a flow prepared without a code has one too.
      * @param int $scopesDeleted Scope rows deleted once nothing referred to them and their budget window was over.
      *
      * @throws InvalidValueException When any count is negative.

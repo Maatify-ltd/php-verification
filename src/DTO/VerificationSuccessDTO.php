@@ -17,7 +17,10 @@ final readonly class VerificationSuccessDTO implements JsonSerializable
      * @param FlowId $flowId The verified flow.
      * @param ConsumeReservation|null $reservation Present only under `ConsumeModeEnum::TransactionalConsume`, where the
      *                                             flow is reserved and not yet consumed; `null` under
-     *                                             `ConsumeModeEnum::ImmediateConsume`, where it is already consumed.
+     *                                             `ConsumeModeEnum::ImmediateConsume`, where the code is already
+     *                                             consumed for good. The flow ends with it, except under an
+     *                                             eligibility-neutral policy, where it stays live and goes on
+     *                                             counting attempts.
      */
     public function __construct(
         public FlowId $flowId,
