@@ -73,4 +73,21 @@ final class TransientFailureTest extends TestCase
         self::assertFalse(TransientFailure::matches($timeout, self::connection(true)), 'The consumer must roll its own transaction back first.');
         self::assertTrue(TransientFailure::matches($deadlock, self::connection(true)), 'A deadlock rolls the whole transaction back, whoever owns it.');
     }
+
+    /** The server rolls the whole transaction back on a snapshot conflict too, so it is retryable whoever owns it. */
+    public function testASnapshotConflictIsClassifiedWhoeverOwnsTheTransactionAndToldApartFromTheOthers(): void
+    {
+        foreach ([1020, '1020'] as $code) {
+            $conflict = self::pdo(['HY000', $code, 'Record has changed since last read']);
+
+            self::assertTrue(TransientFailure::matches($conflict, self::connection(false)));
+            self::assertTrue(TransientFailure::matches($conflict, self::connection(true)));
+            self::assertTrue(TransientFailure::isSnapshotConflict($conflict));
+        }
+
+        self::assertFalse(TransientFailure::isSnapshotConflict(self::pdo(['40001', 1213, 'Deadlock found when trying to get lock'])));
+        self::assertFalse(TransientFailure::isSnapshotConflict(self::pdo(['HY000', 1205, 'Lock wait timeout exceeded'])));
+        self::assertFalse(TransientFailure::isSnapshotConflict(self::pdo(null)));
+        self::assertFalse(TransientFailure::isSnapshotConflict(new RuntimeException('no PDO here')));
+    }
 }

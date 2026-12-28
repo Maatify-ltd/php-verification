@@ -38,8 +38,11 @@ use Throwable;
  *    flow whose budget reset is still pending (its `budget_mark` is above the scope's `failure_base`) is kept. A
  *    live flow is never deleted, a reserved one is never touched before its end, and a row locked by a consumer
  *    is skipped.
- * 3. A scope row is deleted only when no ledger row refers to it and its guess-budget window is over, under its
- *    own lock taken with `SKIP LOCKED`.
+ * 3. A scope row is deleted only when no ledger row refers to it and its guess-budget window is over, both checked
+ *    again under its own lock taken with `SKIP LOCKED`.
+ *
+ * Steps 2 and 3 pick their candidates with a plain read before the transaction, and the transaction locks before it
+ * reads anything else: a commit of another session in between is met as a changed row, never as a snapshot conflict.
  *
  * The retention must cover the longest counting window of the registered policies (cooldown, guess budget and
  * issuance limits), because those counters read the ledger; a shorter one is refused and nothing is deleted. A
@@ -96,7 +99,7 @@ final class PurgeExpiredCodes
      *
      * @throws RetentionTooShortException When the retention is below the minimum; nothing is changed.
      * @throws ActiveTransactionException Inside an open transaction.
-     * @throws VerificationInfrastructureException When a step was rolled back (a deadlock, or a lock wait timeout in the purge's own transaction); retryable, and what was done before stays done.
+     * @throws VerificationInfrastructureException When a step was rolled back (a deadlock or a snapshot conflict, or a lock wait timeout in the purge's own transaction); retryable, and what was done before stays done.
      * @throws \PDOException Any other storage failure, unchanged; what was done before stays done.
      */
     public function run(int $retentionSeconds): PurgeReportDTO
@@ -209,21 +212,21 @@ final class PurgeExpiredCodes
         // Pages forward by flow id: candidates deferred because their code row is held elsewhere are passed, so
         // they cannot hide the deletable ones behind them; the walk ends when no candidate is left.
         for ($batch = 0; $batch < $this->maxBatches; ++$batch) {
-            $result = $this->runner->run(function () use ($cutoff, $after): array {
-                $ids = $this->flows->lockPurgeable($cutoff, $after, $this->batchSize);
-                [$deleted, $codeCount] = $this->flows->deleteWithCodes($ids);
+            $candidates = $this->flows->purgeCandidates($cutoff, $after, $this->batchSize);
 
-                return [$deleted, $codeCount, $ids === [] ? 0 : max($ids), count($ids)];
-            });
-
-            $flows += $result[0];
-            $codes += $result[1];
-
-            if ($result[3] < $this->batchSize) {
+            if ($candidates === []) {
                 break;
             }
 
-            $after = $result[2];
+            [$deleted, $codeCount] = $this->runner->run(fn(): array => $this->flows->deleteWithCodes($this->flows->lockEnded($candidates)));
+            $flows += $deleted;
+            $codes += $codeCount;
+
+            if (count($candidates) < $this->batchSize) {
+                break;
+            }
+
+            $after = max($candidates);
         }
 
         return [$flows, $codes];
@@ -233,11 +236,19 @@ final class PurgeExpiredCodes
     {
         $deleted = 0;
 
+        $after = 0;
+
         for ($batch = 0; $batch < $this->maxBatches; ++$batch) {
-            $result = $this->runner->run(function () use ($cutoff): int {
+            $candidates = $this->scopes->purgeCandidates($cutoff, $after, $this->batchSize);
+
+            if ($candidates === []) {
+                break;
+            }
+
+            $deleted += $this->runner->run(function () use ($candidates, $cutoff): int {
                 $count = 0;
 
-                foreach ($this->scopes->lockPurgeable($cutoff, $this->batchSize) as $scopeId) {
+                foreach ($this->scopes->lockPurgeable($candidates, $cutoff) as $scopeId) {
                     if ($this->scopes->delete($scopeId)) {
                         ++$count;
                     }
@@ -245,13 +256,12 @@ final class PurgeExpiredCodes
 
                 return $count;
             });
-            $count = $result;
 
-            if ($count === 0) {
+            if (count($candidates) < $this->batchSize) {
                 break;
             }
 
-            $deleted += $count;
+            $after = max($candidates);
         }
 
         return $deleted;

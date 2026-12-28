@@ -11,6 +11,7 @@ use DateTimeImmutable;
 use Maatify\Verification\ValueObject\ActorKey;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 use PDO;
+use PDOStatement;
 use SensitiveParameter;
 
 /**
@@ -26,6 +27,10 @@ final readonly class ScopeRepository
 {
     private const COLUMNS = '`id`, `actor_type`, `actor_id`, `purpose`, `latest_flow_id`, `failure_total`, '
         . '`failure_base`, `failure_window_started_at`, `created_at`';
+
+    /** No failure of the scope `s` is still counted, given the instant before which a window is over. */
+    private const BUDGET_WINDOW_OVER = '(s.`failure_total` = s.`failure_base` OR s.`failure_window_started_at` IS NULL '
+        . 'OR s.`failure_window_started_at` < ?) ';
 
     public function __construct(private PDO $pdo)
     {
@@ -84,28 +89,77 @@ final readonly class ScopeRepository
     }
 
     /**
-     * Locks, skipping scopes another transaction holds, up to `$limit` scopes that nothing refers to any more and
-     * whose guess-budget window is over: no ledger row, and either no failure to count, no window started, or a
-     * window that started before `$windowStartedBefore`.
+     * Up to `$limit` scopes above `$afterId` that nothing refers to any more and whose guess-budget window is over: no
+     * ledger row, and either no failure to count, no window started, or a window that started before
+     * `$windowStartedBefore`. Plain read, made before the transaction that deletes them: only
+     * {@see self::lockPurgeable()} decides.
      *
      * @return list<int>
      *
      * @throws VerificationInternalException When the database returns a value of an unexpected shape.
      */
-    public function lockPurgeable(DateTimeImmutable $windowStartedBefore, int $limit): array
+    public function purgeCandidates(DateTimeImmutable $windowStartedBefore, int $afterId, int $limit): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT s.`id` FROM `' . Tables::SCOPES . '` s WHERE '
-            . 'NOT EXISTS (SELECT 1 FROM `' . Tables::LEDGER . '` l WHERE l.`scope_id` = s.`id`) '
-            . 'AND (s.`failure_total` = s.`failure_base` OR s.`failure_window_started_at` IS NULL OR s.`failure_window_started_at` < :window_before) '
-            . 'ORDER BY s.`id` ASC LIMIT ' . $limit . ' FOR UPDATE SKIP LOCKED',
+            'SELECT s.`id` FROM `' . Tables::SCOPES . '` s WHERE s.`id` > ? AND ' . self::BUDGET_WINDOW_OVER
+            . 'AND NOT EXISTS (SELECT 1 FROM `' . Tables::LEDGER . '` l WHERE l.`scope_id` = s.`id`) '
+            . 'ORDER BY s.`id` ASC LIMIT ' . $limit,
         );
-        $statement->execute(['window_before' => Timestamp::toStorage($windowStartedBefore)]);
+        $statement->execute([$afterId, Timestamp::toStorage($windowStartedBefore)]);
 
+        return self::ids($statement);
+    }
+
+    /**
+     * Locks, skipping scopes another transaction holds, those of the given scopes that are still purgeable, by the
+     * rule of {@see self::purgeCandidates()}.
+     *
+     * The rows are locked before anything is read plainly. The other order opens the transaction's snapshot first, and
+     * with `innodb_snapshot_isolation` on the server then refuses to lock a scope that changed since. Under the locks
+     * no flow can start, so the plain read of the ledger that follows is final.
+     *
+     * @param list<int> $scopeIds
+     *
+     * @return list<int>
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
+     */
+    public function lockPurgeable(array $scopeIds, DateTimeImmutable $windowStartedBefore): array
+    {
+        if ($scopeIds === []) {
+            return [];
+        }
+
+        $lock = $this->pdo->prepare(
+            'SELECT s.`id` FROM `' . Tables::SCOPES . '` s WHERE s.`id` IN (' . implode(', ', array_fill(0, count($scopeIds), '?')) . ') AND '
+            . self::BUDGET_WINDOW_OVER . 'ORDER BY s.`id` ASC FOR UPDATE SKIP LOCKED',
+        );
+        $lock->execute([...$scopeIds, Timestamp::toStorage($windowStartedBefore)]);
+        $locked = self::ids($lock);
+
+        if ($locked === []) {
+            return [];
+        }
+
+        $referenced = $this->pdo->prepare(
+            'SELECT DISTINCT `scope_id` FROM `' . Tables::LEDGER . '` WHERE `scope_id` IN (' . implode(', ', array_fill(0, count($locked), '?')) . ')',
+        );
+        $referenced->execute($locked);
+
+        return array_values(array_diff($locked, self::ids($referenced)));
+    }
+
+    /**
+     * @return list<int>
+     *
+     * @throws VerificationInternalException When the database returns a value of an unexpected shape.
+     */
+    private static function ids(PDOStatement $statement): array
+    {
         $ids = [];
 
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
-            $ids[] = Column::exactInt($id) ?? throw new VerificationInternalException('The scopes table returned an unexpected id.');
+            $ids[] = Column::exactInt($id) ?? throw new VerificationInternalException('The database returned an unexpected scope id.');
         }
 
         return $ids;
