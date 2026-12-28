@@ -115,7 +115,7 @@ PHPStan level max on the resolved dependency graph, PER-CS formatting, Unit and 
 
 | Command | What it checks | In CI |
 |---|---|---|
-| `php scripts/verify-php-floor.php` | PHP runtime security floor, before Composer | every job |
+| `php scripts/verify-php-interpreter.php [minor]` | The running PHP is a final release (no prerelease) of the requested minor, before Composer | quality, tests |
 | `composer validate --strict` | `composer.json` | quality, tests |
 | `composer update --no-interaction --prefer-dist --no-progress` (after `composer config --unset platform.php`) | The latest compatible dependencies on the actual PHP | quality, tests (latest) |
 | `composer update --prefer-lowest --prefer-stable --no-interaction --prefer-dist --no-progress` | The lowest supported dependencies, resolved on the 8.4.0 platform that `composer.json` sets (`config.platform.php`) | tests (lowest) |

@@ -19,7 +19,7 @@ Discuss changes to architecture, public contracts, schema guarantees or package 
 Run verification from a complete Git checkout (consumer archives exclude repository governance assets via `.gitattributes`):
 
 ```bash
-php scripts/verify-php-floor.php
+php scripts/verify-php-interpreter.php
 scripts/verify-composer-capability.sh
 composer update --no-interaction --prefer-dist --no-progress
 composer validate --strict
@@ -63,9 +63,9 @@ The CI workflow standard (§12) allows a downloaded CI validator when the reposi
 
 It downloads on each run on purpose: the validator is small, a cache would add state that the integrity check already makes unnecessary, and the gate stays reproducible on a clean machine. To move to a newer actionlint, change `version` and all four SHA-256 values together from the release's published checksums, and run `scripts/lint-workflows.sh .github/workflows` on Linux and macOS in the same change.
 
-## Approving a new PHP 8.6 patch release
+## PHP interpreter check
 
-PHP 8.6 has no canonical patch floor in the pinned runtime-security standard, so the runtime guard (`scripts/verify-php-floor.php`) accepts **one exactly reviewed 8.6 patch** (`APPROVED_PHP86_PATCH` in `scripts/lib/PhpSecurityFloorGuard.php`, currently 8.6.1) backed by the evidence file `docs/verification/php-8.6-security.json`. A newer 8.6 patch (for example 8.6.2) fails the CI jobs on PHP 8.6 until it is reviewed; this is deliberate fail-closed behaviour, not a defect. To approve a new patch, in one pull request: refresh the evidence file from the official release, advisory and support sources it lists, update `APPROVED_PHP86_PATCH` and `APPROVED_PHP86_EVIDENCE_SHA256`, and update the matching cases of `tests/Unit/Tooling/PhpSecurityFloorGuardTest.php`. Do not loosen the guard to accept "any 8.6".
+`scripts/verify-php-interpreter.php` runs before Composer in every PHP job of CI. It proves that the interpreter is a Stable release of the requested minor inside the technical range of `composer.json`, records the tested patch, and fails closed when it cannot determine the version. A new patch needs no change here. The check is compatibility evidence and not a security certification: the project that runs PHP chooses and updates its interpreter. When `require.php` changes, update `scripts/lib/PhpInterpreterGuard.php` and `scripts/verify-php-constraint.php` with it.
 
 ## Pull requests
 

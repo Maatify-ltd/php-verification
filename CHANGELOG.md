@@ -25,7 +25,7 @@ Pre-release. The public contract, the schema, both consume modes, invalidation, 
 - **`TransactionalConsume`:** `verify` reserves the flow, `finalizeConsumption` runs inside your own transaction, `releaseConsumption` restores it; a reservation that runs out ends as `consume_unconfirmed`; a pending budget reset keeps failures recorded after the reservation.
 - **Optional read cache:** `inspect(..., ReadConsistencyEnum::Cached)` through `VerificationReadCacheInterface`, post-commit drops, `InMemoryReadCache` and the `ReadCacheConformance` suite.
 - **Optional Redis layer (dormant, `suggest` only):** `RedisReadCache`, `RedisIssuanceThrottle`, `ScriptClientInterface`, the `PhpRedisScriptClient` and `PredisScriptClient` bridges and `IssuanceThrottleConformance`; a mandatory `history` declaration makes erasure provable (`Erased` only with `complete: true`); the operational requirements and command permissions are in the Package Reference.
-- **Qualification and tooling:** eligibility-neutrality and timing gates, a single time source, a dependency-boundary check, a PHP runtime security floor, a Consumer Verification Harness from two clean states, runnable examples, and a standalone CI workflow on PHP 8.4, 8.5 and 8.6.
+- **Qualification and tooling:** eligibility-neutrality and timing gates, a single time source, a dependency-boundary check, a check of the PHP interpreter under test, a Consumer Verification Harness from two clean states, runnable examples, and a standalone CI workflow on PHP 8.4, 8.5 and 8.6.
 - **Documentation:** README, Package Reference (API inventory, workflow, field categories), Usage Guide, schema notes and `llms.txt`.
 
 ### Fixed

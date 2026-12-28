@@ -44,10 +44,11 @@ final class ReferenceStageAccountingTest extends TestCase
     {
         $reference = (string) file_get_contents(dirname(__DIR__, 3) . '/VERIFICATION_PACKAGE_REFERENCE.md');
 
-        foreach (['available and installable', 'provisional and unreleased', 'PROVISIONAL_EXPOSURE', 'not a release or a compatibility commitment'] as $term) {
+        foreach (['available and installable', 'provisional and unreleased', 'Public Contract Evolution Standard', 'already applies to it', 'not a release or a compatibility commitment'] as $term) {
             self::assertStringContainsString($term, $reference, $term);
         }
 
         self::assertStringNotContainsString('not exposed to any consumer', $reference);
+        self::assertStringNotContainsString('PROVISIONAL_EXPOSURE', $reference, 'That state is reserved for an Independent Base.');
     }
 }

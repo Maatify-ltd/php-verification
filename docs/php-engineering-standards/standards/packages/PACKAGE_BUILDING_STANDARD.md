@@ -5,7 +5,7 @@
 ## Standard Metadata
 
 - **Standard ID:** `std-package-building`
-- **Standard Version:** `7.2.1`
+- **Standard Version:** `7.3.0`
 - **Standard Version Format:** `MAJOR.MINOR.PATCH`
 
 This Standard defines the architecture and runtime contract for reusable Maatify Composer packages.
@@ -25,7 +25,7 @@ Every package must be:
 
 ### PHP Compatibility Baseline
 
-New Packages and applicable Base Artifacts MUST follow technical Composer PHP compatibility in [Composer Package Standard §15.1](COMPOSER_PACKAGE_STANDARD.md#151-php-constraint), runtime security patch floors in [PHP Runtime Security Standard](../php/PHP_RUNTIME_SECURITY_STANDARD.md), and CI qualification in [CI Workflow Standard §7.1](CI_WORKFLOW_STANDARD.md#71-php-security-patch-floor-verification). An already published Package MUST retain its declared compatibility contract until raising the minimum PHP version is permitted by its compatibility/versioning policy.
+New Packages and applicable Base Artifacts MUST follow technical Composer PHP compatibility in [Composer Package Standard §15.1](COMPOSER_PACKAGE_STANDARD.md#151-php-constraint) and PHP version coverage and interpreter verification in [CI Workflow Standard §§7–7.1](CI_WORKFLOW_STANDARD.md#7-php-version-compatibility). An already published Package MUST retain its declared compatibility contract until raising the minimum PHP version is permitted by its compatibility/versioning policy.
 
 ### Persistence Conditional Applicability
 
@@ -1352,6 +1352,12 @@ When this pattern applies, the domain contract may define a stable `field_key`, 
 The Host owns the meaning and administration of `field_key`, including editor configuration, sanitization, rendering, and fallback, unless the Package's own domain explicitly owns those semantics. The Package MUST NOT create a Field Definition Registry solely because it stores a `field_key`; the Registry rule in Section 24 still applies.
 
 ## Version History
+
+### `7.3.0`
+
+- Issue #280 (`DEC-076`): §1 `PHP Compatibility Baseline` no longer requires packages and applicable Base Artifacts to follow PHP runtime security patch floors. It refers to technical Composer compatibility and to CI version coverage and interpreter verification only.
+- `NORMATIVE / BACKWARD_COMPATIBLE_CONTRACT_CHANGE` (Minor): an obligation is removed and none is added, so a package that complied with `7.2.1` remains compliant.
+- Frozen Version Baseline `7.2.1` (exact artifact blob `769d7776860813996a4195d96f2de42f8fc57811`, proven by a completed VALID consumer Adoption at upstream Adoption Commit `8e44983ec6bdb63f53769f79ce137a1c530cad61`; identity withheld per `DEC-042`). Calculated once from this baseline: Minor → Mutable Candidate `7.3.0`. Candidate only; no Owner Version Finalization, Freeze, release, or consumer Adoption/Upgrade is claimed.
 
 ### `7.2.1`
 

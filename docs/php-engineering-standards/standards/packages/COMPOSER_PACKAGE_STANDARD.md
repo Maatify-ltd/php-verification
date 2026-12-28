@@ -5,7 +5,7 @@
 ## Standard Metadata
 
 - **Standard ID:** `std-composer-package`
-- **Standard Version:** `11.0.0`
+- **Standard Version:** `11.1.0`
 - **Standard Version Format:** `MAJOR.MINOR.PATCH`
 
 This document defines the canonical Composer manifest contract represented by `composer.json` for standalone, reusable PHP libraries in the Maatify ecosystem.
@@ -571,9 +571,9 @@ Rules:
 - A package MAY declare a higher technical patch minimum (for example `>=8.4.5 <9.0.0` or `^8.4.5`) only when justified by a documented technical reason in code, PHP API, dependencies, or a required behavior fix.
 - PHP 32-bit is outside the default supported and verified platform scope unless explicitly included in the product's approved support scope. This exclusion alone does not require a `php-64bit` constraint in Composer.
 - A package MAY declare forward Composer eligibility within a supported PHP major where its contract permits. A package MAY retain a narrower range for a demonstrated incompatibility or a documented compatibility scope. Forward eligibility does not cross a PHP major boundary without an explicit package compatibility decision.
-- Raising a central PHP security patch floor in [PHP Runtime Security Standard](../php/PHP_RUNTIME_SECURITY_STANDARD.md) MUST NOT automatically require narrowing `require.php` or rewriting existing or published packages.
-- Composer install-time eligibility, actual verified support, and runtime security qualification are three distinct claims. Composer eligibility is the public install-time technical range only; it does not establish runtime security qualification or verified support for a patch or minor. Once a forward-eligible minor reaches Stable, any subsequent package release admitting it MUST verify it under [CI Workflow Standard](CI_WORKFLOW_STANDARD.md) (subject only to permitted CI §7 documented architectural exceptions for intermediate minors, without narrowing public Composer eligibility merely because a minor is not yet qualified). A package MUST verify a minor before claiming or advertising it as supported; an eligible, unverified minor (including an intermediate minor with a documented CI §7 exception, even if it has a canonical security floor) MUST NOT be claimed as verified-supported. A PHP prerelease MUST NOT count as production Stable qualification.
-- Runtime security patch floors, freshness, and Host enforcement are governed by [PHP Runtime Security Standard](../php/PHP_RUNTIME_SECURITY_STANDARD.md); automated CI and release qualification are governed by [CI Workflow Standard](CI_WORKFLOW_STANDARD.md).
+- A change to a central PHP interpreter security policy MUST NOT automatically require narrowing `require.php` or rewriting existing or published packages.
+- Composer install-time eligibility, actual verified support, and runtime security qualification are three distinct claims. Composer eligibility is the public install-time technical range only; it does not establish runtime security qualification or verified support for a patch or minor. Once a forward-eligible minor reaches Stable, any subsequent package release admitting it MUST verify it under [CI Workflow Standard](CI_WORKFLOW_STANDARD.md) (subject only to permitted CI §7 documented architectural exceptions for intermediate minors, without narrowing public Composer eligibility merely because a minor is not yet qualified). A package MUST verify a minor before claiming or advertising it as supported; an eligible, unverified minor (including an intermediate minor with a documented CI §7 exception) MUST NOT be claimed as verified-supported. A PHP prerelease MUST NOT count as production Stable qualification.
+- PHP interpreter security policy belongs to the project that owns the runtime. It is not a condition of a reusable package's Composer eligibility, CI, or release qualification. Automated CI and release qualification are governed by [CI Workflow Standard](CI_WORKFLOW_STANDARD.md).
 - Existing published packages MUST retain their declared compatibility until their own approved release boundary authorizes a change. This Standard does not rewrite published artifacts or automatically widen/narrow existing constraints.
 - Outside documented technical requirements, the minimum MUST NOT be raised merely because a developer uses a newer local interpreter.
 - README and CI MUST distinguish the Composer eligibility range from the minors verified as supported. The constraint governs PHP interpreter technical eligibility. Host runtime, SAPI, server, and `php.ini` configuration are outside the Composer manifest contract.
@@ -1026,7 +1026,7 @@ Rules:
 - It is a technical minimum-platform dependency-resolution setting only. It is not the consumer-facing eligibility contract (which is `require.php` under §15.1), and it does not select, certify, or establish runtime security for the PHP executing in any environment.
 - Fake extension entries SHOULD NOT be added.
 - If an extension must be hidden to test portability, that decision belongs to explicit CI configuration.
-- Because the platform setting can emulate a version different from the executing environment, real platform requirements and the actual interpreter security patch MUST still be verified under `CI_WORKFLOW_STANDARD.md` §§5, 7.1 and `PHP_RUNTIME_SECURITY_STANDARD.md`.
+- Because the platform setting can emulate a version different from the executing environment, real platform requirements and the actual interpreter MUST still be verified under `CI_WORKFLOW_STANDARD.md` §§5 and 7.1.
 - The setting governs root dependency resolution; it does not force a consumer's PHP runtime.
 
 ### 23.4 `allow-plugins`
@@ -1504,6 +1504,13 @@ Official Composer documentation remains authoritative for Composer mechanics. Th
 
 ## Version History
 
+### `11.1.0`
+
+- Issue #280 (`DEC-076`): §§15.1 and 23.3 no longer route reusable packages to PHP interpreter security floors, freshness, or security-patch verification; that policy belongs to the project that owns the runtime. The technical `require.php` and `config.platform.php` contracts and verification of the actual interpreter under `CI_WORKFLOW_STANDARD.md` §§5 and 7.1 are unchanged.
+- `NORMATIVE / BACKWARD_COMPATIBLE_CONTRACT_CHANGE` (Minor): an obligation is removed and none is added, so a package that complied with `11.0.0` remains compliant.
+- The link to the PHP Runtime Security Standard in the `10.0.0` entry below is now plain text, because package-only consumers no longer pin that file. The recorded wording is otherwise unchanged. `EDITORIAL / NO_CONTRACT_CHANGE`.
+- Frozen Version Baseline `11.0.0` (exact artifact blob `08265c4ee9fa240e5111e6418727241a0dc3fdc5`, proven by a completed VALID consumer Adoption at upstream Adoption Commit `8e44983ec6bdb63f53769f79ce137a1c530cad61`; identity withheld per `DEC-042`). Calculated once from this baseline: Minor → Mutable Candidate `11.1.0`. Candidate only; no Owner Version Finalization, Freeze, release, or consumer Adoption/Upgrade is claimed.
+
 ### `11.0.0`
 
 - Issue #275 (`DEC-075`): require in §26 that, where the Composer distribution contract applies to an Artifact Root under §3, repository-development governance assets dedicated solely to governing or developing the package (including agent/development instructions, pinned operational Skills/helpers/adapters, pinned Standards copies, and the Standards governance Manifest) MUST NOT be shipped in distributed package archives (`git archive`, `composer archive`, or channel-served `dist`), while keeping them in Git and developer checkouts, keeping `.gitattributes` `export-ignore` non-mandatory (equivalent mechanisms permitted), preserving the required-file set, archive link integrity, permitted tests and consumer documentation, §26.1 source-only delivery, Host scope boundaries, and existing `CI_WORKFLOW_STANDARD.md` §§2.5/2.5.2/2.6 verification ownership without adding gates or tools. `NORMATIVE / BREAKING_CONTRACT_CHANGE` (Major) — explicitly mandates exclusion of this asset class and removes any prior interpretation allowing repository-development governance assets to remain in distributed archives as documentation, so a previously compliant package may need to adjust its distribution exclusion rules.
@@ -1518,7 +1525,7 @@ Official Composer documentation remains authoritative for Composer mechanics. Th
 
 ### `10.0.0`
 
-- Issue #229 (`DEC-064`): separate reusable package/module technical PHP compatibility (`require.php`, `config.platform.php`) from central PHP security patch floors and CI/Host runtime security. Relocate the canonical security floor table out of §15.1.1 to [PHP Runtime Security Standard](../php/PHP_RUNTIME_SECURITY_STANDARD.md) (`std-php-runtime-security`). Update §§5, 15.1, 23.3, and 30 so `require.php` and `config.platform.php` express technical compatibility bounds (e.g. `^8.4` and `8.4.0` where appropriate) rather than tracking security patches. `NORMATIVE / BREAKING_CONTRACT_CHANGE` (Major).
+- Issue #229 (`DEC-064`): separate reusable package/module technical PHP compatibility (`require.php`, `config.platform.php`) from central PHP security patch floors and CI/Host runtime security. Relocate the canonical security floor table out of §15.1.1 to PHP Runtime Security Standard (`std-php-runtime-security`). Update §§5, 15.1, 23.3, and 30 so `require.php` and `config.platform.php` express technical compatibility bounds (e.g. `^8.4` and `8.4.0` where appropriate) rather than tracking security patches. `NORMATIVE / BREAKING_CONTRACT_CHANGE` (Major).
 - Owner-approved transition (`#issuecomment-7295467573`) protecting adopted `9.0.0` (exact baseline blob `ab9879cf51c742a59222f5cf8f64b5bbbf625278` treated conservatively as used per Owner direction, without fabricating an unverified Frozen Baseline record): `9.0.0` → `10.0.0`. Existing published packages retain their declared compatibility under §15.1.
 
 ### `9.0.0`
