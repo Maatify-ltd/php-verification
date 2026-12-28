@@ -278,7 +278,7 @@ final class SnapshotConflictTest extends RaceTestCase
     public function testAnInvalidationMeetingACommittedConsumptionLeavesItConsumed(): void
     {
         $reservation = $this->finalizedNotCommitted();
-        $this->connection->before(['UPDATE `' . Tables::LEDGER . '`'], fn() => $this->other->commit());
+        $this->connection->before([Tables::LEDGER, 'SKIP LOCKED'], fn() => $this->other->commit());
 
         self::assertSame(0, $this->service->invalidateAllFor($this->actor())->flowsInvalidated);
         self::assertSame(1, $this->connection->reached);
@@ -290,7 +290,7 @@ final class SnapshotConflictTest extends RaceTestCase
         $code = $this->issued();
         $this->service->verify($this->actor(), $this->email(), $code->reveal(), mode: ConsumeModeEnum::TransactionalConsume);
         $this->connection->before(
-            ['UPDATE `' . Tables::LEDGER . '`'],
+            [Tables::LEDGER, 'SKIP LOCKED'],
             fn() => $this->other->exec('UPDATE `' . Tables::LEDGER . '` SET `consume_until` = `consume_until` + INTERVAL 1 MICROSECOND WHERE `id` = ' . $code->flowId->value),
             everyTime: true,
         );

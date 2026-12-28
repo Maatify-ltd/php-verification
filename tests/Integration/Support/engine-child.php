@@ -16,6 +16,7 @@ use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Enum\CodeKindEnum;
 use Maatify\Verification\Enum\ConsumeModeEnum;
 use Maatify\Verification\Enum\IssueModeEnum;
+use Maatify\Verification\Enum\TransactionOwnershipEnum;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\DTO\AlreadyActiveDTO;
 use Maatify\Verification\ValueObject\ConsumeReservation;
@@ -175,6 +176,24 @@ try {
             )) ? 'released' : 'not_released',
         ],
         'invalidate' => ['result' => 'invalidated', 'count' => $service->invalidateAllFor($actor, isset($payload['all']) ? null : $purpose)->flowsInvalidated],
+        'invalidate_own' => (static function () use ($service, $pdo, $actor): array {
+            // With the setting on (the default since 11.6.2) the server answers what another session committed with a conflict.
+            $pdo->exec('SET SESSION innodb_snapshot_isolation = OFF');
+            $pdo->beginTransaction();
+
+            try {
+                $count = $service->invalidateAllFor($actor, ownership: TransactionOwnershipEnum::Consumer)->flowsInvalidated;
+                $pdo->commit();
+            } catch (\Throwable $exception) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+
+                throw $exception;
+            }
+
+            return ['result' => 'invalidated', 'count' => $count];
+        })(),
         'erase' => (static function () use ($service, $actor): array {
             $report = $service->eraseActor($actor);
 

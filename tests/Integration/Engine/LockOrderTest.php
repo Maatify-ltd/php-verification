@@ -8,13 +8,17 @@ use Closure;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\DTO\PurgeReportDTO;
 use Maatify\Verification\DTO\StartedDTO;
+use Maatify\Verification\Enum\ConsumeModeEnum;
 use Maatify\Verification\Enum\ErasureStatusEnum;
+use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Enum\TransactionOwnershipEnum;
+use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Repository\Pdo\Tables;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Integration\Support\InterleavingPdo;
 use Maatify\Verification\Tests\Support\Policies;
+use Maatify\Verification\ValueObject\ConsumeReservation;
 use Maatify\Verification\ValueObject\IssuedCode;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -151,6 +155,138 @@ final class LockOrderTest extends RaceTestCase
         $this->pdo->commit();
     }
 
+    /** @return iterable<string, array{string, Closure(self): mixed, int}> */
+    public static function invalidationsBehindAFinalizedReservation(): iterable
+    {
+        $next = [
+            'startFlow' => [static fn(self $test): mixed => $test->service->startFlow($test->actor(), $test->email(), ownership: TransactionOwnershipEnum::Consumer), 1],
+            'invalidateAllFor, one purpose' => [static fn(self $test): mixed => $test->service->invalidateAllFor($test->actor(), $test->email(), TransactionOwnershipEnum::Consumer), 0],
+            'invalidateAllFor, every purpose' => [static fn(self $test): mixed => $test->service->invalidateAllFor($test->actor(), ownership: TransactionOwnershipEnum::Consumer), 0],
+        ];
+
+        foreach (['invalidate' => 'in a transaction of its own', 'invalidate_own' => 'in another consumer\'s transaction'] as $op => $where) {
+            foreach ($next as $name => [$lock, $left]) {
+                yield $name . ', against an invalidation ' . $where => [$op, $lock, $left];
+            }
+        }
+    }
+
+    /**
+     * A finalized reservation is locked before the scope, which is the other way round for everyone else. An invalidation
+     * that waited for that reservation with the scope locked would make a deadlock with the consumer's next call.
+     *
+     * @param Closure(self): mixed $next
+     */
+    #[DataProvider('invalidationsBehindAFinalizedReservation')]
+    public function testAConsumersTransactionThatFinalizesAndThenLocksTheScopeNeverDeadlocksWithAnInvalidation(string $op, Closure $next, int $left): void
+    {
+        $reservation = $this->reserved();
+        $deadlocks = $this->counter('Innodb_deadlocks');
+        $gate = $this->openGate();
+
+        try {
+            $other = $this->spawn(['op' => $op, 'actor' => '42', 'clock' => self::CLOCK, 'gate' => $gate]);
+            $this->pdo->beginTransaction();
+            $this->service->finalizeConsumption($reservation);
+            $this->clock->advance('+1 day');
+            $this->release($gate, 1);
+            $this->waitUntilATransactionWaits();
+            $next($this);
+            $this->pdo->commit();
+            $verdict = $this->finish($other);
+        } finally {
+            $this->closeGate($gate);
+        }
+
+        self::assertSame($deadlocks, $this->counter('Innodb_deadlocks'), 'The server found no deadlock, so no replay hid one.');
+        self::assertSame(['invalidated', $left], [$verdict['result'], $verdict['count']], 'The invalidation ran after the consumer\'s commit and saw what it left.');
+        self::assertSame(0, $this->liveFlows());
+        self::assertSame(FlowStateEnum::Consumed, $this->stateOf($reservation->flowId));
+    }
+
+    /** The invalidation waits its turn a bounded number of times; the last time it keeps the scope locked, and finishes. */
+    public function testAnInvalidationThatKeepsMeetingAHeldReservationStillEndsIt(): void
+    {
+        $reservation = $this->reserved();
+        $holding = $this->build(pdo: $this->other);
+        $this->connection->before([Tables::LEDGER, 'FOR UPDATE'], function () use ($reservation, $holding): void {
+            if ($this->other->inTransaction()) {
+                $this->other->rollBack();
+            } else {
+                $this->other->beginTransaction();
+                $holding->finalizeConsumption($reservation);
+            }
+        }, everyTime: true);
+
+        self::assertSame(1, $this->service->invalidateAllFor($this->actor(), $this->email())->flowsInvalidated);
+        self::assertSame(4, $this->connection->reached, 'Twice it found the row held, let the scope go and waited for the row alone.');
+        self::assertSame(FlowStateEnum::Invalidated, $this->stateOf($reservation->flowId));
+    }
+
+    /** @return iterable<string, array{bool, bool}> */
+    public static function consumersReads(): iterable
+    {
+        yield 'one purpose' => [false, false];
+        yield 'every purpose' => [true, false];
+        yield 'after the consumer read something' => [false, true];
+    }
+
+    /**
+     * The flow that must end can be younger than the snapshot of the consumer's transaction: another session committed it
+     * while the invalidation waited for the scope. A plain read does not see it then, and its code would stay usable.
+     */
+    #[DataProvider('consumersReads')]
+    public function testAnInvalidationInAConsumersTransactionEndsAFlowCommittedWhileItWaited(bool $everyPurpose, bool $readFirst): void
+    {
+        $this->started();
+        $this->clock->advance('+301 seconds');
+        $requesting = $this->build(pdo: $this->other);
+        // With the setting on, the server refuses the lock instead (1020) and the consumer starts again.
+        $this->connection->exec('SET SESSION innodb_snapshot_isolation = OFF');
+        $this->connection->before([Tables::SCOPES, 'FOR UPDATE'], fn() => self::assertInstanceOf(StartedDTO::class, $requesting->startFlow($this->actor(), $this->email())));
+
+        $this->pdo->beginTransaction();
+
+        if ($readFirst) {
+            $this->rows('SELECT `id` FROM `' . Tables::SCOPES . '`');
+        }
+
+        $report = $this->service->invalidateAllFor($this->actor(), $everyPurpose ? null : $this->email(), TransactionOwnershipEnum::Consumer);
+        $this->pdo->commit();
+
+        self::assertSame(1, $this->connection->reached);
+        self::assertSame(1, $report->flowsInvalidated);
+        self::assertSame(0, $this->liveFlows());
+    }
+
+    /**
+     * A known cost, stated in the Package Reference: the server checks the one live flow of a scope by locking the next
+     * entry of that index too, and it is the next scope's. If this test fails, correct the reference with it.
+     */
+    public function testReplacingAFlowInAConsumersTransactionHoldsBackOnlyTheNextScopeUntilTheCommit(): void
+    {
+        foreach (['41', '42', '43'] as $id) {
+            $this->started($id);
+        }
+
+        $this->clock->advance('+301 seconds');
+        $this->other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $others = $this->build(pdo: $this->other);
+        $this->pdo->beginTransaction();
+        self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor('41'), $this->email(), ownership: TransactionOwnershipEnum::Consumer));
+
+        self::assertInstanceOf(StartedDTO::class, $others->startFlow($this->actor('43'), $this->email()), 'Not the scope after the next.');
+        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $others->startFlow($this->actor('42'), $this->email())));
+
+        $this->pdo->commit();
+        self::assertInstanceOf(StartedDTO::class, $others->startFlow($this->actor('42'), $this->email()));
+        $this->clock->advance('+301 seconds');
+        $this->pdo->beginTransaction();
+        self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor('41'), $this->email(), ownership: TransactionOwnershipEnum::Consumer));
+        self::assertInstanceOf(StartedDTO::class, $others->startFlow($this->actor('42'), $this->email()), 'Nor the next one, once it has an ended flow.');
+        $this->pdo->commit();
+    }
+
     /**
      * Locks the scope in a consumer's transaction, waits until `$job` in another process waits for it, then starts a flow
      * in that same transaction and commits.
@@ -184,6 +320,15 @@ final class LockOrderTest extends RaceTestCase
         self::assertSame($deadlocks, $this->counter('Innodb_deadlocks'), 'The server found no deadlock, so no replay hid one.');
 
         return $verdict;
+    }
+
+    private function reserved(): ConsumeReservation
+    {
+        $code = $this->issued()->reveal();
+        $reservation = $this->service->verify($this->actor(), $this->email(), $code, mode: ConsumeModeEnum::TransactionalConsume)->reservation;
+        self::assertNotNull($reservation);
+
+        return $reservation;
     }
 
     private function purge(): PurgeReportDTO

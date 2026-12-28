@@ -496,7 +496,8 @@ final class CoreVerificationService implements VerificationServiceInterface
      *
      * Each scope is invalidated under its own lock; a scope that does not exist is not created. With `Library`
      * ownership every scope is its own committed transaction, so a failure part-way leaves the earlier scopes
-     * invalidated; with `Consumer` ownership all of them join the consumer's transaction. The read cache is
+     * invalidated; with `Consumer` ownership all of them join the consumer's transaction. A reserved flow that a consumer's
+     * open transaction holds is waited for without holding its scope ({@see self::invalidatePurpose()}). The read cache is
      * dropped after the commit, only with `Library` ownership: the library cannot know when a consumer's
      * transaction commits, so with `Consumer` ownership the consumer drops cached views itself. A failure part-way
      * attempts the drop too when an earlier scope committed or a commit's outcome is unknown (a lost commit answer
@@ -530,9 +531,12 @@ final class CoreVerificationService implements VerificationServiceInterface
         $invalidated = 0;
 
         try {
+            if ($ownership === TransactionOwnershipEnum::Consumer) {
+                $this->transact($ownership, 'invalidateAllFor', fn() => $this->lockReservedFlows($actor, $purposes));
+            }
+
             foreach ($purposes as $each) {
-                $count = $this->transact($ownership, 'invalidateAllFor', fn(): int => $this->invalidateScope($actor, $each));
-                $invalidated += is_int($count) ? $count : throw new VerificationInternalException('Unexpected invalidation count.');
+                $invalidated += $this->invalidatePurpose($actor, $each, $ownership);
             }
         } catch (Throwable $failure) {
             // Scopes already committed stay invalidated, so the drop is attempted even though a later scope failed,
@@ -769,7 +773,61 @@ final class CoreVerificationService implements VerificationServiceInterface
         return $this->flows->findForUpdate($flowId);
     }
 
-    private function invalidateScope(ActorKey $actor, VerificationPurpose $purpose): int
+    /**
+     * Locks the actor's reserved flows before any scope, waiting for each. A consumer that finalized one holds its row and
+     * may need the scope next, so to wait for that row with the scope locked is a deadlock. In the consumer's transaction
+     * a lock cannot be let go, so the rows come first there.
+     *
+     * @param list<VerificationPurpose> $purposes
+     */
+    private function lockReservedFlows(ActorKey $actor, array $purposes): void
+    {
+        $reserved = [];
+
+        foreach ($purposes as $purpose) {
+            $scope = $this->scopes->find($actor, $purpose);
+
+            foreach ($scope === null ? [] : $this->flows->findLive($scope->id) as $flow) {
+                if ($flow->state === FlowStateEnum::Consuming) {
+                    $reserved[] = $flow->id;
+                }
+            }
+        }
+
+        sort($reserved);
+
+        foreach ($reserved as $flowId) {
+            $this->flows->findForUpdate($flowId);
+        }
+    }
+
+    /**
+     * Invalidates one scope. In a transaction of the library's own, a flow whose row a consumer holds is not waited for
+     * with the scope locked ({@see self::lockReservedFlows()}): the scope is let go, the row is waited for alone, and the
+     * scope is visited again. The last visit waits under the lock, so a row that is always held cannot postpone it for
+     * ever.
+     */
+    private function invalidatePurpose(ActorKey $actor, VerificationPurpose $purpose, TransactionOwnershipEnum $ownership): int
+    {
+        for ($visit = 1; true; ++$visit) {
+            $wait = $ownership === TransactionOwnershipEnum::Consumer || $visit === self::MAX_RUNS;
+            $outcome = $this->transact($ownership, 'invalidateAllFor', fn(): int|FlowId => $this->invalidateScope($actor, $purpose, $wait));
+
+            if (is_int($outcome)) {
+                return $outcome;
+            }
+
+            $held = $outcome instanceof FlowId ? $outcome->value : throw new VerificationInternalException('Unexpected invalidation outcome.');
+            $this->transact($ownership, 'invalidateAllFor', fn(): ?FlowRowDTO => $this->flows->findForUpdate($held));
+        }
+    }
+
+    /**
+     * @param bool $wait Wait for a flow row another transaction holds; otherwise change nothing and return that flow.
+     *
+     * @return int|FlowId The number of flows invalidated, or the live flow whose row is held.
+     */
+    private function invalidateScope(ActorKey $actor, VerificationPurpose $purpose, bool $wait): int|FlowId
     {
         $scope = $this->scopes->lockExisting($actor, $purpose);
 
@@ -777,11 +835,27 @@ final class CoreVerificationService implements VerificationServiceInterface
             return 0;
         }
 
+        $live = array_map(static fn(FlowRowDTO $flow): int => $flow->id, $this->flows->findLive($scope->id));
+
+        // In the consumer's transaction the snapshot can be older than this lock. The locked row is always current: when
+        // it names a newer flow than the snapshot does, that flow is the live one, and only the pointer leads to it.
+        if ($scope->latestFlowId !== null && $scope->latestFlowId !== $this->scopes->find($actor, $purpose)?->latestFlowId) {
+            $live[] = $scope->latestFlowId;
+        }
+
+        if (!$wait) {
+            foreach ($live as $flowId) {
+                if ($this->flows->findForUpdateSkipLocked($flowId) === null) {
+                    return new FlowId($flowId);
+                }
+            }
+        }
+
         $now = $this->clock->now();
         $count = 0;
 
-        foreach ($this->flows->findLive($scope->id) as $flow) {
-            if ($this->flows->invalidate($flow->id, $now)) {
+        foreach ($live as $flowId) {
+            if ($this->flows->invalidate($flowId, $now)) {
                 ++$count;
             }
         }
