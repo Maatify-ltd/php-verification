@@ -51,7 +51,7 @@
         "friendsofphp/php-cs-fixer": "^3.88",
         "phpstan/phpstan": "^2.0",
         "phpunit/phpunit": "^11.5",
-        "predis/predis": "^3.8"
+        "predis/predis": "^3.9"
     },
     "suggest": {
         "ext-redis": "Optional: run the Redis read cache and the Redis issuance throttle on the phpredis client (bridge PhpRedisScriptClient). The package works without it.",
