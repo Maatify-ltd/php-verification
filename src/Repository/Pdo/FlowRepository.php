@@ -42,22 +42,35 @@ final readonly class FlowRepository
      *
      * Raises the original duplicate-key `PDOException` when the scope already has a live flow; the engine
      * decides what that means (it never relies on this for its own flow control, which runs under the scope lock).
+     *
+     * A flow that follows another is stored with a number of its own first, and then moved to slot 1. The ended flow can
+     * still have its entry for slot 1 in the unique index, and next to such an entry the server also locks the one that
+     * follows: another scope's, or the end of the index, where the first flow of every new scope goes. Stored this way,
+     * the entry that follows is the new flow's own.
+     *
+     * @param int|null $previousFlowId The scope's newest flow so far, read under the scope lock; `null` when it never had one.
      */
-    public function insertOpen(int $scopeId, DateTimeImmutable $createdAt, DateTimeImmutable $expiresAt, int $maxAttempts): int
+    public function insertOpen(int $scopeId, DateTimeImmutable $createdAt, DateTimeImmutable $expiresAt, int $maxAttempts, ?int $previousFlowId = null): int
     {
         $statement = $this->pdo->prepare(
             'INSERT INTO `' . Tables::LEDGER . '` (`scope_id`, `state`, `active_slot`, `created_at`, `expires_at`, `max_attempts`) '
-            . 'VALUES (:scope_id, :state, 1, :created_at, :expires_at, :max_attempts)',
+            . 'VALUES (:scope_id, :state, :slot, :created_at, :expires_at, :max_attempts)',
         );
         $statement->execute([
             'scope_id' => $scopeId,
             'state' => FlowStateEnum::Open->value,
+            'slot' => $previousFlowId === null ? 1 : $previousFlowId + 1,
             'created_at' => Timestamp::toStorage($createdAt),
             'expires_at' => Timestamp::toStorage($expiresAt),
             'max_attempts' => $maxAttempts,
         ]);
+        $flowId = Connection::insertedId($this->pdo);
 
-        return Connection::insertedId($this->pdo);
+        if ($previousFlowId !== null) {
+            $this->pdo->prepare('UPDATE `' . Tables::LEDGER . '` SET `active_slot` = 1 WHERE `id` = :id')->execute(['id' => $flowId]);
+        }
+
+        return $flowId;
     }
 
     public function find(int $flowId): ?FlowRowDTO

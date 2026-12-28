@@ -61,7 +61,9 @@ final class SchemaConstraintsTest extends TestCase
         self::add($cases, 'failure base above total', $scopes, 'chk_maa_verification_scopes_budget', ['failure_total' => 1, 'failure_base' => 2]);
 
         self::add($cases, 'unknown state', $ledger, 'chk_maa_verification_ledger_state', ['state' => 'bogus', 'active_slot' => null, 'ended_at' => '2026-01-01 00:01:00.000000']);
-        self::add($cases, 'slot 2', $ledger, 'chk_maa_verification_ledger_slot_value', ['active_slot' => 2]);
+        self::add($cases, 'slot 0', $ledger, 'chk_maa_verification_ledger_slot_value', ['active_slot' => 0]);
+        self::add($cases, 'active flow outside slot 1', $ledger, 'chk_maa_verification_ledger_slot_value', ['state' => 'active', 'code_id' => 7, 'active_slot' => 2]);
+        self::add($cases, 'reserved flow outside slot 1', $ledger, 'chk_maa_verification_ledger_slot_value', ['state' => 'consuming', 'code_id' => 7, 'consume_token' => 'T', 'consume_until' => '2026-01-01 00:05:00.000000', 'budget_mark' => 0, 'active_slot' => 2]);
         self::add($cases, 'live without slot', $ledger, 'chk_maa_verification_ledger_live_holds_slot', ['active_slot' => null]);
         self::add($cases, 'terminal holding the slot', $ledger, 'chk_maa_verification_ledger_live_holds_slot', ['state' => 'expired', 'active_slot' => 1, 'ended_at' => '2026-01-01 00:01:00.000000']);
         self::add($cases, 'terminal without end time', $ledger, 'chk_maa_verification_ledger_ended', ['state' => 'expired', 'active_slot' => null, 'ended_at' => null]);
@@ -176,6 +178,21 @@ final class SchemaConstraintsTest extends TestCase
         // Isolation: without the unique key the second live flow is accepted.
         $this->pdo->exec('ALTER TABLE `' . SchemaFixture::LEDGER . '` DROP INDEX `uq_maa_verification_ledger_live_slot`');
         self::assertNull($this->failure(fn() => $this->insert(SchemaFixture::LEDGER, $live)));
+    }
+
+    /** The number `startFlow` stores before it moves the new flow to slot 1, for the highest flow id the library reads. */
+    public function testAFlowBeingStartedMayHoldAnotherNumberButCanNeverGetACodeThere(): void
+    {
+        $this->scopeId(1);
+        $ledger = SchemaFixture::LEDGER;
+        $this->insert($ledger, $this->row($ledger, ['scope_id' => 1, 'active_slot' => PHP_INT_MAX]));
+
+        $error = $this->failure(fn() => $this->pdo->exec("UPDATE `$ledger` SET state = 'active', code_id = 7 WHERE id = 1"));
+        self::assertNotNull($error);
+        self::assertSame(self::CHECK_VIOLATION, $error->errorInfo[1] ?? null);
+
+        self::assertSame(1, $this->pdo->exec("UPDATE `$ledger` SET active_slot = 1 WHERE id = 1"));
+        self::assertSame(1, $this->pdo->exec("UPDATE `$ledger` SET state = 'active', code_id = 7 WHERE id = 1"));
     }
 
     public function testALiveFlowCannotBeMovedToATerminalStateWithoutReleasingTheSlot(): void

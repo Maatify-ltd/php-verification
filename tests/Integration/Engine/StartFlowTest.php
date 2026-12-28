@@ -77,6 +77,7 @@ final class StartFlowTest extends EngineTestCase
         self::assertNull($this->flowRow($first)['active_slot']);
         self::assertNotNull($this->flowRow($first)['ended_at']);
         self::assertSame(FlowStateEnum::Open, $this->stateOf($outcome->flowId));
+        self::assertSame(1, $this->intCol($this->flowRow($outcome->flowId), 'active_slot'));
         self::assertSame($outcome->flowId->value, $this->intCol($this->scopeRow(), 'latest_flow_id'));
     }
 

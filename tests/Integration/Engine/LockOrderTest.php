@@ -6,15 +6,16 @@ namespace Maatify\Verification\Tests\Integration\Engine;
 
 use Closure;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\DTO\AlreadyActiveDTO;
 use Maatify\Verification\DTO\PurgeReportDTO;
 use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\Enum\ConsumeModeEnum;
 use Maatify\Verification\Enum\ErasureStatusEnum;
 use Maatify\Verification\Enum\FlowStateEnum;
 use Maatify\Verification\Enum\TransactionOwnershipEnum;
-use Maatify\Verification\Exception\VerificationInfrastructureException;
 use Maatify\Verification\Factory\VerificationFactory;
 use Maatify\Verification\Repository\Pdo\Tables;
+use Maatify\Verification\Service\CoreVerificationService;
 use Maatify\Verification\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\Verification\Tests\Integration\Support\InterleavingPdo;
 use Maatify\Verification\Tests\Support\Policies;
@@ -259,38 +260,109 @@ final class LockOrderTest extends RaceTestCase
         self::assertSame(0, $this->liveFlows());
     }
 
-    /**
-     * A known cost, stated in the Package Reference: the server checks the one live flow of a scope by locking the next
-     * entry of that index too, and it is the next scope's, or the end of the index, where new scopes start. If this test
-     * fails, correct the reference with it.
-     */
-    public function testReplacingAFlowInAConsumersTransactionHoldsBackTheScopeNextToItUntilTheCommit(): void
+    /** @return iterable<string, array{string}> */
+    public static function replacedFlows(): iterable
     {
-        foreach (['41', '42', '43'] as $id) {
-            $this->started($id);
+        yield 'of the oldest scope' => ['41'];
+        yield 'of a scope between two others' => ['42'];
+        yield 'of the newest scope, which new scopes follow' => ['43'];
+    }
+
+    /**
+     * The ended flow leaves its entry in the index that allows one live flow per scope. A second entry for the same slot
+     * makes the server lock the one that follows, and that one must be this scope's own.
+     */
+    #[DataProvider('replacedFlows')]
+    public function testReplacingAFlowInAConsumersTransactionHoldsBackNoOtherActor(string $replaced): void
+    {
+        $others = $this->neighbours();
+        $this->pdo->beginTransaction();
+        self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor($replaced), $this->email(), ownership: TransactionOwnershipEnum::Consumer));
+
+        foreach (array_diff(['41', '42', '43', '44'], [$replaced]) as $id) {
+            self::assertInstanceOf(StartedDTO::class, $others->startFlow($this->actor($id), $this->email()), 'Actor ' . $id . ' did not wait.');
+            self::assertSame(1, $others->invalidateAllFor($this->actor($id))->flowsInvalidated);
         }
 
-        $this->clock->advance('+301 seconds');
-        $this->other->exec('SET SESSION innodb_lock_wait_timeout = 1');
-        $others = $this->build(pdo: $this->other);
-        $this->pdo->beginTransaction();
-        self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor('41'), $this->email(), ownership: TransactionOwnershipEnum::Consumer));
-
-        self::assertInstanceOf(StartedDTO::class, $others->startFlow($this->actor('43'), $this->email()), 'Not the scope after the next.');
-        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $others->startFlow($this->actor('42'), $this->email())));
-
         $this->pdo->commit();
-        self::assertInstanceOf(StartedDTO::class, $others->startFlow($this->actor('42'), $this->email()));
+        self::assertSame([['active_slot' => 1]], $this->rows('SELECT `active_slot` FROM `' . Tables::LEDGER . '` WHERE `active_slot` IS NOT NULL'), 'The new flow holds the one slot.');
+    }
+
+    /** Two purposes of one actor are two scopes, and usually neighbours. */
+    public function testTwoFlowsStartedInOneConsumersTransactionDoNotHoldBackARequestForTheSecond(): void
+    {
+        $others = $this->neighbours();
+        $this->clock->advance('-301 seconds');
+        $others->startFlow($this->actor('43'), $this->reset());
         $this->clock->advance('+301 seconds');
-        $this->pdo->beginTransaction();
-        self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor('41'), $this->email(), ownership: TransactionOwnershipEnum::Consumer));
-        self::assertInstanceOf(StartedDTO::class, $others->startFlow($this->actor('42'), $this->email()), 'Nor the next one, once it has an ended flow.');
-        $this->pdo->commit();
-        $this->clock->advance('+301 seconds');
+        // With the setting on, the server answers the second start with a conflict (1020), because the request committed.
+        $this->connection->exec('SET SESSION innodb_snapshot_isolation = OFF');
         $this->pdo->beginTransaction();
         self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor('43'), $this->email(), ownership: TransactionOwnershipEnum::Consumer));
-        self::assertSame(VerificationInfrastructureException::class, $this->thrown(fn() => $others->startFlow($this->actor('44'), $this->email())), 'Nothing follows the newest scope, so a new one waits.');
+
+        self::assertInstanceOf(StartedDTO::class, $others->startFlow($this->actor('43'), $this->reset()), 'The request did not wait.');
+        self::assertInstanceOf(AlreadyActiveDTO::class, $this->service->startFlow($this->actor('43'), $this->reset(), ownership: TransactionOwnershipEnum::Consumer));
         $this->pdo->commit();
+    }
+
+    /** A first flow also creates its scope. In this order the new key never falls right before one a request waits for. */
+    public function testFirstFlowsStartedInAscendingOrderOfPurposeNeverDeadlockWithARequest(): void
+    {
+        $deadlocks = $this->counter('Innodb_deadlocks');
+        $gate = $this->openGate();
+
+        try {
+            $request = $this->spawn(['op' => 'start', 'actor' => '42', 'purpose' => $this->email()->value, 'clock' => self::CLOCK, 'gate' => $gate]);
+            $this->pdo->beginTransaction();
+            self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor(), $this->email(), ownership: TransactionOwnershipEnum::Consumer));
+            $this->release($gate, 1);
+            $this->waitUntilATransactionWaits();
+            self::assertInstanceOf(StartedDTO::class, $this->service->startFlow($this->actor(), $this->reset(), ownership: TransactionOwnershipEnum::Consumer));
+            $this->pdo->commit();
+            $verdict = $this->finish($request);
+        } finally {
+            $this->closeGate($gate);
+        }
+
+        self::assertSame('cooldown', $verdict['result'], 'The request sees the flow the consumer committed.');
+        self::assertSame($deadlocks, $this->counter('Innodb_deadlocks'));
+        self::assertSame(2, $this->liveFlows());
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function scopesBeforeTheSnapshot(): iterable
+    {
+        yield 'the scope had an ended flow' => [true];
+        yield 'the scope did not exist' => [false];
+    }
+
+    /**
+     * The consumer read something first, so its snapshot shows no live flow, though another session committed one since. The
+     * start must answer as it does for any live flow, and leave no row of its own behind.
+     */
+    #[DataProvider('scopesBeforeTheSnapshot')]
+    public function testAStartInAConsumersTransactionFindsAFlowCommittedAfterItsSnapshot(bool $hadAFlow): void
+    {
+        if ($hadAFlow) {
+            $this->started();
+            $this->service->invalidateAllFor($this->actor());
+            $this->clock->advance('+1 day');
+        }
+
+        $requesting = $this->build(pdo: $this->other);
+        $this->connection->exec('SET SESSION innodb_snapshot_isolation = OFF');
+        $this->pdo->beginTransaction();
+        $this->rows('SELECT `id` FROM `' . Tables::SCOPES . '`');
+        $committed = $requesting->startFlow($this->actor(), $this->email());
+        self::assertInstanceOf(StartedDTO::class, $committed);
+
+        $answer = $this->service->startFlow($this->actor(), $this->email(), ownership: TransactionOwnershipEnum::Consumer);
+        $this->pdo->commit();
+
+        self::assertInstanceOf(AlreadyActiveDTO::class, $answer);
+        self::assertSame($committed->flowId->value, $answer->currentFlowId?->value);
+        self::assertSame($hadAFlow ? 2 : 1, $this->countRows(Tables::LEDGER));
+        self::assertSame(1, $this->liveFlows());
     }
 
     /**
@@ -326,6 +398,19 @@ final class LockOrderTest extends RaceTestCase
         self::assertSame($deadlocks, $this->counter('Innodb_deadlocks'), 'The server found no deadlock, so no replay hid one.');
 
         return $verdict;
+    }
+
+    /** Three actors, each with one live flow that can be replaced now. Whoever waits gives up after a second. */
+    private function neighbours(): CoreVerificationService
+    {
+        foreach (['41', '42', '43'] as $id) {
+            $this->started($id);
+        }
+
+        $this->clock->advance('+301 seconds');
+        $this->other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+
+        return $this->build(pdo: $this->other);
     }
 
     private function reserved(): ConsumeReservation

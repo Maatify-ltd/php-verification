@@ -185,7 +185,7 @@ final class CoreVerificationService implements VerificationServiceInterface
             $outcome = $this->transact(
                 $ownership,
                 'startFlow',
-                fn(): StartOutcomeInterface => $this->start($actor, $purpose, $policy, $mode),
+                fn(): StartOutcomeInterface => $this->start($actor, $purpose, $policy, $mode, $ownership),
             );
         } finally {
             $this->afterLibraryWrite($ownership, $actor, 'startFlow');
@@ -823,6 +823,16 @@ final class CoreVerificationService implements VerificationServiceInterface
     }
 
     /**
+     * Whether plain reads miss the scope's newest flow. In the consumer's transaction the snapshot can be older than the
+     * scope's lock. The locked row is always current: when it names a newer flow than the snapshot does, only that pointer
+     * leads to the flow, and it is the live one if any is.
+     */
+    private function snapshotMissesNewestFlow(ScopeRowDTO $locked, ActorKey $actor, VerificationPurpose $purpose): bool
+    {
+        return $locked->latestFlowId !== $this->scopes->find($actor, $purpose)?->latestFlowId;
+    }
+
+    /**
      * @param bool $wait Wait for a flow row another transaction holds; otherwise change nothing and return that flow.
      *
      * @return int|FlowId The number of flows invalidated, or the live flow whose row is held.
@@ -837,9 +847,7 @@ final class CoreVerificationService implements VerificationServiceInterface
 
         $live = array_map(static fn(FlowRowDTO $flow): int => $flow->id, $this->flows->findLive($scope->id));
 
-        // In the consumer's transaction the snapshot can be older than this lock. The locked row is always current: when
-        // it names a newer flow than the snapshot does, that flow is the live one, and only the pointer leads to it.
-        if ($scope->latestFlowId !== null && $scope->latestFlowId !== $this->scopes->find($actor, $purpose)?->latestFlowId) {
+        if ($scope->latestFlowId !== null && $this->snapshotMissesNewestFlow($scope, $actor, $purpose)) {
             $live[] = $scope->latestFlowId;
         }
 
@@ -1013,7 +1021,7 @@ final class CoreVerificationService implements VerificationServiceInterface
         $this->log($exception instanceof VerificationInfrastructureException ? 'warning' : 'error', $message, $context);
     }
 
-    private function start(ActorKey $actor, VerificationPurpose $purpose, VerificationPolicy $policy, IssueModeEnum $mode): StartOutcomeInterface
+    private function start(ActorKey $actor, VerificationPurpose $purpose, VerificationPolicy $policy, IssueModeEnum $mode, TransactionOwnershipEnum $ownership): StartOutcomeInterface
     {
         $now = $this->clock->now();
         $scope = $this->scopes->lock($actor, $purpose, $now);
@@ -1043,6 +1051,16 @@ final class CoreVerificationService implements VerificationServiceInterface
             $this->throttle->assertAllowedAt($actor->type, $actor->id, $purpose, $now);
         }
 
+        // The reads above can miss a flow that another session started. It holds the slot unless it has ended since; when
+        // its row is held, a consumer is ending its reservation, and that flow is not replaced either.
+        if ($ownership === TransactionOwnershipEnum::Consumer && $scope->latestFlowId !== null && $this->snapshotMissesNewestFlow($scope, $actor, $purpose)) {
+            $newest = $this->flows->findForUpdateSkipLocked($scope->latestFlowId);
+
+            if ($newest === null || $newest->endedAt === null) {
+                return new AlreadyActiveDTO(new FlowId($scope->latestFlowId));
+            }
+        }
+
         if ($live !== []) {
             if ($mode === IssueModeEnum::OnlyIfNoActive) {
                 return new AlreadyActiveDTO(new FlowId($live[0]->id));
@@ -1056,7 +1074,7 @@ final class CoreVerificationService implements VerificationServiceInterface
         }
 
         $expiresAt = Timestamp::shifted($now, $policy->ttlSeconds);
-        $flowId = $this->flows->insertOpen($scope->id, $now, $expiresAt, $policy->maxAttempts);
+        $flowId = $this->flows->insertOpen($scope->id, $now, $expiresAt, $policy->maxAttempts, $scope->latestFlowId);
         $this->scopes->setLatestFlow($scope->id, $flowId);
 
         return new StartedDTO(new FlowId($flowId), $expiresAt);

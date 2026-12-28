@@ -27,7 +27,7 @@ One name per concept, used by the design, the code and the DDL. A column listed 
 | `id` | The flow identifier (`FlowId`). A smaller id in a scope means an older flow. |
 | `scope_id` | Owning scope. |
 | `state` | A `FlowStateEnum` backing value, listed below. |
-| `active_slot` | `1` while the flow is live, `NULL` otherwise. |
+| `active_slot` | `1` while the flow is live, `NULL` otherwise. Inside the transaction that starts a flow after an earlier one, the row holds a higher number for one statement and then moves to `1` (`DEC-011`); no other transaction sees that number. |
 | `created_at`, `expires_at`, `ended_at` | Start, expiry (start plus the policy TTL) and the time a terminal state was reached. |
 | `flow_attempts`, `max_attempts` | Attempts used on this flow and the policy limit it was created with; 16-bit, so `VerificationPolicy` accepts `maxAttempts` from 1 to 65535. |
 | `code_id` | Link to the stored code once one is issued; `NULL` before issuance for flows that never get a code, including one prepared without a code, and after the code was used under an eligibility-neutral policy. |
@@ -63,7 +63,7 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 | `released` | no | no | yes | Released after a confirmed delivery failure, or an issuance that failed before any secret left the library. |
 | `consume_unconfirmed` | no | no | yes | A reservation ended, or its flow expired, with no known commit and no confirmed release. **Never restored**; it frees the slot. |
 
-`consume_unconfirmed` is reached only from `consuming`. The database invariant the DDL must enforce is `(state IN ('open','active','consuming')) = (active_slot IS NOT NULL)` together with `UNIQUE(scope_id, active_slot)` and `active_slot` limited to `1` in this contract version.
+`consume_unconfirmed` is reached only from `consuming`. The database invariant the DDL must enforce is `(state IN ('open','active','consuming')) = (active_slot IS NOT NULL)` together with `UNIQUE(scope_id, active_slot)` and `active_slot` limited to `1` in this contract version, except for an `open` flow while it is being started.
 
 ## Database guarantees (verified on MariaDB 11.4)
 
@@ -72,9 +72,9 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 | Identity is byte-exact: `ascii_bin`; `actor_type` and `purpose` match `[a-z][a-z0-9_]*`, `actor_id` matches `[A-Za-z0-9._:-]{1,64}`; widths 32, 64 and 64 | column types and `chk_maa_verification_scopes_actor_type`, `_actor_id`, `_purpose`; unique key `uq_maa_verification_scopes_key` |
 | `failure_base` never exceeds `failure_total` | `chk_maa_verification_scopes_budget` |
 | Only a known state is stored | `chk_maa_verification_ledger_state` |
-| `active_slot` is `1` or `NULL` | `chk_maa_verification_ledger_slot_value` |
+| `active_slot` is `1` or `NULL`, or a higher number on an `open` flow; so a flow can be given a code or be reserved only in slot 1 | `chk_maa_verification_ledger_slot_value` |
 | A live flow holds the slot and a terminal one never does | `chk_maa_verification_ledger_live_holds_slot` |
-| At most one live flow per scope; terminal rows never conflict | `uq_maa_verification_ledger_live_slot` over `(scope_id, active_slot)` |
+| At most one flow per scope in slot 1, so at most one with a usable code; terminal rows never conflict. That no other `open` flow is left beside it is kept by the library, under the scope lock | `uq_maa_verification_ledger_live_slot` over `(scope_id, active_slot)` |
 | A terminal state carries an end time and a live one does not | `chk_maa_verification_ledger_ended` |
 | Attempts never exceed a limit of at least one | `chk_maa_verification_ledger_attempts` |
 | A flow expires after it starts | `chk_maa_verification_ledger_expiry` |
@@ -84,5 +84,7 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 | One code per flow, and one flow per code | `uq_maa_verification_codes_flow`, `uq_maa_verification_ledger_code` |
 
 Decisions that go beyond the design text: the physical table prefix; no foreign keys (the design's concurrency evidence used none, and a foreign key adds parent-row locks that evidence does not cover); `DATETIME(6)` UTC columns written from the library's clock; `consume_token` as `VARCHAR(64)`; the fingerprint as a raw 32-byte `VARBINARY(32)` (HMAC-SHA256); and the `ended_at`, `code_link` and `reservation` invariants above.
+
+A table created from an earlier version of the file must be changed before the code is upgraded; the statement is in [`CHANGELOG.md`](../CHANGELOG.md).
 
 The state transitions themselves are statements of the repositories (`src/Repository/Pdo/`, internal): each is a conditional `UPDATE` naming the state it leaves, and the constraints above make a half-done transition impossible.
