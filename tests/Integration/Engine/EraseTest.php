@@ -192,10 +192,11 @@ final class EraseTest extends EngineTestCase
         $holder = $this->holdCodeLocks($lockedIds);
         $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 3');
 
-        $started = microtime(true);
+        // Counted, not timed: the erasure sends a few statements per row, so its time depends on the machine.
+        $waits = $this->counter('Innodb_row_lock_waits');
         $report = $this->service->eraseActor($this->actor());
 
-        self::assertLessThan(2.0, microtime(true) - $started, 'No wait on a locked code row.');
+        self::assertSame($waits, $this->counter('Innodb_row_lock_waits'), 'No wait on a locked code row.');
         self::assertSame(ErasureStatusEnum::Failed, $report->database, 'Deferred rows remain, so the erasure is not claimed.');
         self::assertSame(
             $lockedIds,

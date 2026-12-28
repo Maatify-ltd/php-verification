@@ -371,11 +371,6 @@ final class LockOrderTest extends RaceTestCase
         return $verdict;
     }
 
-    private function counter(string $name): int
-    {
-        return $this->intCol($this->rows('SHOW GLOBAL STATUS LIKE \'' . $name . '\'')[0], 'Value');
-    }
-
     private function waitUntilATransactionWaits(): void
     {
         $deadline = microtime(true) + 30;
