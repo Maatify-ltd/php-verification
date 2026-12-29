@@ -770,31 +770,10 @@ final class CoreVerificationService implements VerificationServiceInterface
         return $reset;
     }
 
-    /**
-     * The scope as it reads once the pending budget reset is applied at `$now`, without writing it. The one place
-     * the rule lives: `withPendingReset` persists this view and `inspect` only reads it.
-     */
+    /** The scope as it reads once the pending budget reset is applied at `$now`, without writing it. */
     private function withPendingResetView(ScopeRowDTO $scope, DateTimeImmutable $now): ScopeRowDTO
     {
-        $mark = $this->flows->highestConsumedMark($scope->id);
-
-        if ($mark === null || $mark <= $scope->failureBase) {
-            return $scope;
-        }
-
-        $base = min($mark, $scope->failureTotal);
-
-        return new ScopeRowDTO(
-            $scope->id,
-            $scope->actorType,
-            $scope->actorId,
-            $scope->purpose,
-            $scope->latestFlowId,
-            $scope->failureTotal,
-            $base,
-            $scope->failureTotal > $base ? $now : null,
-            $scope->createdAt,
-        );
+        return GuessBudget::withPendingReset($scope, $this->flows->highestConsumedMark($scope->id), $now);
     }
 
     /**

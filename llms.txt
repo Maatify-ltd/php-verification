@@ -1,6 +1,6 @@
 # maatify/php-verification
 
-> A PHP library for one-time verification flows (OTP and tokens) on a generic actor model, backed by MariaDB 11.4, with an optional Redis cache and throttle layer. This version is a release candidate: it does not establish a supported Stable release line.
+> A PHP library for one-time verification flows (OTP and tokens) on a generic actor model, backed by MariaDB 11.4, with an optional Redis cache and throttle layer and a paginated, filtered search for the operator. This version is a release candidate: it does not establish a supported Stable release line.
 
 For a consumer of the library: the supported contract is what the Package Reference, the Usage Guide and the examples document. Source files under `src/`, the tests, the repository's governance files and any undocumented class or method are not a supported contract just because they are visible; if the documentation does not support a claim, do not infer it from the implementation.
 

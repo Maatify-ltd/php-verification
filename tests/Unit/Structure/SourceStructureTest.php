@@ -15,7 +15,10 @@ use ReflectionClass;
  */
 final class SourceStructureTest extends TestCase
 {
-    private const array RESPONSIBILITIES = ['Adapter', 'Config', 'Contract', 'DTO', 'Enum', 'Exception', 'Factory', 'Repository', 'Service', 'ValueObject'];
+    private const array RESPONSIBILITIES = ['Adapter', 'Config', 'Contract', 'Criteria', 'DTO', 'Enum', 'Exception', 'Factory', 'Repository', 'Service', 'ValueObject'];
+
+    /** The use-case split inside the single capability (Package Building Standard §5): responsibilities sit under it. */
+    private const string MANAGEMENT = 'Management/';
 
     private const array TECHNOLOGY_ROOTS = ['Redis', 'Persistence', 'Cache', 'Throttle', 'Crypto', 'Engine', 'Testing', 'Value', 'Policy', 'Result', 'Pdo', 'Memory'];
 
@@ -36,6 +39,12 @@ final class SourceStructureTest extends TestCase
         return $found;
     }
 
+    /** The path from its responsibility folder on. */
+    private static function fromResponsibility(string $path): string
+    {
+        return str_starts_with($path, self::MANAGEMENT) ? substr($path, strlen(self::MANAGEMENT)) : $path;
+    }
+
     /** @return class-string */
     private static function classOf(string $path): string
     {
@@ -51,7 +60,7 @@ final class SourceStructureTest extends TestCase
         self::assertNotSame([], $files);
 
         foreach ($files as $path) {
-            $first = explode('/', $path)[0];
+            $first = explode('/', self::fromResponsibility($path))[0];
             self::assertContains($first, self::RESPONSIBILITIES, "$path is not under a responsibility folder.");
             self::assertNotContains($first, self::TECHNOLOGY_ROOTS, "$path sits under a technology root.");
         }
@@ -60,7 +69,7 @@ final class SourceStructureTest extends TestCase
     public function testTechnologyFoldersAreOnlyInsideAdapterOrRepository(): void
     {
         foreach (self::files() as $path) {
-            $parts = explode('/', $path);
+            $parts = explode('/', self::fromResponsibility($path));
             array_pop($parts);
 
             foreach (array_slice($parts, 1) as $folder) {
@@ -82,7 +91,7 @@ final class SourceStructureTest extends TestCase
 
             $reflection = new ReflectionClass($class);
             $name = $reflection->getShortName();
-            $folder = explode('/', $path)[0];
+            $folder = explode('/', self::fromResponsibility($path))[0];
 
             if ($reflection->isInterface() && !str_starts_with($path, 'Contract/Conformance/')) {
                 self::assertStringEndsWith('Interface', $name, "$class is an interface.");

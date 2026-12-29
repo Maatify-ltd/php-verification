@@ -27,7 +27,7 @@ The contract fixes the shape and the documented semantics. Three things are kept
 
 - PHP `^8.4`; `ext-ctype`, `ext-pdo` and `ext-pdo_mysql`.
 - Primary database: MariaDB 11.4 (verified in CI as an environment capability).
-- Declared dependencies, all used by package code: `maatify/exceptions` (every exception extends its hierarchy), `maatify/php-persistence` (`PdoTransactionRunner` runs every library-owned transaction; the optional deadlock replay is that package's behavior and is proven in its own suite, while this package proves only that the allowance is passed on and its 0 to 3 bound is enforced), `maatify/shared-common` (`ClockInterface`: the engine's only source of time), `psr/log` (`LoggerInterface`: infrastructure failures and an unreleased flow are logged without secrets).
+- Declared dependencies, all used by package code: `maatify/exceptions` (every exception extends its hierarchy), `maatify/php-persistence` (`PdoTransactionRunner` runs every library-owned transaction; the optional deadlock replay is that package's behavior and is proven in its own suite, while this package proves only that the allowance is passed on and its 0 to 3 bound is enforced; `PdoPaginator` pages the [management search](#management-search), with its `PageRequest` as input and its `PageResultDTO` as output), `maatify/shared-common` (`ClockInterface`: the engine's only source of time), `psr/log` (`LoggerInterface`: infrastructure failures and an unreleased flow are logged without secrets).
 
 ## Public contract
 
@@ -53,6 +53,27 @@ A verification flow is the unit managed for one scope `(actor type, actor id, pu
 | `eraseActor(ActorKey)` | `ErasureReportDTO` | `Library` only |
 
 The DocBlocks of the interface state the semantics operation by operation (failure model, charging rules, neutrality, ownership) and must agree with this document; the design in [`docs/design.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/design.md) §3 is the rationale.
+
+### Management search
+
+`VerificationManagementQueryInterface` is the read-only operator side: paginated search over the state of every actor, so that a Host never queries the tables. Create it with `VerificationFactory::managementFromPdo($pdo, $policies, $clock)`, with the policies and the clock of the service.
+
+| Operation | Criteria | One item |
+|---|---|---|
+| `searchFlows(FlowSearchCriteria)` | actor type, actor id (exact or prefix), purpose, flow id, statuses, started, expiry and recorded-end windows, attempts used | `FlowListItemDTO` |
+| `searchScopes(ScopeSearchCriteria)` | actor type, actor id (exact or prefix), purpose, first-seen window, whether a flow is live, guess budget used up, failed attempts counted | `ScopeListItemDTO` |
+
+Both return the `PageResultDTO` of `maatify/php-persistence`: the page, `total` (every record) and `filtered` (every match), so a count for any selection is the `filtered` of its first page. There is no separate aggregate call.
+
+**Filters.** Every filter is optional and the given ones are combined with AND. Time windows are half-open: `...From` is included, `...Until` is not, and a bound in any time zone is that instant. Actor ids and prefixes are byte-exact; `_` in a prefix is an ordinary character. A malformed id or prefix, an empty window or range, a negative number of attempts, `minFailedAttempts` under 1, and an empty or wrongly typed status list are refused (`InvalidValueException`).
+
+**Paging and sorting.** The page size is 1 to 200 and 20 when none is given; a page past the last one reads as the first; an unknown sort key or direction falls back to the default, newest first. Flows sort by `id`, `created_at`, `expires_at`, `ended_at` or `flow_attempts`; scopes by `id`, `created_at` or `actor_id`.
+
+**Flow status.** `FlowStatusEnum` is what a flow is at the time of the read, not its stored state: a row past its time reads as `Expired` before any write has ended it (its `endedAt` is then `null`), and a reservation that ran out reads as `ConsumeUnconfirmed`. `open` and `active` are the one status `Pending`, so no read tells whether a code was issued. `Pending` and `Reserved` are the flows that `inspect` shows as live. Under an eligibility-neutral policy an immediate success leaves the flow `Pending`, so `Consumed` does not count it.
+
+**Guess budget.** `failedAttempts`, `failureBudget` and `budgetExhausted` are the values `verify` would act on at the time of the read, under the policy of the scope's actor type and purpose. For a pair with no registered policy they are `null`, and neither budget filter matches it.
+
+**What it covers and what it costs.** Only what is still on record: the purge and an erasure delete rows. No call writes, locks or charges anything, and none uses the read cache. The counts and the page are separate statements, so they share one snapshot only inside a transaction of yours that gives one. The schema has no index made for the search: an unfiltered or broadly filtered call reads every retained row, so the retention you give the purge bounds its cost. Storage failures propagate as the driver's or the paginator's exception.
 
 ### Value types
 
@@ -85,7 +106,7 @@ A value outside its range, or a combination that would cancel a protection, thro
 
 ### Results and enums
 
-`StartedDTO`, `CooldownActiveDTO`, `AlreadyActiveDTO` (both may name the current flow), `IssuedDTO`, `IssuedCode`, `VerificationSuccessDTO`, `ConsumeReservation`, `FlowViewDTO` (a list of at most one `LiveFlowDTO` in this version), `LatestFlowDTO`, `InvalidationReportDTO`, `ErasureReportDTO`, `PurgeReportDTO`; `FlowStateEnum` (ten states, each listed in [Members](#members); their storage rules are in `schema/README.md`), `IssueModeEnum`, `ConsumeModeEnum`, `TransactionOwnershipEnum`, `CodeKindEnum`, `ReadConsistencyEnum`, `ErasureStatusEnum`.
+`StartedDTO`, `CooldownActiveDTO`, `AlreadyActiveDTO` (both may name the current flow), `IssuedDTO`, `IssuedCode`, `VerificationSuccessDTO`, `ConsumeReservation`, `FlowViewDTO` (a list of at most one `LiveFlowDTO` in this version), `LatestFlowDTO`, `InvalidationReportDTO`, `ErasureReportDTO`, `PurgeReportDTO`, and of the management search `FlowListItemDTO`, `ScopeListItemDTO` and `FlowStatusEnum`; `FlowStateEnum` (ten states, each listed in [Members](#members); their storage rules are in `schema/README.md`), `IssueModeEnum`, `ConsumeModeEnum`, `TransactionOwnershipEnum`, `CodeKindEnum`, `ReadConsistencyEnum`, `ErasureStatusEnum`.
 
 `IssuedCode` and `ConsumeReservation` carry secrets: they are not `Stringable`, cannot be serialized, are redacted in `var_dump` and `print_r`, and are marked `#[SensitiveParameter]` wherever they are passed in. `var_export` and an `(array)` cast read raw properties and are not covered, so a secret must not be exported or logged. `FlowViewDTO` and `LatestFlowDTO` are eligibility-neutral by shape: they have no field about the existence of a code.
 
@@ -117,12 +138,13 @@ The service entrypoint is explicit: the seven operations that start from an acto
 
 ## Public API inventory
 
-Everything below is the public contract. Anything not listed (the repositories under `Repository/Pdo/`, the row snapshots `*RowDTO` and `LedgerEntryDTO`, `ErasureScope`, `ReadCacheAccess`, `ReservationCacheHandle`, `Cooldown`, `GuessBudget`, `CodeGenerator`, `CodeFingerprinter`, and `ScopeVanishedException`, which reaches a consumer only as the cause of a retryable `VerificationInfrastructureException`) is `@internal`.
+Everything below is the public contract. Anything not listed (the repositories under `Repository/Pdo/`, the row snapshots `*RowDTO` and `LedgerEntryDTO`, `ErasureScope`, `ReadCacheAccess`, `ReservationCacheHandle`, the management search's `ManagementQueryRepository`, `SqlConditions` and `CriteriaRules`, `Cooldown`, `GuessBudget`, `CodeGenerator`, `CodeFingerprinter`, and `ScopeVanishedException`, which reaches a consumer only as the cause of a retryable `VerificationInfrastructureException`) is `@internal`.
 
 | Group | Types (namespace `Maatify\Verification\`) |
 |---|---|
 | Services | `Service\VerificationServiceInterface`, `Service\CoreVerificationService`, `Service\PurgeExpiredCodes` |
-| Creation | `Factory\VerificationFactory` (`fromPdo`, `purgeFromPdo`), `Factory\ActorKeyFactory` |
+| Management search | `Management\Service\VerificationManagementQueryInterface`, `VerificationManagementQuery`; `Management\Criteria\FlowSearchCriteria`, `ScopeSearchCriteria`; `Management\DTO\FlowListItemDTO`, `ScopeListItemDTO`; `Management\Enum\FlowStatusEnum` |
+| Creation | `Factory\VerificationFactory` (`fromPdo`, `purgeFromPdo`, `managementFromPdo`), `Factory\ActorKeyFactory` |
 | Configuration | `Config\VerificationPolicy`, `Config\VerificationPolicyRegistry` |
 | Value objects | `ValueObject\ActorKey`, `ActorType`, `VerificationPurpose`, `FlowId`, `ReadToken`, `IssuedCode`, `ConsumeReservation` |
 | Results | `DTO\StartOutcomeInterface`, `DTO\IssueOutcomeInterface`, `StartedDTO`, `AlreadyActiveDTO`, `CooldownActiveDTO`, `IssuedDTO`, `VerificationSuccessDTO`, `FlowViewDTO`, `LiveFlowDTO`, `LatestFlowDTO`, `InvalidationReportDTO`, `ErasureReportDTO`, `PurgeReportDTO` |
@@ -133,7 +155,7 @@ Everything below is the public contract. Anything not listed (the repositories u
 
 ### Members
 
-Every public constant, enum case and method of those types, with its signature. `ReferenceMemberInventoryTest` compares this list with the code. Public properties are in [Entities and fields](#entities-and-fields) and [Policy settings](#policy-settings). A method that a class takes unchanged from one of these interfaces is listed under the interface. The constructors of `CoreVerificationService`, `PurgeExpiredCodes` and `TableBackedIssuanceThrottle` take internal types and are not listed: `VerificationFactory` builds these classes. Exceptions also have the methods of the `maatify/exceptions` hierarchy.
+Every public constant, enum case and method of those types, with its signature. `ReferenceMemberInventoryTest` compares this list with the code. Public properties are in [Entities and fields](#entities-and-fields) and [Policy settings](#policy-settings). A method that a class takes unchanged from one of these interfaces is listed under the interface. The constructors of `CoreVerificationService`, `PurgeExpiredCodes`, `VerificationManagementQuery` and `TableBackedIssuanceThrottle` take internal types and are not listed: `VerificationFactory` builds these classes. Exceptions also have the methods of the `maatify/exceptions` hierarchy.
 
 ```text
 Adapter\Memory\InMemoryReadCache
@@ -274,6 +296,30 @@ Factory\ActorKeyFactory
 Factory\VerificationFactory
     static fromPdo(PDO $pdo, VerificationPolicyRegistry $policies, HashKeyProviderInterface $keys, ClockInterface $clock, ?IssuanceThrottleInterface $throttle = null, ?LoggerInterface $logger = null, int $maxDeadlockRetries = 2, ?VerificationReadCacheInterface $cache = null, int $consumeReservationSeconds = 30, int $readCacheTtlSeconds = 30): CoreVerificationService
     static purgeFromPdo(PDO $pdo, VerificationPolicyRegistry $policies, ClockInterface $clock, ?LoggerInterface $logger = null, int $batchSize = 200, int $maxBatches = 50, int $maxDeadlockRetries = 2): PurgeExpiredCodes
+    static managementFromPdo(PDO $pdo, VerificationPolicyRegistry $policies, ClockInterface $clock): VerificationManagementQuery
+Management\Criteria\FlowSearchCriteria
+    __construct(PageRequest $pageRequest = new PageRequest(), ?ActorType $actorType = null, ?string $actorId = null, ?string $actorIdPrefix = null, ?VerificationPurpose $purpose = null, ?FlowId $flowId = null, ?array $statuses = null, ?DateTimeImmutable $createdFrom = null, ?DateTimeImmutable $createdUntil = null, ?DateTimeImmutable $expiresFrom = null, ?DateTimeImmutable $expiresUntil = null, ?DateTimeImmutable $endedFrom = null, ?DateTimeImmutable $endedUntil = null, ?int $minAttemptsUsed = null, ?int $maxAttemptsUsed = null)
+Management\Criteria\ScopeSearchCriteria
+    __construct(PageRequest $pageRequest = new PageRequest(), ?ActorType $actorType = null, ?string $actorId = null, ?string $actorIdPrefix = null, ?VerificationPurpose $purpose = null, ?DateTimeImmutable $createdFrom = null, ?DateTimeImmutable $createdUntil = null, ?bool $hasLiveFlow = null, ?bool $budgetExhausted = null, ?int $minFailedAttempts = null)
+Management\DTO\FlowListItemDTO
+    __construct(FlowId $flowId, ActorKey $actor, VerificationPurpose $purpose, FlowStatusEnum $status, DateTimeImmutable $startedAt, DateTimeImmutable $expiresAt, ?DateTimeImmutable $endedAt, int $flowAttemptsUsed, int $maxAttempts)
+    jsonSerialize(): array
+Management\DTO\ScopeListItemDTO
+    __construct(ActorKey $actor, VerificationPurpose $purpose, DateTimeImmutable $createdAt, ?FlowId $latestFlowId, bool $hasLiveFlow, ?int $failedAttempts, ?int $failureBudget, ?bool $budgetExhausted)
+    jsonSerialize(): array
+Management\Enum\FlowStatusEnum
+    case Pending = 'pending'
+    case Reserved = 'reserved'
+    case Consumed = 'consumed'
+    case Expired = 'expired'
+    case Exhausted = 'exhausted'
+    case Superseded = 'superseded'
+    case Invalidated = 'invalidated'
+    case Released = 'released'
+    case ConsumeUnconfirmed = 'consume_unconfirmed'
+Management\Service\VerificationManagementQueryInterface
+    searchFlows(FlowSearchCriteria $criteria): PageResultDTO
+    searchScopes(ScopeSearchCriteria $criteria): PageResultDTO
 Service\CoreVerificationService
     const MAX_RESERVATION_SECONDS = 3600
     const MAX_READ_CACHE_TTL_SECONDS = 300
@@ -330,7 +376,8 @@ The usual sequence, with the runnable file for each variant in [`examples/`](exa
 2. `issue(actor, purpose)` returns `IssuedDTO`, `CooldownActiveDTO` or `AlreadyActiveDTO`; you deliver `IssuedDTO->code->reveal()` yourself ([`01-issue-and-verify.php`](examples/01-issue-and-verify.php), as a token in a link: [`07-token-link.php`](examples/07-token-link.php)), and call `releaseIssuance` when the delivery is confirmed to have failed ([`06-release-and-purge.php`](examples/06-release-and-purge.php)). For a flow that must not reveal whether an account exists, `startFlow`, then `materialize` for the flow you send a code for and `prepareWithoutCode` for the one you do not ([`02-eligibility-neutral-reset.php`](examples/02-eligibility-neutral-reset.php)).
 3. `verify(actor, purpose, code)` returns `VerificationSuccessDTO` or throws; with `TransactionalConsume` it reserves the flow, you `finalizeConsumption` inside your own transaction, and release on rollback ([`03-transactional-consume.php`](examples/03-transactional-consume.php)).
 4. `inspect` shows the neutral state, optionally cached ([`04-read-cache.php`](examples/04-read-cache.php), Redis: [`05-redis-layer.php`](examples/05-redis-layer.php)); `latestFlow` reports the newest flow after it has ended too ([`01-issue-and-verify.php`](examples/01-issue-and-verify.php)).
-5. `invalidateAllFor` ([`04-read-cache.php`](examples/04-read-cache.php)), `eraseActor` ([`01-issue-and-verify.php`](examples/01-issue-and-verify.php)), and a scheduled `PurgeExpiredCodes::run` ([`06-release-and-purge.php`](examples/06-release-and-purge.php)) maintain the state.
+5. For your administration screens, `managementFromPdo(...)` then `searchFlows` and `searchScopes` ([`08-management-search.php`](examples/08-management-search.php)).
+6. `invalidateAllFor` ([`04-read-cache.php`](examples/04-read-cache.php)), `eraseActor` ([`01-issue-and-verify.php`](examples/01-issue-and-verify.php)), and a scheduled `PurgeExpiredCodes::run` ([`06-release-and-purge.php`](examples/06-release-and-purge.php)) maintain the state.
 
 ## Entities and fields
 
@@ -357,6 +404,11 @@ Field categories: **public** (safe to return and to encode as JSON), **secret** 
 | `InvalidationReportDTO` | `flowsInvalidated`, `cacheCleanupFailed` | `int`, `bool` | public |
 | `ErasureReportDTO` | `database`, `cache`, `throttle` | `ErasureStatusEnum` | public |
 | `PurgeReportDTO` | `flowsExpired`, `reservationsUnconfirmed`, `flowsDeleted`, `codesDeleted`, `scopesDeleted` | `int` | public |
+| `FlowSearchCriteria` | `pageRequest`, `actorType`, `actorId`, `actorIdPrefix`, `purpose`, `flowId`, `statuses` | `PageRequest`, `?ActorType`, `?string`, `?string`, `?VerificationPurpose`, `?FlowId`, `?list<FlowStatusEnum>` | public (input) |
+| `FlowSearchCriteria` | `createdFrom`, `createdUntil`, `expiresFrom`, `expiresUntil`, `endedFrom`, `endedUntil`, `minAttemptsUsed`, `maxAttemptsUsed` | `?DateTimeImmutable` (six), `?int`, `?int` | public (input) |
+| `ScopeSearchCriteria` | `pageRequest`, `actorType`, `actorId`, `actorIdPrefix`, `purpose`, `createdFrom`, `createdUntil`, `hasLiveFlow`, `budgetExhausted`, `minFailedAttempts` | `PageRequest`, `?ActorType`, `?string`, `?string`, `?VerificationPurpose`, `?DateTimeImmutable`, `?DateTimeImmutable`, `?bool`, `?bool`, `?int` | public (input) |
+| `FlowListItemDTO` | `flowId`, `actor`, `purpose`, `status`, `startedAt`, `expiresAt`, `endedAt`, `flowAttemptsUsed`, `maxAttempts`, `flowAttemptsRemaining` | `FlowId`, `ActorKey`, `VerificationPurpose`, `FlowStatusEnum`, `DateTimeImmutable`, `DateTimeImmutable`, `?DateTimeImmutable`, `int`, `int`, `int` | public (names an actor: operator only) |
+| `ScopeListItemDTO` | `actor`, `purpose`, `createdAt`, `latestFlowId`, `hasLiveFlow`, `failedAttempts`, `failureBudget`, `budgetExhausted` | `ActorKey`, `VerificationPurpose`, `DateTimeImmutable`, `?FlowId`, `bool`, `?int`, `?int`, `?bool` | public (names an actor: operator only) |
 | `FlowRowDTO`, `CodeRowDTO`, `ScopeRowDTO`, `LedgerEntryDTO` | storage columns | see [`schema/README.md`](schema/README.md) | internal; the JSON of each omits the reservation token, the fingerprint and the actor id |
 
 ### Stored fields by role
@@ -380,6 +432,7 @@ The columns of the three tables, by what may change them. No operation changes a
 | `Adapter/` | `NullThrottle`; `Adapter/Pdo/` the table-backed throttle; `Adapter/Memory/` the in-memory read cache; `Adapter/Redis/` and `Adapter/Redis/Client/` the optional Redis layer and its two bridges |
 | `Contract/` | The extension-point interfaces and `Contract/Conformance/` (the shipped conformance suites) |
 | `Config/` | `VerificationPolicy`, `VerificationPolicyRegistry` |
+| `Management/` | The operator side, split by responsibility inside the capability: `Criteria/` (the search inputs), `DTO/` (the listed items), `Enum/`, `Repository/Pdo/` (the internal search SQL), `Service/` |
 | `DTO/` | Results and reports (`*DTO`, `final readonly`, `JsonSerializable`), the two outcome interfaces, and the internal row snapshots (`FlowRowDTO`, `CodeRowDTO`, `ScopeRowDTO`, `LedgerEntryDTO`) |
 | `ValueObject/` | `ActorKey`, `ActorType`, `FlowId`, `VerificationPurpose`, `ReadToken`, and the secret holders `IssuedCode`, `ConsumeReservation` |
 | `Factory/` | `VerificationFactory`, `ActorKeyFactory` |
@@ -387,11 +440,11 @@ The columns of the three tables, by what may change them. No operation changes a
 
 Interfaces end in `Interface`, enums in `Enum`, DTOs in `DTO`, exceptions in `Exception`; the file name is the type name. `SourceStructureTest` enforces the layout.
 
-**Creating the services.** `CoreVerificationService` and `PurgeExpiredCodes` receive already-built collaborators and only orchestrate; they never build a repository. `VerificationFactory::fromPdo()` and `VerificationFactory::purgeFromPdo()` build them on **one** PDO connection (the repositories, the transaction runner and the default throttle share it), so the transaction the library opens, or the consumer's open one, covers every statement.
+**Creating the services.** `CoreVerificationService` and `PurgeExpiredCodes` receive already-built collaborators and only orchestrate; they never build a repository. `VerificationFactory::fromPdo()`, `VerificationFactory::purgeFromPdo()` and `VerificationFactory::managementFromPdo()` build them on **one** PDO connection (the repositories, the transaction runner and the default throttle share it), so the transaction the library opens, or the consumer's open one, covers every statement.
 
 **JSON.** Every DTO is `JsonSerializable` and encodes its public data; a fixture pins the shape of each. `IssuedCode` and `ConsumeReservation` cannot be serialized by PHP (`serialize` throws) and hide their secrets: their JSON, and the JSON of the results that hold them, has only `flowId`, `kind`, `expiresAt` and `flowId`, `consumeUntil`. The internal row snapshots omit the reservation token and the code fingerprint. `FlowViewDTO` iterates its live flows.
 
-**Operational Read/Reporting: In Scope** (Package Building Standard §15). The package owns persisted verification state (scopes, flows, codes, ledger), so reading it is part of the capability. The public surface covers the supported operations: `inspect()` returns the eligibility-neutral live view, `latestFlow()` the newest flow after it has ended too, `invalidateAllFor`, `eraseActor` and the purge each return a report (`InvalidationReportDTO`, `ErasureReportDTO`, `PurgeReportDTO`) with the counts and component statuses an operator needs, and anything beyond (the code, its fingerprint, whether a code exists) is deliberately hidden, so that a read never reveals whether an account exists. `latestFlow` exists because `inspect` cannot tell a flow that ran out of attempts from one that was consumed. There is no further reporting interface.
+**Operational Read/Reporting: In Scope** (Package Building Standard §15). The package owns persisted verification state (scopes, flows, codes), so reading it is part of the capability. For one actor, `inspect()` returns the eligibility-neutral live view, `latestFlow()` the newest flow after it has ended too, and `invalidateAllFor`, `eraseActor` and the purge each return a report (`InvalidationReportDTO`, `ErasureReportDTO`, `PurgeReportDTO`). Across actors, the [management search](#management-search) lists, filters and counts flows and scopes. `latestFlow` exists because `inspect` cannot tell a flow that ran out of attempts from one that was consumed. Deliberately not reported: the code, its fingerprint and key version, the reservation proof, and whether a code exists for a flow, so that no read reveals whether an account exists. Not supported: history past what the purge keeps, reasons of failed attempts (the library records counts, not events), delivery outcomes (delivery is the Host's), and grouped or time-series aggregates.
 
 ## The core engine
 
@@ -522,6 +575,8 @@ What the library guarantees, each proven by the tests this document names:
 - The fingerprint comparison uses `hash_equals`, which compares the two fingerprints in constant time; that is not a claim that a whole request takes constant time. A refusal that has no code to compare with performs the same fingerprint work and the same database statements (shown by the statement-count test), and the latency distributions agree within the stated tolerance on one backend; end-to-end timing, as a remote observer sees it, is outside what the library proves. Failures are charged to one shared budget per scope, so rotating flows or guessing across flows does not multiply attempts.
 - Every decision is made from the database under the scope's lock, with the injected clock. The cache never decides, and a failing one falls back to the database. A throttle decides only whether a flow may start, never whether a code is accepted, and a failing one fails closed.
 - A flow reserved for consumption gets the same answers as an active one from `startFlow` and `verify`, and an eligibility-neutral policy refuses release so a failed delivery changes nothing the library reports. This is the library's contract for the paths the tests exercise, not a statement about the Host's responses.
+
+The [management search](#management-search) is an operator surface: it names actors and shows their verification activity. The Host authorizes who may call it, and never serves it to the actor being verified or to an anonymous caller.
 
 What the Host owns and the library cannot do: provide and rotate the HMAC master keys (at least 32 random bytes, versioned), deliver the code, decide whether an account exists and which of `materialize` and `prepareWithoutCode` to call, share one database transaction between its effect and `finalizeConsumption`, confirm a rollback before `releaseConsumption`, call `CacheInvalidationHandleInterface::invalidate()` and drop the cache after its own commits (`Consumer` ownership), schedule the purge and choose its retention, bound public request rates and the growth of scope rows created from public input, and keep its own responses and timing neutral. These are Host responsibilities by design, not defects.
 
