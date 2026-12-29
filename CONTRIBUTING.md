@@ -53,6 +53,41 @@ The style baseline is PER Coding Style 3.0 through PHP-CS-Fixer (`composer forma
 
 `composer verify:archive` builds the tree `git archive` would ship, checks that the consumer files are present and that no development asset (agent files, the Standards pin, the Decision Index, CI workflows, the design and build-plan documents, the experiment evidence) is shipped, installs it with development dependencies and runs the Unit suite inside it. Tests that read an excluded file are excluded too (`.gitattributes`); documentation that stays must link to excluded files by absolute URL.
 
+## Release verification
+
+Two commands check a release. They need Git and Composer, run from a Git checkout (the distributed archive leaves them out), and publish nothing.
+
+**Before the publication**, on the commit of `main` that is to receive the tag:
+
+```bash
+php scripts/release/verify-release-artifact.php --target=1.0.0-rc.1 --sha=<full commit SHA> --evidence=<new file outside the repository>
+```
+
+The target is an exact version, `X.Y.Z` or `X.Y.Z-rc.N`. The checkout must be at that commit without local changes, because the verifier is part of what is verified. The command builds the `git archive` and the `composer archive` of the commit in a clean clone and checks that:
+
+- both archives have the required files and every file of `src/`, `schema/` and `examples/`, ship the same files with the bytes of the commit, and ship no development asset, private key or machine-specific file;
+- `composer.json` names this package and sets no `version`;
+- `CHANGELOG.md` has the section of the target once, without a date, as the first release section (below `## [Unreleased]` if that is present);
+- the documents have these lines, each on a line of its own and exactly once (for a version without `-rc.N`, `Stable` takes the place of `Release Candidate`):
+
+| File | Line |
+|---|---|
+| `README.md` | ``This release artifact targets Release Candidate `1.0.0-rc.1`.`` |
+| `README.md` | `The install command resolves only after this exact version is published.` |
+| `README.md` | `composer require maatify/php-verification:1.0.0-rc.1` |
+| `SECURITY.md` | ``This security policy accompanies the Release Candidate target `1.0.0-rc.1`.`` |
+
+A pass is the mechanical part only. The Lead still reads the documents, decides the obligations that the output leaves to them, and records the acceptance with the SHA-256 of the evidence file. Keep that file: the second command needs it. The Release artifact workflow, started by hand on `main` with the target, runs the same command and keeps its evidence for 90 days.
+
+**After the publication**, from a checkout of the tag:
+
+```bash
+php scripts/release/verify-published-artifact.php --target=1.0.0-rc.1 --sha=<qualified SHA> --channel=<https URL of the approved channel> \
+    --evidence=<kept evidence file> --evidence-sha256=<hash in the acceptance record> --report=<new file outside the repository>
+```
+
+It installs the exact version from that channel into a new project with an empty Composer home and cache, and requires a `dist` installation of the qualified commit whose files are exactly the files of the evidence. The report says `PASS`, or `NOT PASS` with a cause: `channel` (it serves something else; correct it and run the command again), `content` (the published files themselves are defective; that takes a new version) or `undetermined` (the check could not tell, for example because the network failed). A published version is never moved or replaced. The command has no default channel.
+
 ## CI tooling installation policy
 
 The CI workflow standard (§12) allows a downloaded CI tool when the repository documents an integrity-verifiable installation policy. This repository has two such downloads. Both are development tooling and neither is shipped in the distributed archive.

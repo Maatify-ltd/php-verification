@@ -138,6 +138,8 @@ PHPStan level max on the resolved dependency graph, Unit and Integration suites 
 | `composer verify:archive` | The tree `git archive` ships: consumer files present, no development asset, and the Unit suite passes inside the installed archive | quality |
 | `composer verify:composer-capability` (runs `scripts/verify-composer-capability.sh`) | The installed Composer is 2.10.0 or newer, which the dependency-policy gate needs | quality, tests |
 | `scripts/lint-workflows.sh .github/workflows` | Workflow files | workflow-lint |
+| `php scripts/release/verify-release-artifact.php` with a target, a commit and an evidence file | One commit as the artifact of one exact version: the files and bytes of both archives, and the lines its release documents must carry. See [Release verification](CONTRIBUTING.md#release-verification) | the Release artifact workflow, started by hand |
+| `php scripts/release/verify-published-artifact.php` with the evidence and the channel | After a publication: what the channel installs is, file by file, what was verified before it | no |
 
 **Local requirements.** `composer test:integration`, `composer verify:consumer` and `composer verify:examples` need Docker with the Compose plugin and `openssl` (they start and remove a disposable MariaDB 11.4 and Redis 7.4). The Redis layer's tests need `ext-redis` (pinned `6.3.0` in CI); without it run `composer install --ignore-platform-req=ext-redis` and expect those tests to fail. See [CONTRIBUTING.md](CONTRIBUTING.md#development-prerequisites).
 

@@ -15,6 +15,9 @@
 # Tooling that reads the excluded assets: the workflow linter reads the CI workflows. CI and CONTRIBUTING.md call it
 # directly, from a checkout.
 /scripts/lint-workflows.sh export-ignore
+# The release verification reads the Git repository and its tags, so it runs from a checkout only, with its tests.
+/scripts/release export-ignore
+/tests/Unit/Release export-ignore
 # Tests that verify the excluded development assets (Standards pin, Manifest, Decision Index, design and build-plan
 # documents) exist only to govern this repository and have nothing to read in an archive.
 /tests/Unit/Docs/StandardsAdoptionTest.php export-ignore
