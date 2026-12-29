@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class DocumentedCommandsTest extends TestCase
 {
-    private const array BUILT_IN = ['install', 'update', 'validate', 'audit', 'check-platform-reqs', 'config', 'show', 'dump-autoload', 'require', 'remove', 'run-script'];
+    private const array BUILT_IN = ['install', 'update', 'validate', 'audit', 'check-platform-reqs', 'config', 'show', 'dump-autoload', 'require', 'remove', 'run-script', 'archive'];
 
     public function testEveryDocumentedComposerCommandExists(): void
     {

@@ -1,0 +1,65 @@
+# Release Artifact Verification, the mechanical part (CI_WORKFLOW_STANDARD 2.5), for one exact version on the commit of
+# main it is started on. It records the target, the commit and the result, and keeps the evidence. It publishes
+# nothing, and a pass does not qualify a release: the Lead's review and the full CI on the same commit are separate.
+name: Release artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Exact version, for example 1.0.0-rc.1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Release artifact (mechanical)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require the default branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "A release candidate is a commit of main, not of $GITHUB_REF." >&2
+            exit 1
+          fi
+
+      # The tags tell whether the version is taken.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          tools: none
+          coverage: none
+
+      - name: Verify the PHP interpreter before Composer setup
+        run: php scripts/verify-php-interpreter.php "8.4"
+
+      - name: Install pinned Composer 2.11.4 and verify capability
+        run: |
+          scripts/install-composer.sh
+          scripts/verify-composer-capability.sh
+
+      - name: Verify the release artifact
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -o pipefail
+          php scripts/release/verify-release-artifact.php --target="$TARGET" --sha="$GITHUB_SHA" --evidence="$RUNNER_TEMP/release-artifact-evidence.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-artifact-evidence
+          path: ${{ runner.temp }}/release-artifact-evidence.json
+          if-no-files-found: error
+          retention-days: 90

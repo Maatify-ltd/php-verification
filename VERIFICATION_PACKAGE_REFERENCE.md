@@ -302,7 +302,7 @@ Nothing requires Redis, and nothing in the core knows it exists. The layer is a 
 
 ## Distribution
 
-The distributed archive leaves out, through `.gitattributes`, what only this repository uses: the governance files (`AGENTS.md`, `.agents/`, `.claude/`, `docs/php-engineering-standards/`, `docs/decisions/`), the design and its records (`docs/design.md`, `docs/build-plan.md`, `docs/verification-package-evidence/`, `docs/verification/`), the CI files (`.github/`, `scripts/lint-workflows.sh`) and the two tests that read them (`StandardsAdoptionTest`, `DefaultActorTypeAuthorityTest`). The shipped documentation links to these files only through absolute repository URLs.
+The distributed archive leaves out, through `.gitattributes`, what only this repository uses: the governance files (`AGENTS.md`, `.agents/`, `.claude/`, `docs/php-engineering-standards/`, `docs/decisions/`), the design and its records (`docs/design.md`, `docs/build-plan.md`, `docs/verification-package-evidence/`, `docs/verification/`), the CI files (`.github/`, `scripts/lint-workflows.sh`), the two tests that read them (`StandardsAdoptionTest`, `DefaultActorTypeAuthorityTest`), and the release verification with its tests (`scripts/release/`, `tests/Unit/Release/`), which needs the Git repository. The shipped documentation links to these files only through absolute repository URLs.
 
 ## Qualification and supported platforms
 
