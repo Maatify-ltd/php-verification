@@ -13,6 +13,7 @@ use Predis\Connection\AggregateConnectionInterface;
 use Predis\Connection\NodeConnectionInterface;
 use Predis\PredisException;
 use Predis\Response\ErrorInterface;
+use Predis\Retry\Retry;
 
 /**
  * The bridge from a Predis client to {@see ScriptClientInterface}: transport normalization only. Nothing of the
@@ -21,7 +22,11 @@ use Predis\Response\ErrorInterface;
  * The consumer owns the connection: AUTH, TLS, the database, reconnection and closing. The bridge refuses at
  * construction what the client reports reliably as unsafe for the adapters: a client-side key prefix (the scripts
  * derive keys inside, so a prefix would split them), an aggregate (cluster, sentinel or replication) connection,
- * and a non-positive connect or read/write timeout. Predis does not re-run a command by itself.
+ * a connect or read/write timeout that is not set explicitly to a positive finite number, and automatic retries. A
+ * script that changes state may already have run when a call ends ambiguously and must never run twice, and Predis
+ * runs a command again when its `retry` connection parameter asks for it (it does not by default). The configuration
+ * is read once, at construction: changing the client's options while it is wired is outside what the bridge can see
+ * and is not supported.
  */
 final readonly class PredisScriptClient implements ScriptClientInterface
 {
@@ -31,7 +36,7 @@ final readonly class PredisScriptClient implements ScriptClientInterface
      * @param object $client A `Predis\ClientInterface`.
      *
      * @throws CapabilityUnavailableException When `predis/predis` is not installed (it is an optional prerequisite).
-     * @throws InvalidValueException When the object is not a Predis client, or is configured in a way the adapters cannot use.
+     * @throws InvalidValueException When the object is not a Predis client, or is configured in a way the adapters cannot use (see the class description).
      */
     public function __construct(object $client)
     {
@@ -73,6 +78,13 @@ final readonly class PredisScriptClient implements ScriptClientInterface
             if (!is_finite($seconds) || $seconds <= 0.0) {
                 throw new InvalidValueException('The connection timeouts must be positive and finite.');
             }
+        }
+
+        $retry = self::parameter($parameters, 'retry');
+
+        // Unset on a Predis version without the setting. A negative count means "without a limit".
+        if ($retry !== null && (!$retry instanceof Retry || $retry->getRetries() !== 0)) {
+            throw new InvalidValueException('Automatic retries on the client are not supported: a script that already ran must not run again.');
         }
     }
 

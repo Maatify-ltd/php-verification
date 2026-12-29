@@ -20,6 +20,8 @@ use Maatify\Verification\ValueObject\ActorType;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 use PHPUnit\Framework\TestCase;
 use Predis\Client;
+use Predis\Retry\Retry;
+use Predis\Retry\Strategy\NoBackoff;
 use Throwable;
 use TypeError;
 
@@ -206,6 +208,9 @@ final class RedisClientBridgesTest extends TestCase
         self::assertInstanceOf(PredisScriptClient::class, new PredisScriptClient(Endpoint::predis()));
 
         $node = ['host' => Endpoint::host(), 'port' => Endpoint::port()];
+        $bounded = $node + ['timeout' => 2.0, 'read_write_timeout' => 2.0];
+        self::assertInstanceOf(PredisScriptClient::class, new PredisScriptClient(new Client($bounded + ['retry' => new Retry(new NoBackoff(), 0)])));
+
         $unsafe = [
             'prefix' => new Client($node + ['timeout' => 2.0], ['prefix' => 'x:']),
             'connect timeout' => new Client($node + ['timeout' => 0.0, 'read_write_timeout' => 2.0]),
@@ -215,6 +220,9 @@ final class RedisClientBridgesTest extends TestCase
             'an infinite read timeout' => new Client($node + ['timeout' => 2.0, 'read_write_timeout' => INF]),
             'a negative read timeout' => new Client($node + ['timeout' => 2.0, 'read_write_timeout' => -1]),
             'a zero read timeout' => new Client($node + ['timeout' => 2.0, 'read_write_timeout' => 0]),
+            'one automatic retry' => new Client($bounded + ['retry' => new Retry(new NoBackoff(), 1)]),
+            'unlimited automatic retries' => new Client($bounded + ['retry' => new Retry(new NoBackoff(), -1)]),
+            'a retry setting that is not a Retry' => new Client($bounded + ['retry' => 3]),
             'cluster' => new Client([$node], ['cluster' => 'redis']),
             'replication' => new Client([$node], ['replication' => 'predis']),
         ];
@@ -273,7 +281,7 @@ final class RedisClientBridgesTest extends TestCase
 
     public function testAScriptThatRanButWhoseReplyWasLostIsNeverRunAgainByTheRealClients(): void
     {
-        foreach (['phpredis' => 10, 'phpredis, no retries' => 0, 'phpredis, one retry' => 1, 'phpredis, the tested maximum' => PhpRedisScriptClient::MAX_RETRIES, 'predis' => 0] as $name => $retries) {
+        foreach (['phpredis' => 10, 'phpredis, no retries' => 0, 'phpredis, one retry' => 1, 'phpredis, the tested maximum' => PhpRedisScriptClient::MAX_RETRIES, 'predis' => null, 'predis, no retries' => 0] as $name => $retries) {
             [$process, $port] = $this->startProxy();
 
             try {
@@ -285,7 +293,8 @@ final class RedisClientBridgesTest extends TestCase
                     $redis->setOption(\Redis::OPT_MAX_RETRIES, $retries);
                     $client = new PhpRedisScriptClient($redis);
                 } else {
-                    $client = new PredisScriptClient(new Client(['host' => '127.0.0.1', 'port' => $port, 'timeout' => 2.0, 'read_write_timeout' => 2.0]));
+                    $parameters = ['host' => '127.0.0.1', 'port' => $port, 'timeout' => 2.0, 'read_write_timeout' => 2.0];
+                    $client = new PredisScriptClient(new Client($retries === null ? $parameters : $parameters + ['retry' => new Retry(new NoBackoff(), $retries)]));
                 }
 
                 $exception = Raised::by(static fn() => $client->eval('return redis.call("INCR", KEYS[1])', ['ambiguous'], []));
