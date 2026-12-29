@@ -1,6 +1,6 @@
 # Package Reference — maatify/php-verification
 
-> **Status: the public contract of Release Candidate `1.0.0-rc.1`.** Publication state at qualification: unpublished. All twelve operations, both consume modes, invalidation, erasure, the purge, the management search, the optional read cache and the optional Redis layer are implemented and covered by Unit and Integration tests and by the Consumer Verification Harness. A release candidate carries no Stable compatibility commitment. A behavior is documented as working only where a test proves it.
+> **Status: the public contract of Release Candidate `1.0.0-rc.1`.** Published on [Packagist](https://packagist.org/packages/maatify/php-verification) on 2026-12-29. All twelve operations, both consume modes, invalidation, erasure, the purge, the management search, the optional read cache and the optional Redis layer are implemented and covered by Unit and Integration tests and by the Consumer Verification Harness. A release candidate carries no Stable compatibility commitment. A behavior is documented as working only where a test proves it.
 
 ## Scope
 
