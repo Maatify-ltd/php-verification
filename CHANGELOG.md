@@ -4,9 +4,9 @@ All notable changes to this package are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0-rc.1]
 
-The content of the first release. No version is published, and nothing here is a compatibility commitment. The contract itself is in the [Package Reference](VERIFICATION_PACKAGE_REFERENCE.md).
+The first release candidate. It carries no Stable compatibility commitment. The contract itself is in the [Package Reference](VERIFICATION_PACKAGE_REFERENCE.md).
 
 ### Added
 

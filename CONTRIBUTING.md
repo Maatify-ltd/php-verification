@@ -1,6 +1,6 @@
 # Contributing to maatify/php-verification
 
-`maatify/php-verification` is a reusable PHP library for one-time verification flows, built on a generic actor model. It is unreleased: the public contract is declared and provisional, with no supported release and no compatibility commitment. That is not permission to break it: before you change the public contract, classify the effect on consumers under the [Public Contract Evolution Standard](https://github.com/Maatify-ltd/php-verification/blob/main/docs/php-engineering-standards/standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md). The contract is [`VERIFICATION_PACKAGE_REFERENCE.md`](VERIFICATION_PACKAGE_REFERENCE.md), and the reasons behind it are in [`docs/design.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/design.md).
+`maatify/php-verification` is a reusable PHP library for one-time verification flows, built on a generic actor model. This version is a release candidate, which carries no Stable compatibility commitment. That is not permission to break the public contract: before you change it, classify the effect on consumers under the [Public Contract Evolution Standard](https://github.com/Maatify-ltd/php-verification/blob/main/docs/php-engineering-standards/standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md). The contract is [`VERIFICATION_PACKAGE_REFERENCE.md`](VERIFICATION_PACKAGE_REFERENCE.md), and the reasons behind it are in [`docs/design.md`](https://github.com/Maatify-ltd/php-verification/blob/main/docs/design.md).
 
 ## Ways to contribute
 
@@ -82,11 +82,11 @@ A pass is the mechanical part only. The Lead still reads the documents, decides 
 **After the publication**, from a checkout of the tag:
 
 ```bash
-php scripts/release/verify-published-artifact.php --target=1.0.0-rc.1 --sha=<qualified SHA> --channel=<https URL of the approved channel> \
+php scripts/release/verify-published-artifact.php --target=1.0.0-rc.1 --sha=<qualified SHA> --channel=https://repo.packagist.org \
     --evidence=<kept evidence file> --evidence-sha256=<hash in the acceptance record> --report=<new file outside the repository>
 ```
 
-It installs the exact version from that channel into a new project with an empty Composer home and cache, and requires a `dist` installation of the qualified commit whose files are exactly the files of the evidence. The report says `PASS`, or `NOT PASS` with a cause: `channel` (it serves something else; correct it and run the command again), `content` (the published files themselves are defective; that takes a new version) or `undetermined` (the check could not tell, for example because the network failed). A published version is never moved or replaced. The command has no default channel.
+The approved channel is Packagist. The command installs the exact version from it into a new project with an empty Composer home and cache, and requires a `dist` installation of the qualified commit whose files are exactly the files of the evidence. The report says `PASS`, or `NOT PASS` with a cause: `channel` (it serves something else; correct it and run the command again), `content` (the published files themselves are defective; that takes a new version) or `undetermined` (the check could not tell, for example because the network failed). A published version is never moved or replaced. The command has no default channel, so the call always names it.
 
 ## CI tooling installation policy
 

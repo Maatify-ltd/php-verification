@@ -24,6 +24,14 @@ final class LibraryPresentationTest extends TestCase
         return $content === false ? '' : $content;
     }
 
+    /** The exact version these documents are prepared for: the first release section of the changelog. */
+    private static function target(): string
+    {
+        self::assertSame(1, preg_match('/^## \[(\d+\.\d+\.\d+-rc\.\d+)\]$/m', self::read('CHANGELOG.md'), $match), 'The changelog has an undated section for one release candidate.');
+
+        return $match[1] ?? '';
+    }
+
     /** @return list<string> Relative targets of every Markdown link, anchors and URLs removed. */
     private static function localLinks(string $markdown, string $from): array
     {
@@ -81,14 +89,99 @@ final class LibraryPresentationTest extends TestCase
         self::assertStringEndsWith("---\n\n<div align=\"center\">\n\n[Built with ❤️ by Maatify.dev — Unified Ecosystem for Modern PHP Libraries](https://www.maatify.dev)\n\n</div>\n", $readme, 'The canonical footer is the last element.');
         self::assertSame(1, preg_match_all('/^# /m', $readme), 'One logical H1, inside the header block.');
         self::assertStringNotContainsString('for-the-badge', $readme);
-        self::assertStringContainsString('Status-Development', $readme, 'An unpublished package shows the Development state.');
-        self::assertDoesNotMatchRegularExpression('~packagist|Latest Version|Stable|downloads~i', (string) preg_replace(['/Unreleased.*?\n/', '/--prefer-stable/'], '', $readme), 'No published-state badge or claim.');
-        self::assertDoesNotMatchRegularExpression('/composer require/', $readme, 'No install command for an unpublished package.');
+    }
+
+    /**
+     * The README of a version that is prepared and not published (Library Presentation Standard 8.1.2 and 8.3): the
+     * badge of the state is scoped to the qualification, the version is the one of this artifact, and no badge shows a
+     * registry, downloads or an installation.
+     */
+    public function testTheReadmeBadgesAreTheOnesOfAnUnpublishedReleaseArtifactInTheCanonicalRows(): void
+    {
+        $readme = self::read('README.md');
+        $manifest = json_decode(self::read('composer.json'), true);
+        self::assertIsArray($manifest);
+        self::assertIsArray($manifest['require']);
+        self::assertIsString($manifest['require']['php']);
+        self::assertIsString($manifest['license']);
+        self::assertIsArray($manifest['scripts']);
+        self::assertIsString($manifest['scripts']['analyse']);
+        self::assertStringContainsString('--level=max', $manifest['scripts']['analyse'], 'The PHPStan badge states the level that runs.');
+
+        $badge = static fn(string $label, string $value, string $color, string $link): string => sprintf(
+            '(https://img.shields.io/badge/%s-%s-%s)](%s)',
+            str_replace(' ', '_', $label),
+            str_replace(' ', '_', str_replace('-', '--', $value)),
+            $color,
+            $link,
+        );
+        $rows = [
+            [
+                $badge('Status at qualification', 'Development', 'blue', '#release-artifact'),
+                $badge('Release artifact', self::target(), 'blue', '#installation'),
+                $badge('PHP', rawurlencode($manifest['require']['php']), '8892BF', 'composer.json'),
+                $badge('License', ucfirst($manifest['license']), 'green', 'LICENSE'),
+                $badge('PHPStan', 'Level Max', 'brightgreen', '#quality-status'),
+            ],
+            [$badge('Maatify', 'Ecosystem', 'blueviolet', 'https://github.com/Maatify-ltd')],
+            [
+                $badge('Docs', 'Usage Guide', 'blue', 'docs/guides/USAGE_GUIDE.md'),
+                $badge('Docs', 'Examples', 'blue', 'examples/'),
+                $badge('Docs', 'Package Reference', 'blue', 'VERIFICATION_PACKAGE_REFERENCE.md'),
+                $badge('Docs', 'Changelog', 'blue', 'CHANGELOG.md'),
+                $badge('Docs', 'Security Policy', 'blue', 'SECURITY.md'),
+                $badge('Docs', 'Contributing Guide', 'blue', 'CONTRIBUTING.md'),
+            ],
+        ];
+        $actual = [];
+
+        foreach (explode("\n\n", $readme) as $block) {
+            if (str_starts_with($block, '[![')) {
+                $actual[] = array_map(static fn(string $line): string => (string) preg_replace('/^\[!\[[^\]]+\]/', '', $line), explode("\n", $block));
+            }
+        }
+
+        self::assertSame($rows, $actual);
+        self::assertSame(12, substr_count($readme, 'img.shields.io'), 'No badge outside the rows.');
+
+        foreach (['Release Artifact', 'Installation', 'Quality Status'] as $section) {
+            self::assertMatchesRegularExpression('/^## ' . $section . '$/m', $readme, 'A badge links to this section.');
+        }
+    }
+
+    /** The lines are the ones `scripts/release` requires of the commit that receives the tag. */
+    public function testTheReleaseDocumentsNameTheirExactTargetAndDoNotSayItIsPublished(): void
+    {
+        $target = self::target();
+        $readme = self::read('README.md');
+
+        foreach ([
+            'README.md' => [
+                "This release artifact targets Release Candidate `$target`.",
+                'The install command resolves only after this exact version is published.',
+                "composer require maatify/php-verification:$target",
+            ],
+            'SECURITY.md' => ["This security policy accompanies the Release Candidate target `$target`."],
+        ] as $file => $lines) {
+            foreach ($lines as $line) {
+                self::assertSame(1, preg_match_all('/^' . preg_quote($line, '/') . '$/m', self::read($file)), $file . ': ' . $line);
+            }
+        }
+
+        self::assertStringContainsString("\nPublication state at qualification: unpublished. ", $readme);
+        self::assertStringContainsString('Publication state at qualification: unpublished.', self::read('VERIFICATION_PACKAGE_REFERENCE.md'));
+        self::assertSame(1, substr_count($readme, 'composer require'), 'The exact version is the only installation target.');
+
+        foreach (['README.md', 'SECURITY.md', 'VERIFICATION_PACKAGE_REFERENCE.md', 'CHANGELOG.md', 'llms.txt', 'docs/guides/USAGE_GUIDE.md'] as $file) {
+            preg_match_all('/\b\d+\.\d+\.\d+-[a-z]+\.\d+\b/', self::read($file), $versions);
+            self::assertSame([], array_values(array_diff($versions[0], [$target])), $file . ' names another pre-release.');
+            self::assertDoesNotMatchRegularExpression('/\bunreleased\b(?! flow)/i', self::read($file), $file . ' describes the state before the preparation.');
+        }
     }
 
     public function testEveryLocalLinkInTheReadmeGuideAndReferenceResolvesAndEveryAnchorExists(): void
     {
-        foreach (['README.md', 'docs/guides/USAGE_GUIDE.md', 'VERIFICATION_PACKAGE_REFERENCE.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'schema/README.md', 'llms.txt'] as $file) {
+        foreach (['README.md', 'docs/guides/USAGE_GUIDE.md', 'VERIFICATION_PACKAGE_REFERENCE.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md', 'schema/README.md', 'llms.txt'] as $file) {
             foreach (self::localLinks(self::read($file), $file) as $path) {
                 self::assertFileExists(dirname(self::root() . '/' . $file) . '/' . $path, $file . ' links to a missing path: ' . $path);
             }
@@ -155,9 +248,9 @@ final class LibraryPresentationTest extends TestCase
     public function testTheChangelogIsKeepAChangelogWithoutADatedOrTaggedUnpublishedRelease(): void
     {
         $changelog = self::read('CHANGELOG.md');
+        preg_match_all('/^## .*$/m', $changelog, $sections);
 
-        self::assertMatchesRegularExpression('/^## \[Unreleased\]$/m', $changelog);
-        self::assertDoesNotMatchRegularExpression('/^## \[\d+\.\d+\.\d+/m', $changelog, 'No release section exists before a release.');
-        self::assertDoesNotMatchRegularExpression('~/releases/tag/~', $changelog);
+        self::assertSame(['## [' . self::target() . ']'], $sections[0], 'The one section is the undated target: nothing was published before it, and every listed change belongs to it.');
+        self::assertDoesNotMatchRegularExpression('~/releases/tag/|/compare/~', $changelog, 'No link to a release or a tag that does not exist.');
     }
 }

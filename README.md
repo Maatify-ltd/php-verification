@@ -8,17 +8,20 @@
   <img alt="Maatify.dev" src="https://www.maatify.dev/company-profile/maatify_logo_dark.svg">
 </picture>
 
-[![Status](https://img.shields.io/badge/Status-Development-blue)](README.md)
+[![Status at qualification: Development](https://img.shields.io/badge/Status_at_qualification-Development-blue)](#release-artifact)
+[![Release artifact: 1.0.0-rc.1](https://img.shields.io/badge/Release_artifact-1.0.0--rc.1-blue)](#installation)
 [![PHP](https://img.shields.io/badge/PHP-%5E8.4-8892BF)](composer.json)
 [![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE)
+[![PHPStan](https://img.shields.io/badge/PHPStan-Level_Max-brightgreen)](#quality-status)
+
 [![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)
 
 [![Usage Guide](https://img.shields.io/badge/Docs-Usage_Guide-blue)](docs/guides/USAGE_GUIDE.md)
 [![Examples](https://img.shields.io/badge/Docs-Examples-blue)](examples/)
 [![Package Reference](https://img.shields.io/badge/Docs-Package_Reference-blue)](VERIFICATION_PACKAGE_REFERENCE.md)
 [![Changelog](https://img.shields.io/badge/Docs-Changelog-blue)](CHANGELOG.md)
-[![Security](https://img.shields.io/badge/Docs-Security-blue)](SECURITY.md)
-[![Contributing](https://img.shields.io/badge/Docs-Contributing-blue)](CONTRIBUTING.md)
+[![Security Policy](https://img.shields.io/badge/Docs-Security_Policy-blue)](SECURITY.md)
+[![Contributing Guide](https://img.shields.io/badge/Docs-Contributing_Guide-blue)](CONTRIBUTING.md)
 
 One-time verification flows (OTP and tokens) for any actor, with retry limits, cooldowns and a shared guess budget enforced against MariaDB.
 
@@ -26,11 +29,15 @@ One-time verification flows (OTP and tokens) for any actor, with retry limits, c
 
 ---
 
-> **Unreleased.** This package is in development: no version is published, there is no supported release line and no compatibility commitment.
-
 ## Package Summary
 
 A standalone Composer library that issues short-lived one-time codes to a generic actor `(actor_type, actor_id)` and verifies them once. The database is the only source of truth: the library takes a row lock per scope, stores only a keyed fingerprint of each code, and makes every decision with the clock you inject. It does not deliver codes, know whether an account exists, or depend on any framework or Host code.
+
+## Release Artifact
+
+This release artifact targets Release Candidate `1.0.0-rc.1`.
+
+Publication state at qualification: unpublished. At that point no version of this package was published and no Stable release line was supported. A release candidate does not establish a supported Stable release line and carries no Stable compatibility commitment.
 
 ## Key Features
 
@@ -51,7 +58,13 @@ A standalone Composer library that issues short-lived one-time codes to a generi
 
 ## Installation
 
-Not published yet, so there is no install command to run. Once a release exists it will be installed from Composer like any dependency, and the schema is applied by your own migration process.
+The install command resolves only after this exact version is published.
+
+```bash
+composer require maatify/php-verification:1.0.0-rc.1
+```
+
+The distribution channel is [Packagist](https://packagist.org/). Your own migration process then applies the [schema](#schema).
 
 ## Quick Usage
 

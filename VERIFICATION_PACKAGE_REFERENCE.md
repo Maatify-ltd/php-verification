@@ -1,6 +1,6 @@
 # Package Reference — maatify/php-verification
 
-> **Status: unreleased; the public contract is declared and provisional.** All twelve operations, both consume modes, invalidation, erasure, the purge, the optional read cache and the optional Redis layer are implemented and covered by Unit and Integration tests and by the Consumer Verification Harness. There is no supported release and no compatibility commitment. A behavior is documented as working only where a test proves it.
+> **Status: the public contract of Release Candidate `1.0.0-rc.1`.** Publication state at qualification: unpublished. All twelve operations, both consume modes, invalidation, erasure, the purge, the optional read cache and the optional Redis layer are implemented and covered by Unit and Integration tests and by the Consumer Verification Harness. A release candidate carries no Stable compatibility commitment. A behavior is documented as working only where a test proves it.
 
 ## Scope
 
@@ -10,7 +10,7 @@ A reusable PHP library for one-time verification flows built on a generic actor 
 
 | Area | State |
 |---|---|
-| Public contract: operations, value objects, policy, results, enums, exceptions, extension points | **Declared and installable**; signatures pinned by `PublicSurfaceTest` and consumed from an installed package by the Consumer Verification Harness. **Provisional, unreleased**: no supported release and no compatibility commitment |
+| Public contract: operations, value objects, policy, results, enums, exceptions, extension points | **Declared and installable**; signatures pinned by `PublicSurfaceTest` and consumed from an installed package by the Consumer Verification Harness. **Release candidate**: no Stable compatibility commitment |
 | Schema and DDL (`schema/001_verification_tables.sql`) | **Verified on MariaDB 11.4**: every constraint has a RED and a GREEN integration test; applied by the host, no migration runner; other engines not claimed. Logical names in [`schema/README.md`](schema/README.md) |
 | Repositories (`src/Repository/Pdo/`, `@internal`) | Storage primitives only (conditional transitions, scope lock, typed reads); not public API, no flow logic |
 | Core operations in `ImmediateConsume`: `startFlow`, `materialize`, `prepareWithoutCode`, `issue`, `verify`, `inspect`, `latestFlow`, `releaseIssuance`; fingerprint, cooldown, guess budget, `TableBackedIssuanceThrottle`, `NullThrottle` | **Implemented and verified** on MariaDB 11.4 with constraint-level, behavior and multi-process concurrency tests. See [The core engine](#the-core-engine) |
@@ -18,10 +18,10 @@ A reusable PHP library for one-time verification flows built on a generic actor 
 | `TransactionalConsume`: `finalizeConsumption`, `releaseConsumption`, the bounded reservation, `consume_unconfirmed`, the pending budget reset | **Implemented and verified** with two-connection tests, multi-process races and a fault-injecting proxy around the COMMIT. See [TransactionalConsume](#transactionalconsume) |
 | Optional read cache (`inspect(..., Cached)`), `InMemoryReadCache`, `ReadCacheConformance` | **Implemented and verified**, with a negative control per conformance rule. See [The optional read cache](#the-optional-read-cache) |
 | Optional Redis layer (`Maatify\Verification\Adapter\Redis\`): cache, throttle, script port, two client bridges | **Implemented and verified** on Redis 7.4; ships dormant (`suggest` only). See [The optional Redis layer](#the-optional-redis-layer) |
-| Qualification: neutrality, timing, single time source, dependency boundary, PHP matrix and interpreter check, examples, consumer harness | **Implemented and verified**; see [Qualification and supported platforms](#qualification-and-supported-platforms). Not a release |
+| Qualification: neutrality, timing, single time source, dependency boundary, PHP matrix and interpreter check, examples, consumer harness | **Implemented and verified**; see [Qualification and supported platforms](#qualification-and-supported-platforms). Passing them does not publish a version |
 | Runtime security and Host responsibilities | **Defined** in [Security and trust boundaries](#security-and-trust-boundaries) and the [Usage Guide](docs/guides/USAGE_GUIDE.md) |
 
-The contract fixes the shape and the documented semantics. Three things are kept distinct: (1) the symbols are **available and installable** now, which is why the Consumer Verification Harness proves their loading and consumability; (2) the contract is **provisional and unreleased**: no version is published, and there is no supported release line; (3) the signatures are pinned for review, which is not a release or a compatibility commitment. Because the contract is documented and can be consumed from source, the pinned [Public Contract Evolution Standard](https://github.com/Maatify-ltd/php-verification/blob/main/docs/php-engineering-standards/standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md) already applies to it: the effect of a change on consumers is classified before the change is made, and the absence of a release is not a reason to break it. §3.4 of that Standard is the optional, Owner-approved path by which the first release may set its baseline. No separate compatibility policy is invented here.
+The contract fixes the shape and the documented semantics. Three things are kept distinct: (1) the symbols are **available and installable**, which the Consumer Verification Harness proves by using them from an installed package; (2) the contract is that of a **release candidate**: it can still change before the first Stable release, and it does not establish a supported Stable release line; (3) the signatures are pinned for review, which is not a release or a compatibility commitment. The pinned [Public Contract Evolution Standard](https://github.com/Maatify-ltd/php-verification/blob/main/docs/php-engineering-standards/standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md) applies to it: the effect of a change on consumers is classified before the change is made, and the change is recorded in the [Changelog](CHANGELOG.md). The contract in `1.0.0-rc.1` is the first versioned baseline, under §3.4 of that Standard. No separate compatibility policy is invented here.
 
 ## Requirements
 
@@ -117,7 +117,7 @@ The service entrypoint is explicit: the seven operations that start from an acto
 
 ## Public API inventory
 
-Everything below is public and provisional. Anything not listed (the repositories under `Repository/Pdo/`, the row snapshots `*RowDTO` and `LedgerEntryDTO`, `ErasureScope`, `ReadCacheAccess`, `ReservationCacheHandle`, `Cooldown`, `GuessBudget`, `CodeGenerator`, `CodeFingerprinter`, and `ScopeVanishedException`, which reaches a consumer only as the cause of a retryable `VerificationInfrastructureException`) is `@internal`.
+Everything below is the public contract. Anything not listed (the repositories under `Repository/Pdo/`, the row snapshots `*RowDTO` and `LedgerEntryDTO`, `ErasureScope`, `ReadCacheAccess`, `ReservationCacheHandle`, `Cooldown`, `GuessBudget`, `CodeGenerator`, `CodeFingerprinter`, and `ScopeVanishedException`, which reaches a consumer only as the cause of a retryable `VerificationInfrastructureException`) is `@internal`.
 
 | Group | Types (namespace `Maatify\Verification\`) |
 |---|---|
@@ -334,4 +334,4 @@ What the library guarantees, each proven by the tests this document names:
 
 What the Host owns and the library cannot do: provide and rotate the HMAC master keys (at least 32 random bytes, versioned), deliver the code, decide whether an account exists and which of `materialize` and `prepareWithoutCode` to call, share one database transaction between its effect and `finalizeConsumption`, confirm a rollback before `releaseConsumption`, call `CacheInvalidationHandleInterface::invalidate()` and drop the cache after its own commits (`Consumer` ownership), schedule the purge and choose its retention, bound public request rates and the growth of scope rows created from public input, and keep its own responses and timing neutral. These are Host responsibilities by design, not defects.
 
-The qualification gates above pass, and that is engineering evidence, not a release: there is no supported release, no compatibility commitment and no Stable claim until a separately authorized release.
+The qualification gates above are engineering evidence. Passing them does not publish a version, and a release candidate is not a Stable release.
