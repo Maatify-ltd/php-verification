@@ -139,8 +139,6 @@ Every public constant, enum case and method of those types, with its signature. 
 Adapter\Memory\InMemoryReadCache
     __construct(ClockInterface $clock)
     entryCount(): int   // entries held now, expired ones included; for diagnostics and tests
-Adapter\Pdo\TableBackedIssuanceThrottle
-    assertAllowedAt(ActorType $actorType, string $actorId, VerificationPurpose $purpose, DateTimeImmutable $now): void   // the engine's call inside its transaction, at an instant it already read; call assertAllowed() yourself
 Adapter\Redis\Client\PhpRedisScriptClient
     const MAX_RETRIES = 100
     __construct(object $redis)

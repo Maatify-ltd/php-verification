@@ -85,6 +85,8 @@ final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInte
      * original `PDOException` there, because the transaction runner replays a deadlock by recognising that exact
      * exception and the engine classifies the failure itself; use {@see self::assertAllowed()} outside the engine.
      *
+     * @internal The engine calls it under the scope lock; a consumer calls {@see self::assertAllowed()}.
+     *
      * @throws VerificationRateLimitedException When any window of the policy is full.
      * @throws PolicyNotRegisteredException When no policy is registered for the pair.
      * @throws PDOException On a storage failure, unchanged.
