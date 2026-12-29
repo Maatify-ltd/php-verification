@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\Verification\Tests\Unit\Contract;
 
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -13,7 +14,8 @@ use SplFileInfo;
  * The exception contract of the source tree (PACKAGE_BUILDING_STANDARD section 7, D2):
  *
  * - every failure the library throws belongs to its family: no source file throws a generic SPL exception, so there
- *   is no "impossible state" exemption and no call site that avoids a classification by throwing a bare class;
+ *   is no "impossible state" exemption and no call site that avoids a classification by throwing a bare class. The
+ *   shipped examples throw none either, because consumers copy them;
  * - a catch-all is never a way to convert: the only `catch (Throwable)` blocks are the ones listed here, each of which
  *   rethrows the original, classifies by evidence (`TransientFailure`), is a best-effort cleanup that must not mask
  *   the primary error, or reports what a conformance probe saw. A new one must be added here on purpose.
@@ -44,10 +46,10 @@ final class ExceptionContractGuardTest extends TestCase
         'Service/ReservationCacheHandle.php' => 2,
     ];
 
-    /** @return array<string, string> Relative path => source. */
-    private static function sources(): array
+    /** @return array<string, string> Path relative to the directory => source. */
+    private static function sources(string $directory = 'src'): array
     {
-        $root = dirname(__DIR__, 3) . '/src';
+        $root = dirname(__DIR__, 3) . '/' . $directory;
         $sources = [];
 
         foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS)) as $file) {
@@ -61,12 +63,16 @@ final class ExceptionContractGuardTest extends TestCase
         return $sources;
     }
 
-    public function testNoSourceFileThrowsAGenericExceptionClass(): void
+    #[TestWith(['src', 'use the library family.'])]
+    #[TestWith(['examples', 'end the example with exampleFail() instead.'])]
+    public function testNoShippedFileThrowsAGenericExceptionClass(string $directory, string $instead): void
     {
         $pattern = '~\bthrow\s+new\s+\\\\?(' . implode('|', self::GENERIC) . ')\s*\(~';
+        $sources = self::sources($directory);
+        self::assertNotSame([], $sources, $directory . ' holds no PHP file.');
 
-        foreach (self::sources() as $path => $code) {
-            self::assertSame(0, preg_match($pattern, $code, $match), $path . ' throws a generic ' . ($match[1] ?? '') . ': use the library family.');
+        foreach ($sources as $path => $code) {
+            self::assertSame(0, preg_match($pattern, $code, $match), $directory . '/' . $path . ' throws a generic ' . ($match[1] ?? '') . ': ' . $instead);
         }
     }
 

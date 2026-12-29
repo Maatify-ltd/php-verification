@@ -12,6 +12,7 @@ use Maatify\Verification\Config\VerificationPolicy;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\ValueObject\ActorType;
 use Maatify\Verification\ValueObject\VerificationPurpose;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -181,6 +182,28 @@ final class PolicyTest extends TestCase
     {
         $this->expectException(InvalidPolicyException::class);
         new VerificationPolicyRegistry([self::policy(), self::policy(['maxAttempts' => 4])]);
+    }
+
+    /** @return array<string, array{array<mixed>}> */
+    public static function listsWithSomethingElse(): array
+    {
+        return [
+            'a string' => [['customer']],
+            'null' => [[null]],
+            'an object of another class' => [[new ActorType('customer')]],
+            'after a valid policy' => [[self::policy(), 1]],
+        ];
+    }
+
+    /** @param array<mixed> $policies */
+    #[DataProvider('listsWithSomethingElse')]
+    public function testRegistryRefusesAnythingThatIsNotAPolicy(array $policies): void
+    {
+        $this->expectException(InvalidPolicyException::class);
+        $this->expectExceptionMessage('Every registered policy must be a VerificationPolicy.');
+
+        // Through reflection: the documented parameter type already refuses these lists in static analysis.
+        (new \ReflectionClass(VerificationPolicyRegistry::class))->newInstance($policies);
     }
 
     public function testRegistryDoesNotConfusePairsWhoseTextsConcatenateAlike(): void

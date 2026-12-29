@@ -24,13 +24,14 @@ final readonly class VerificationPolicyRegistry
     /**
      * @param list<VerificationPolicy> $policies The policies to register.
      *
-     * @throws InvalidPolicyException When two policies share the same pair.
+     * @throws InvalidPolicyException When an element is not a `VerificationPolicy`, or two policies share the same pair.
      */
     public function __construct(array $policies)
     {
         $indexed = [];
 
-        foreach ($policies as $policy) {
+        foreach ($policies as $element) {
+            $policy = self::policy($element);
             $key = self::key($policy->actorType, $policy->purpose);
 
             if (isset($indexed[$key])) {
@@ -68,6 +69,14 @@ final readonly class VerificationPolicyRegistry
     public function all(): array
     {
         return array_values($this->policies);
+    }
+
+    /** PHP does not check the elements of an array argument, so the documented element type is enforced here. */
+    private static function policy(mixed $element): VerificationPolicy
+    {
+        return $element instanceof VerificationPolicy
+            ? $element
+            : throw new InvalidPolicyException('Every registered policy must be a VerificationPolicy.');
     }
 
     private static function key(ActorType $actorType, VerificationPurpose $purpose): string
