@@ -38,8 +38,9 @@ final readonly class FlowSearchCriteria
      * @param ?int $minAttemptsUsed At least this many attempts used on the flow.
      * @param ?int $maxAttemptsUsed At most this many attempts used on the flow.
      *
-     * @throws InvalidValueException When an actor id or prefix is malformed, a window or range is empty, a number of
-     *     attempts is negative, or `$statuses` is empty or holds another type.
+     * @throws InvalidValueException When an actor id or prefix is malformed, a window or range is empty, a bound of a
+     *     window is outside the years 1000 to 9999 in UTC, a number of attempts is negative, or `$statuses` is
+     *     empty, not a list, or holds another type.
      */
     public function __construct(
         public PageRequest $pageRequest = new PageRequest(),
