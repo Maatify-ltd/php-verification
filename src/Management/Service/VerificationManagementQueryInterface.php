@@ -13,8 +13,9 @@ use Maatify\Verification\Management\DTO\ScopeListItemDTO;
 /**
  * The read-only management side: paginated search over the verification state of every actor.
  *
- * It is a surface for the operator of the Host. Its results name actors, so the Host authorizes who may call it and
- * never shows it to the actor being verified or to an anonymous caller.
+ * It is a surface for the operator of the Host. Its results name actors and it is outside eligibility neutrality: a
+ * status can show that a flow had a code. So the Host authorizes who may call it, and never shows it, or anything
+ * derived from it, to the actor being verified or to an anonymous caller.
  *
  * Each call runs separate statements for the two counts and the page. They share one snapshot only when the caller
  * opens a transaction that gives one; otherwise a write between them can show in one and not in another. No call

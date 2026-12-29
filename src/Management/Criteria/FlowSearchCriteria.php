@@ -17,7 +17,7 @@ use Maatify\Verification\ValueObject\VerificationPurpose;
  * given selects every flow still on record. Time windows are half-open: the start is included and the end is not.
  *
  * Sort keys of the page request: `id` (the default, newest first), `created_at`, `expires_at`, `ended_at`,
- * `flow_attempts`.
+ * `flow_attempts`, `actor_id`.
  */
 final readonly class FlowSearchCriteria
 {

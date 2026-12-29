@@ -102,8 +102,8 @@ final class JsonContractTest extends TestCase
             'PurgeReport' => new PurgeReportDTO(1, 2, 3, 4, 5),
             'FlowListItem' => new FlowListItemDTO($flow, self::actor(), self::purpose(), FlowStatusEnum::Consumed, self::at(), $until, self::at()->modify('+5 seconds'), 1, 3),
             'FlowListItemNoEnd' => new FlowListItemDTO($flow, self::actor(), self::purpose(), FlowStatusEnum::Pending, self::at(), $until, null, 0, 3),
-            'ScopeListItem' => new ScopeListItemDTO(self::actor(), self::purpose(), self::at(), $flow, true, 2, 5, false),
-            'ScopeListItemNoPolicy' => new ScopeListItemDTO(self::actor(), self::purpose(), self::at(), null, false, null, null, null),
+            'ScopeListItem' => new ScopeListItemDTO(self::actor(), self::purpose(), self::at(), $flow, true, 2, 5, false, $until),
+            'ScopeListItemNoPolicy' => new ScopeListItemDTO(self::actor(), self::purpose(), self::at(), null, false, null, null, null, null),
         ];
     }
 

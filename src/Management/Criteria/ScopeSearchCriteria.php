@@ -15,10 +15,11 @@ use Maatify\Verification\ValueObject\VerificationPurpose;
  * are combined with AND; none given selects every scope still on record. The time window is half-open: the start is
  * included and the end is not.
  *
- * The two guess-budget filters need the rules of a policy, so with either of them a scope whose actor type and
- * purpose have no registered policy never matches.
+ * The guess-budget filters need the rules of a policy, so with any of them a scope whose actor type and purpose
+ * have no registered policy never matches.
  *
- * Sort keys of the page request: `id` (the default, newest first), `created_at`, `actor_id`.
+ * Sort keys of the page request: `id` (the default, newest first), `created_at`, `actor_id`, `counted_attempts`
+ * (a scope with no registered policy sorts below every count).
  */
 final readonly class ScopeSearchCriteria
 {
@@ -32,10 +33,11 @@ final readonly class ScopeSearchCriteria
      * @param ?DateTimeImmutable $createdUntil First seen before.
      * @param ?bool $hasLiveFlow Whether a flow of the scope is pending or reserved at the time of the read.
      * @param ?bool $budgetExhausted Whether the scope has used its whole guess budget at the time of the read.
-     * @param ?int $minFailedAttempts At least this many attempts counted in the running budget window.
+     * @param ?int $minCountedAttempts At least this many attempts counted in the running budget window.
+     * @param ?int $maxCountedAttempts At most this many.
      *
-     * @throws InvalidValueException When an actor id or prefix is malformed, the window is empty, or
-     *     `$minFailedAttempts` is under 1.
+     * @throws InvalidValueException When an actor id or prefix is malformed, the window is empty or out of range,
+     *     `$minCountedAttempts` is under 1, `$maxCountedAttempts` is negative, or the smallest exceeds the largest.
      */
     public function __construct(
         public PageRequest $pageRequest = new PageRequest(),
@@ -47,14 +49,23 @@ final readonly class ScopeSearchCriteria
         public ?DateTimeImmutable $createdUntil = null,
         public ?bool $hasLiveFlow = null,
         public ?bool $budgetExhausted = null,
-        public ?int $minFailedAttempts = null,
+        public ?int $minCountedAttempts = null,
+        public ?int $maxCountedAttempts = null,
     ) {
         CriteriaRules::actorId($actorId, 'actorId');
         CriteriaRules::actorId($actorIdPrefix, 'actorIdPrefix');
         CriteriaRules::window($createdFrom, $createdUntil, 'created');
 
-        if ($minFailedAttempts !== null && $minFailedAttempts < 1) {
-            throw new InvalidValueException('minFailedAttempts must be at least 1.');
+        if ($minCountedAttempts !== null && $minCountedAttempts < 1) {
+            throw new InvalidValueException('minCountedAttempts must be at least 1.');
+        }
+
+        if ($maxCountedAttempts !== null && $maxCountedAttempts < 0) {
+            throw new InvalidValueException('maxCountedAttempts cannot be negative.');
+        }
+
+        if ($minCountedAttempts !== null && $maxCountedAttempts !== null && $minCountedAttempts > $maxCountedAttempts) {
+            throw new InvalidValueException('The smallest number of counted attempts cannot exceed the largest.');
         }
     }
 }

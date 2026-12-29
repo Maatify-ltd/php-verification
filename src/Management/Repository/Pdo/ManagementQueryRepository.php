@@ -83,11 +83,13 @@ final readonly class ManagementQueryRepository
             $conditions->add('l.`flow_attempts` <= ' . $conditions->bind($criteria->maxAttemptsUsed));
         }
 
-        $from = ' FROM `' . Tables::LEDGER . '` l INNER JOIN `' . Tables::SCOPES . '` s ON s.`id` = l.`scope_id`';
+        $ledger = ' FROM `' . Tables::LEDGER . '` l';
+        $from = $ledger . ' INNER JOIN `' . Tables::SCOPES . '` s ON s.`id` = l.`scope_id`';
         $where = $conditions->where();
 
         $descriptor = new PdoPaginationQueryDescriptor(
-            totalSql: 'SELECT COUNT(*)' . $from,
+            // Every flow has a scope, so the join adds nothing to the count of all of them.
+            totalSql: 'SELECT COUNT(*)' . $ledger,
             totalParams: [],
             filteredCountSql: 'SELECT COUNT(*)' . $from . $where,
             filteredCountParams: $conditions->params(),
@@ -102,6 +104,7 @@ final readonly class ManagementQueryRepository
             'expires_at' => 'l.expires_at',
             'ended_at' => 'l.ended_at',
             'flow_attempts' => 'l.flow_attempts',
+            'actor_id' => 's.actor_id',
         ]);
 
         return (new PdoPaginator())->paginate(
@@ -155,17 +158,24 @@ final readonly class ManagementQueryRepository
             );
         }
 
-        if ($criteria->minFailedAttempts !== null) {
-            $minimum = $criteria->minFailedAttempts;
+        if ($criteria->minCountedAttempts !== null) {
+            $minimum = $criteria->minCountedAttempts;
             $this->budgetCondition($conditions, $policies, $now, '>=', static fn(VerificationPolicy $policy): int => $minimum);
+        }
+
+        if ($criteria->maxCountedAttempts !== null) {
+            $maximum = $criteria->maxCountedAttempts;
+            $this->budgetCondition($conditions, $policies, $now, '<=', static fn(VerificationPolicy $policy): int => $maximum);
         }
 
         $from = ' FROM `' . Tables::SCOPES . '` s';
         $where = $conditions->where();
 
-        // The page carries one more column than the counts, with placeholders of its own.
+        // The page carries two more columns than the counts, with placeholders of their own.
         $live = new SqlConditions('live');
         $liveColumn = $this->liveFlowExists($live, $now);
+        $order = new SqlConditions('order');
+        $countedColumn = $this->countedColumn($order, $policies, $now);
 
         $descriptor = new PdoPaginationQueryDescriptor(
             totalSql: 'SELECT COUNT(*)' . $from,
@@ -175,11 +185,16 @@ final readonly class ManagementQueryRepository
             dataSql: 'SELECT s.`id`, s.`actor_type`, s.`actor_id`, s.`purpose`, s.`latest_flow_id`, s.`failure_total`, '
                 . 's.`failure_base`, s.`failure_window_started_at`, s.`created_at`, '
                 . '(SELECT MAX(m.`budget_mark`) ' . self::consumedFlows() . ') AS `consumed_mark`, '
-                . $liveColumn . ' AS `has_live_flow`' . $from . $where,
-            dataParams: [...$conditions->params(), ...$live->params()],
+                . $liveColumn . ' AS `has_live_flow`, ' . $countedColumn . ' AS `counted_attempts`' . $from . $where,
+            dataParams: [...$conditions->params(), ...$live->params(), ...$order->params()],
         );
 
-        $config = self::config(['id' => 's.id', 'created_at' => 's.created_at', 'actor_id' => 's.actor_id']);
+        $config = self::config([
+            'id' => 's.id',
+            'created_at' => 's.created_at',
+            'actor_id' => 's.actor_id',
+            'counted_attempts' => 'counted_attempts',
+        ]);
 
         return (new PdoPaginator())->paginate(
             $this->pdo,
@@ -306,9 +321,7 @@ final readonly class ManagementQueryRepository
     }
 
     /**
-     * Compares the attempts counted for the scope with a number that depends on its policy. The count is the rule of
-     * `GuessBudget` after its pending reset, written in SQL: a pending reset leaves what was charged after the mark;
-     * otherwise the difference counts only while the window that started is still running.
+     * Compares the attempts counted for the scope with a number that depends on its policy.
      *
      * @param list<VerificationPolicy> $policies
      * @param Closure(VerificationPolicy): int $limit
@@ -318,18 +331,49 @@ final readonly class ManagementQueryRepository
         $any = [];
 
         foreach ($policies as $policy) {
-            $mark = static fn(): string => 'COALESCE((SELECT MAX(m.`budget_mark`) ' . self::consumedFlows() . '), 0)';
-            $cutoff = Timestamp::toStorage(Timestamp::before($now, $policy->failureBudgetWindowSeconds));
-
-            $counted = 'CASE WHEN ' . $mark() . ' > s.`failure_base` THEN s.`failure_total` - LEAST(' . $mark() . ', s.`failure_total`) '
-                . 'WHEN s.`failure_window_started_at` > ' . $conditions->bind($cutoff) . ' THEN s.`failure_total` - s.`failure_base` '
-                . 'ELSE 0 END';
-
-            $any[] = '(s.`actor_type` = ' . $conditions->bind($policy->actorType->value)
-                . ' AND s.`purpose` = ' . $conditions->bind($policy->purpose->value)
-                . ' AND (' . $counted . ') ' . $operator . ' ' . $conditions->bind($limit($policy)) . ')';
+            $any[] = '(' . self::pairOf($conditions, $policy) . ' AND ' . self::countedAttempts($conditions, $policy, $now)
+                . ' ' . $operator . ' ' . $conditions->bind($limit($policy)) . ')';
         }
 
         $conditions->add($any === [] ? '1 = 0' : '(' . implode(' OR ', $any) . ')');
+    }
+
+    /**
+     * The attempts counted for the scope `s` under its policy, as the column the page can be sorted by; `NULL` for a
+     * pair with no registered policy, which therefore sorts below every count.
+     *
+     * @param list<VerificationPolicy> $policies
+     */
+    private function countedColumn(SqlConditions $conditions, array $policies, DateTimeImmutable $now): string
+    {
+        $cases = [];
+
+        foreach ($policies as $policy) {
+            $cases[] = 'WHEN ' . self::pairOf($conditions, $policy) . ' THEN ' . self::countedAttempts($conditions, $policy, $now);
+        }
+
+        return $cases === [] ? 'NULL' : 'CASE ' . implode(' ', $cases) . ' END';
+    }
+
+    /** The scope `s` is of the actor type and purpose of `$policy`. */
+    private static function pairOf(SqlConditions $conditions, VerificationPolicy $policy): string
+    {
+        return 's.`actor_type` = ' . $conditions->bind($policy->actorType->value)
+            . ' AND s.`purpose` = ' . $conditions->bind($policy->purpose->value);
+    }
+
+    /**
+     * The attempts counted for the scope `s` under `$policy`: the rule of `GuessBudget` after its pending reset,
+     * written in SQL. A pending reset leaves what was charged after the mark; otherwise the difference counts only
+     * while the window that started is still running.
+     */
+    private static function countedAttempts(SqlConditions $conditions, VerificationPolicy $policy, DateTimeImmutable $now): string
+    {
+        $mark = 'COALESCE((SELECT MAX(m.`budget_mark`) ' . self::consumedFlows() . '), 0)';
+        $cutoff = Timestamp::toStorage(Timestamp::before($now, $policy->failureBudgetWindowSeconds));
+
+        return '(CASE WHEN ' . $mark . ' > s.`failure_base` THEN s.`failure_total` - LEAST(' . $mark . ', s.`failure_total`) '
+            . 'WHEN s.`failure_window_started_at` > ' . $conditions->bind($cutoff) . ' THEN s.`failure_total` - s.`failure_base` '
+            . 'ELSE 0 END)';
     }
 }

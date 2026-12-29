@@ -43,9 +43,9 @@ Publication state at qualification: unpublished. At that point no version of thi
 
 - Issue and verify OTP or token codes, with per-flow attempts, a shared per-scope guess budget and an escalating resend cooldown with a floor.
 - Two ways to consume a code: immediately, or reserved and finalized inside your own database transaction.
-- An eligibility-neutral recovery flow: for the outcomes the qualification tests exercise (results, views, counters, cooldown, refusals), a subject with an account and one without receive the same answers from the library, and `prepareWithoutCode` does the work of issuing for the one that gets no code. Responses, delivery and timing at the Host are the Host's to keep neutral.
+- An eligibility-neutral recovery flow: for the outcomes the qualification tests exercise (results, views, counters, cooldown, refusals), a subject with an account and one without receive the same answers from the service, and `prepareWithoutCode` does the work of issuing for the one that gets no code. Responses, delivery and timing at the Host are the Host's to keep neutral.
 - Invalidation, erasure and a bounded purge of expired rows.
-- A read-only search for your administration screens: flows and scopes of every actor, filtered, sorted and paginated, with their status and guess budget, so that nothing of yours reads the tables.
+- A read-only search for your administration screens: flows and scopes of every actor, filtered, sorted and paginated, with their status and guess budget, so that nothing of yours reads the tables. It is for the operator only and is outside eligibility neutrality.
 - An optional read cache for display only (a conformance suite and an in-memory implementation ship), and an optional Redis layer (a read cache, an issuance throttle and two thin client bridges) that is dormant unless you wire it in.
 - A single time source (your `ClockInterface`; only the optional Redis throttle also reads the clock of Redis), secrets that never reach logs or serialization, and failures that fail closed.
 

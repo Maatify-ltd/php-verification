@@ -27,12 +27,11 @@ final class GuessBudget
     private function __construct() {}
 
     /**
-     * The instant the current window ends, or `null` when no window was ever started (or a success cleared it).
-     */
-    /**
      * The scope as it reads once the pending budget reset is applied at `$now`, without writing it. A successful
      * reserved consumption leaves that reset for the next write under the scope lock: `$consumedMark` is the highest
-     * budget mark of the scope's consumed flows. The one place the rule lives.
+     * budget mark of the scope's consumed flows. The service and the management reads take the rule from here; the
+     * management filters and sort repeat it in SQL (`ManagementQueryRepository::countedAttempts`), so a change to
+     * one is a change to both.
      */
     public static function withPendingReset(ScopeRowDTO $scope, ?int $consumedMark, DateTimeImmutable $now): ScopeRowDTO
     {
@@ -55,6 +54,9 @@ final class GuessBudget
         );
     }
 
+    /**
+     * The instant the current window ends, or `null` when no window was ever started (or a success cleared it).
+     */
     public static function windowEnd(ScopeRowDTO $scope, VerificationPolicy $policy): ?DateTimeImmutable
     {
         return $scope->failureWindowStartedAt === null ? null : Timestamp::shifted($scope->failureWindowStartedAt, $policy->failureBudgetWindowSeconds);

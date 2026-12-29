@@ -10,13 +10,17 @@ namespace Maatify\Verification\Management\Enum;
  * It is not the stored state. A row past its time stays live in storage until a write ends it, so the status is
  * worked out from the row and the clock: such a flow reads as {@see self::Expired}, and a reservation that ran out
  * reads as {@see self::ConsumeUnconfirmed}. The two stored states that wait for a code (`open`, `active`) are one
- * status, {@see self::Pending}, so that no read tells whether a code was issued for a flow.
+ * status, {@see self::Pending}, so a waiting flow does not tell whether a code was issued for it.
+ *
+ * The management search is outside eligibility neutrality: {@see self::Reserved}, {@see self::Consumed} and
+ * {@see self::ConsumeUnconfirmed} are reached only by a flow whose right code was presented, so they show that it
+ * had one.
  */
 enum FlowStatusEnum: string
 {
     /**
-     * Waiting for a code to be checked. Under an eligibility-neutral policy a flow stays here after an immediate
-     * success, because nothing may tell the outcome apart.
+     * Waiting for a code to be checked. Under an eligibility-neutral policy an immediate success also leaves the
+     * flow here, until its attempts or its time run out.
      */
     case Pending = 'pending';
 

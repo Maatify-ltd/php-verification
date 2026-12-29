@@ -12,8 +12,9 @@ use Maatify\Verification\ValueObject\FlowId;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
- * One flow in a management listing. It carries no code, fingerprint or reservation proof, and it never says whether
- * a code was issued. It decides nothing: only `verify` accepts or refuses a code.
+ * One flow in a management listing. It carries no code, fingerprint or reservation proof. Its status can show that
+ * the flow had a code ({@see \Maatify\Verification\Management\Enum\FlowStatusEnum}), so it is for the operator only.
+ * It decides nothing: only `verify` accepts or refuses a code.
  */
 final readonly class FlowListItemDTO implements JsonSerializable
 {

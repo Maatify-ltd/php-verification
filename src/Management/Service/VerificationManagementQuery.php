@@ -57,16 +57,19 @@ final readonly class VerificationManagementQuery implements VerificationManageme
     {
         $actorType = new ActorType($scope->actorType);
         $purpose = new VerificationPurpose($scope->purpose);
-        $failed = null;
+        $counted = null;
         $budget = null;
         $exhausted = null;
+        $windowEndsAt = null;
 
         if ($this->policies->has($actorType, $purpose)) {
             $policy = $this->policies->get($actorType, $purpose);
             $current = GuessBudget::withPendingReset($scope, $pendingMark, $now);
-            $failed = GuessBudget::count($current, $policy, $now);
+            $counted = GuessBudget::count($current, $policy, $now);
             $budget = $policy->verificationFailureBudget;
             $exhausted = GuessBudget::isExhausted($current, $policy, $now);
+            $end = GuessBudget::windowEnd($current, $policy);
+            $windowEndsAt = $end !== null && $end > $now ? $end : null;
         }
 
         return new ScopeListItemDTO(
@@ -75,9 +78,10 @@ final readonly class VerificationManagementQuery implements VerificationManageme
             $scope->createdAt,
             $scope->latestFlowId === null ? null : new FlowId($scope->latestFlowId),
             $hasLiveFlow,
-            $failed,
+            $counted,
             $budget,
             $exhausted,
+            $windowEndsAt,
         );
     }
 }

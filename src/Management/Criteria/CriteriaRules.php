@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Verification\Management\Criteria;
 
 use DateTimeImmutable;
+use DateTimeZone;
 use Maatify\Verification\Exception\InvalidValueException;
 
 /**
@@ -31,10 +32,19 @@ final class CriteriaRules
     /**
      * A half-open window `[from, until)`.
      *
-     * @throws InvalidValueException When both bounds are given and `from` is not before `until`.
+     * @throws InvalidValueException When a bound is outside the years 1000 to 9999 in UTC, which the database
+     *     cannot hold, or when both bounds are given and `from` is not before `until`.
      */
     public static function window(?DateTimeImmutable $from, ?DateTimeImmutable $until, string $name): void
     {
+        foreach ([$from, $until] as $bound) {
+            $year = $bound === null ? null : (int) $bound->setTimezone(new DateTimeZone('UTC'))->format('Y');
+
+            if ($year !== null && ($year < 1000 || $year > 9999)) {
+                throw new InvalidValueException('A bound of the ' . $name . ' window must lie within the years 1000 to 9999 in UTC.');
+            }
+        }
+
         if ($from !== null && $until !== null && $from >= $until) {
             throw new InvalidValueException('The ' . $name . ' window must start before it ends.');
         }

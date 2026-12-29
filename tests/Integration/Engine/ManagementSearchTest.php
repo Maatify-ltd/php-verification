@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Maatify\PhpPersistence\Pagination\Criteria\PageRequest;
 use Maatify\Verification\Config\VerificationPolicy;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
+use Maatify\Verification\DTO\StartedDTO;
 use Maatify\Verification\DTO\VerificationSuccessDTO;
 use Maatify\Verification\Enum\CodeKindEnum;
 use Maatify\Verification\Enum\ConsumeModeEnum;
@@ -190,23 +191,67 @@ final class ManagementSearchTest extends EngineTestCase
         self::assertSame('active', $this->rows('SELECT `state` FROM `' . Tables::LEDGER . '`')[0]['state']);
     }
 
-    public function testNothingTellsAFlowWithACodeFromOneWithout(): void
+    /** Two neutral flows: one with a code, returned, and one prepared without. */
+    private function neutralPair(): IssuedCode
     {
         $with = $this->service->startFlow($this->actor('with'), $this->reset());
         $without = $this->service->startFlow($this->actor('without'), $this->reset());
-        self::assertInstanceOf(\Maatify\Verification\DTO\StartedDTO::class, $with);
-        self::assertInstanceOf(\Maatify\Verification\DTO\StartedDTO::class, $without);
-        $this->service->materialize($with->flowId);
+        self::assertInstanceOf(StartedDTO::class, $with);
+        self::assertInstanceOf(StartedDTO::class, $without);
+        $code = $this->service->materialize($with->flowId);
         $this->service->prepareWithoutCode($without->flowId);
 
-        $items = [];
+        return $code;
+    }
 
-        foreach ($this->management()->searchFlows(new FlowSearchCriteria())->data as $flow) {
-            $items[] = array_diff_key($flow->jsonSerialize(), ['flowId' => 0, 'actorId' => 0]);
+    /** @return array<string, array<string, mixed>> what both searches report of each, less what names the actor */
+    private function listedPair(): array
+    {
+        $listed = [];
+
+        foreach ($this->management()->searchFlows(new FlowSearchCriteria(purpose: $this->reset()))->data as $flow) {
+            $listed[$flow->actor->id] = array_diff_key($flow->jsonSerialize(), ['flowId' => 0, 'actorId' => 0]);
         }
 
-        self::assertCount(2, $items);
-        self::assertEquals($items[0], $items[1]);
+        foreach ($this->management()->searchScopes(new ScopeSearchCriteria(purpose: $this->reset()))->data as $scope) {
+            $listed[$scope->actor->id] += array_diff_key($scope->jsonSerialize(), ['latestFlowId' => 0, 'actorId' => 0]);
+        }
+
+        ksort($listed);
+
+        return $listed;
+    }
+
+    public function testAWaitingFlowDoesNotTellWhetherItHasACode(): void
+    {
+        $this->neutralPair();
+
+        $listed = $this->listedPair();
+
+        self::assertCount(2, $listed);
+        self::assertEquals($listed['with'], $listed['without']);
+    }
+
+    public function testAnImmediateNeutralSuccessLooksLikeAnyOtherAttempt(): void
+    {
+        $code = $this->neutralPair();
+
+        $this->service->verify($this->actor('with'), $this->reset(), $code->reveal());
+        self::assertNotNull($this->thrown(fn() => $this->service->verify($this->actor('without'), $this->reset(), $this->wrong($code->reveal()))));
+
+        $listed = $this->listedPair();
+        self::assertEquals($listed['with'], $listed['without']);
+        self::assertSame(['pending', 1, 1], [$listed['with']['status'], $listed['with']['flowAttemptsUsed'], $listed['with']['countedAttempts']]);
+    }
+
+    public function testAReservationUnderANeutralPolicyShowsThatACodeExisted(): void
+    {
+        $code = $this->neutralPair();
+
+        $this->service->verify($this->actor('with'), $this->reset(), $code->reveal(), mode: ConsumeModeEnum::TransactionalConsume);
+
+        self::assertSame(['with'], $this->flowActors(new FlowSearchCriteria(statuses: [FlowStatusEnum::Reserved])));
+        self::assertSame(['without'], $this->flowActors(new FlowSearchCriteria(statuses: [FlowStatusEnum::Pending])));
     }
 
     public function testTheIdentityFilters(): void
@@ -298,11 +343,13 @@ final class ManagementSearchTest extends EngineTestCase
         self::assertSame(['e', 'd'], $page(new PageRequest(perPage: 2, sortBy: 'expires_at', sortDirection: 'DESC')));
         self::assertSame(['e', 'd'], $page(new PageRequest(perPage: 2, sortBy: 'fingerprint')), 'An unknown key falls back to the default.');
 
-        foreach (['id', 'created_at', 'expires_at', 'ended_at', 'flow_attempts'] as $key) {
+        foreach (['id', 'created_at', 'expires_at', 'ended_at', 'flow_attempts', 'actor_id'] as $key) {
             self::assertSame($key, $this->management()->searchFlows(new FlowSearchCriteria(new PageRequest(sortBy: $key)))->sortBy);
         }
 
-        foreach (['id', 'created_at', 'actor_id'] as $key) {
+        self::assertSame(['a', 'b'], $page(new PageRequest(perPage: 2, sortBy: 'actor_id', sortDirection: 'asc')));
+
+        foreach (['id', 'created_at', 'actor_id', 'counted_attempts'] as $key) {
             self::assertSame($key, $this->management()->searchScopes(new ScopeSearchCriteria(new PageRequest(sortBy: $key)))->sortBy);
         }
 
@@ -356,9 +403,17 @@ final class ManagementSearchTest extends EngineTestCase
 
             for ($minimum = 1; $minimum <= 6; ++$minimum) {
                 self::assertSame(
-                    $listed->failedAttempts >= $minimum,
-                    in_array($id, $this->scopeActors(new ScopeSearchCriteria(minFailedAttempts: $minimum)), true),
+                    $listed->countedAttempts >= $minimum,
+                    in_array($id, $this->scopeActors(new ScopeSearchCriteria(minCountedAttempts: $minimum)), true),
                     $when . ': ' . $id . ' at ' . $minimum,
+                );
+            }
+
+            for ($maximum = 0; $maximum <= 6; ++$maximum) {
+                self::assertSame(
+                    $listed->countedAttempts <= $maximum,
+                    in_array($id, $this->scopeActors(new ScopeSearchCriteria(maxCountedAttempts: $maximum)), true),
+                    $when . ': ' . $id . ' at most ' . $maximum,
                 );
             }
         }
@@ -382,8 +437,8 @@ final class ManagementSearchTest extends EngineTestCase
         $reserved = $this->reserve('reset', $held);
 
         $spent = $this->scope('spent');
-        self::assertSame([5, 5, true], [$spent->failedAttempts, $spent->failureBudget, $spent->budgetExhausted]);
-        self::assertSame(2, $this->scope('reset')->failedAttempts);
+        self::assertSame([5, 5, true], [$spent->countedAttempts, $spent->failureBudget, $spent->budgetExhausted]);
+        self::assertSame(2, $this->scope('reset')->countedAttempts);
         $this->assertBudgetAgrees('before the confirmation', 'spent', 'some', 'clean', 'reset');
 
         $reservation = $reserved->reservation;
@@ -395,7 +450,7 @@ final class ManagementSearchTest extends EngineTestCase
         // The confirmed consumption resets the budget at the next write; the reads apply it at once.
         self::assertSame(2, $this->intCol($this->scopeRow('reset'), 'failure_total'));
         self::assertSame(0, $this->intCol($this->scopeRow('reset'), 'failure_base'));
-        self::assertSame(0, $this->scope('reset')->failedAttempts);
+        self::assertSame(0, $this->scope('reset')->countedAttempts);
         $this->assertBudgetAgrees('after the confirmation', 'spent', 'some', 'clean', 'reset');
 
         $this->clock->advance('+3538 seconds');
@@ -403,7 +458,8 @@ final class ManagementSearchTest extends EngineTestCase
         $this->assertBudgetAgrees('at the end of the window', 'spent', 'some', 'clean', 'reset');
 
         $this->clock->advance('+1 second');
-        self::assertSame(0, $this->scope('spent')->failedAttempts);
+        self::assertSame(0, $this->scope('spent')->countedAttempts);
+        self::assertNull($this->scope('spent')->budgetWindowEndsAt, 'The instant a window ends is past it.');
         $this->assertBudgetAgrees('after the window', 'spent', 'some', 'clean', 'reset');
     }
 
@@ -424,7 +480,7 @@ final class ManagementSearchTest extends EngineTestCase
 
         $this->clock->advance('+600 seconds');
         self::assertSame([], $this->scopeActors(new ScopeSearchCriteria(budgetExhausted: true)), 'The vendor window is over.');
-        self::assertSame(['42'], $this->scopeActors(new ScopeSearchCriteria(minFailedAttempts: 2)));
+        self::assertSame(['42'], $this->scopeActors(new ScopeSearchCriteria(minCountedAttempts: 2)));
     }
 
     public function testAScopeWithoutARegisteredPolicyHasNoBudgetAndMatchesNeitherBudgetFilter(): void
@@ -435,10 +491,127 @@ final class ManagementSearchTest extends EngineTestCase
 
         $listed = $management->searchScopes(new ScopeSearchCriteria(actorId: 'other'))->data[0];
 
-        self::assertSame([null, null, null, true], [$listed->failedAttempts, $listed->failureBudget, $listed->budgetExhausted, $listed->hasLiveFlow]);
+        self::assertSame([null, null, null, true], [$listed->countedAttempts, $listed->failureBudget, $listed->budgetExhausted, $listed->hasLiveFlow]);
         self::assertSame(['known'], $this->scopeActors(new ScopeSearchCriteria(budgetExhausted: false), $management));
         self::assertSame([], $this->scopeActors(new ScopeSearchCriteria(budgetExhausted: true), $management));
         self::assertSame(['known', 'other'], $this->scopeActors(new ScopeSearchCriteria(), $management));
+    }
+
+    /** @return list<string> the actor ids of the scopes, in the order the page gives them */
+    private function sortedScopes(string $direction, VerificationManagementQuery $management): array
+    {
+        $result = $management->searchScopes(new ScopeSearchCriteria(new PageRequest(sortBy: 'counted_attempts', sortDirection: $direction)));
+        self::assertSame('counted_attempts', $result->sortBy);
+
+        return array_map(static fn(ScopeListItemDTO $scope): string => $scope->actor->id, $result->data);
+    }
+
+    public function testScopesSortByTheAttemptsCounted(): void
+    {
+        $this->service->issue($this->actor('unknown'), $this->reset());
+        $this->failTimes('over', $this->issued('over'), 3);
+        $this->clock->advance('+3600 seconds');
+        $this->failTimes('two', $this->issued('two'), 2);
+        $this->failTimes('three', $this->issued('three'), 3);
+        $held = $this->issued('confirmed');
+        $this->failTimes('confirmed', $held, 2);
+        $reservation = $this->reserve('confirmed', $held)->reservation;
+        self::assertNotNull($reservation);
+        $this->pdo->beginTransaction();
+        $this->service->finalizeConsumption($reservation);
+        $this->pdo->commit();
+        $this->failTimes('one', $this->issued('one'), 1);
+        $management = $this->management(null, Policies::email());
+
+        // `over` and `confirmed` count nothing although their rows hold charges; equal counts go newest first.
+        self::assertSame(['three', 'two', 'one', 'confirmed', 'over', 'unknown'], $this->sortedScopes('desc', $management));
+        self::assertSame(['unknown', 'confirmed', 'over', 'one', 'two', 'three'], $this->sortedScopes('asc', $management));
+        self::assertSame(['one', 'two'], $this->scopeActors(new ScopeSearchCriteria(minCountedAttempts: 1, maxCountedAttempts: 2), $management));
+        self::assertSame(['confirmed', 'over'], $this->scopeActors(new ScopeSearchCriteria(maxCountedAttempts: 0), $management));
+    }
+
+    public function testAListedScopeSaysWhenItsBudgetWindowEnds(): void
+    {
+        $start = $this->clock->now();
+        $held = $this->issued('late');
+        $this->failTimes('late', $held, 2);
+        $this->issued('clean');
+        self::assertEquals($start->modify('+3600 seconds'), $this->scope('late')->budgetWindowEndsAt);
+        self::assertNull($this->scope('clean')->budgetWindowEndsAt);
+
+        // A wrong code while the reservation runs is charged after the mark, so the confirmation restarts the window.
+        $reservation = $this->reserve('late', $held)->reservation;
+        self::assertNotNull($reservation);
+        $this->failTimes('late', $held, 1);
+        $this->pdo->beginTransaction();
+        $this->service->finalizeConsumption($reservation);
+        $this->pdo->commit();
+        $this->clock->advance('+100 seconds');
+
+        $late = $this->scope('late');
+        self::assertSame(1, $late->countedAttempts);
+        self::assertEquals($this->clock->now()->modify('+3600 seconds'), $late->budgetWindowEndsAt, 'As of the read.');
+
+        $this->clock->advance('+3600 seconds');
+        self::assertSame(1, $this->scope('late')->countedAttempts, 'A reset still waits, so the window has not started.');
+    }
+
+    public function testTheExactInstantAFlowExpiresIsPastIt(): void
+    {
+        $this->issued();
+        $this->clock->advance('+599 seconds');
+        $this->clock->advance('+999999 microseconds');
+        $this->assertFlowReads(FlowStatusEnum::Pending, true);
+
+        $this->clock->advance('+1 microsecond');
+        $this->assertFlowReads(FlowStatusEnum::Expired, false);
+    }
+
+    public function testTheExactInstantAReservationRunsOutIsPastIt(): void
+    {
+        $this->reserve('42', $this->issued());
+        $this->clock->advance('+29 seconds');
+        $this->clock->advance('+999999 microseconds');
+        $this->assertFlowReads(FlowStatusEnum::Reserved, true);
+
+        $this->clock->advance('+1 microsecond');
+        $this->assertFlowReads(FlowStatusEnum::ConsumeUnconfirmed, false);
+    }
+
+    /** The only flow on record reads as `$status`, in the item and in every status filter, and is live or not. */
+    private function assertFlowReads(FlowStatusEnum $status, bool $live): void
+    {
+        self::assertSame($status, $this->management()->searchFlows(new FlowSearchCriteria())->data[0]->status);
+
+        foreach (FlowStatusEnum::cases() as $asked) {
+            self::assertSame($asked === $status ? 1 : 0, $this->management()->searchFlows(new FlowSearchCriteria(statuses: [$asked]))->filtered, $asked->value);
+        }
+
+        self::assertSame($live, $this->scope('42')->hasLiveFlow);
+        self::assertSame($live ? ['42'] : [], $this->scopeActors(new ScopeSearchCriteria(hasLiveFlow: true)));
+    }
+
+    public function testWithNoPolicyRegisteredTheBudgetFiltersMatchNothing(): void
+    {
+        $this->failTimes('42', $this->issued(), 1);
+        $management = VerificationFactory::managementFromPdo($this->pdo, new VerificationPolicyRegistry([]), $this->clock);
+
+        self::assertSame([], $this->scopeActors(new ScopeSearchCriteria(budgetExhausted: true), $management));
+        self::assertSame([], $this->scopeActors(new ScopeSearchCriteria(budgetExhausted: false), $management));
+        self::assertSame([], $this->scopeActors(new ScopeSearchCriteria(minCountedAttempts: 1), $management));
+        self::assertSame(['42'], $this->sortedScopes('desc', $management));
+    }
+
+    public function testEqualSortValuesGoNewestFirstInEitherDirection(): void
+    {
+        foreach (['a', 'b', 'c'] as $id) {
+            $this->issued($id);
+        }
+
+        foreach (['asc', 'desc'] as $direction) {
+            $page = $this->management()->searchFlows(new FlowSearchCriteria(new PageRequest(sortBy: 'created_at', sortDirection: $direction)));
+            self::assertSame(['c', 'b', 'a'], array_map(static fn(FlowListItemDTO $flow): string => $flow->actor->id, $page->data), $direction);
+        }
     }
 
     public function testEveryFilterPreparesOnTheServerToo(): void
@@ -469,12 +642,14 @@ final class ManagementSearchTest extends EngineTestCase
             createdUntil: $until,
             hasLiveFlow: true,
             budgetExhausted: false,
-            minFailedAttempts: 1,
+            minCountedAttempts: 1,
+            maxCountedAttempts: 9,
         );
 
         self::assertSame(['released', 'reserved'], $this->flowActors($flows, $this->management($native)));
         self::assertSame(['reserved'], $this->scopeActors(new ScopeSearchCriteria(actorIdPrefix: 'r', hasLiveFlow: true), $this->management($native)));
         self::assertSame([], $this->scopeActors($scopes, $this->management($native)));
+        self::assertNotSame([], $this->sortedScopes('desc', $this->management($native)));
     }
 
     public function testASearchWritesNothingAndWaitsForNoLock(): void

@@ -49,18 +49,18 @@ $flows = $management->searchFlows(new FlowSearchCriteria(
 ));
 exampleExpect($flows->filtered === 1 && $flows->data[0]->flowAttemptsUsed === 1, 'one pending flow with one attempt used');
 
-exampleStep('3. a count is the filtered of a first page: codes asked for since midnight');
+exampleStep('3. a count is the filtered of a first page: flows started since midnight');
 $today = $management->searchFlows(new FlowSearchCriteria(
     pageRequest: new PageRequest(perPage: 1),
     createdFrom: new DateTimeImmutable('today', new DateTimeZone('UTC')),
 ));
 exampleExpect($today->filtered >= 1 && count($today->data) === 1, 'filtered counts every match, whatever the page size');
 
-exampleStep('4. the scopes that have failed at least once in their running window');
-$scopes = $management->searchScopes(new ScopeSearchCriteria(actorId: $actor->id, minFailedAttempts: 1));
+exampleStep('4. the scopes with at least one attempt counted in their running window');
+$scopes = $management->searchScopes(new ScopeSearchCriteria(actorId: $actor->id, minCountedAttempts: 1));
 exampleExpect(
-    $scopes->filtered === 1 && $scopes->data[0]->failedAttempts === 1 && $scopes->data[0]->budgetExhausted === false,
-    'the actor has one counted failure and budget left',
+    $scopes->filtered === 1 && $scopes->data[0]->countedAttempts === 1 && $scopes->data[0]->budgetExhausted === false,
+    'the actor has one attempt counted and budget left',
 );
 
 $service->eraseActor($actor);
