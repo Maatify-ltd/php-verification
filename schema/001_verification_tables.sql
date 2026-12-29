@@ -18,16 +18,16 @@
 --     here as defense in depth. Strict SQL mode is assumed (MariaDB default): without it a
 --     value outside the character set could be altered instead of rejected.
 --   * No foreign keys. Rows reference each other by id only, and the library keeps those
---     references consistent under the scope row lock. The design's concurrency evidence was
---     gathered without foreign keys; a foreign key adds parent-row locks that evidence
---     does not cover, and the consume-confirmation path must not wait on the scope row.
+--     references consistent under the scope row lock. A foreign key adds parent-row
+--     locks that the concurrency tests do not cover, and the consume-confirmation path must not wait on the scope row.
 --     No row relates to a host table: `actor_id` is "Host-provided ID. No FK."
 --   * Uniqueness: one scope per (`actor_type`, `actor_id`, `purpose`); at most one live flow per scope, through
 --     `scope_id` with `active_slot`, where ended flows hold NULL and never conflict; at most one code row per
 --     flow (`flow_id`); and a code row linked by at most one flow (`code_id`, where NULL never conflicts).
 --   * Order: there is no display order. A smaller flow id in a scope is an older flow.
---   * Deletion: rows are never deleted by the lifecycle. The periodic purge (`PurgeExpiredCodes`) removes
---     terminal rows by primary key after the derived retention.
+--   * Deletion: rows are never deleted by the lifecycle, only by two operations. The periodic purge
+--     (`PurgeExpiredCodes`) removes ended flows and their codes after the retention it is given, then the
+--     scopes left without flows. An erasure (`eraseActor`) removes every row of one actor.
 --   * `failure_total`: under an eligibility-neutral policy the attempt that an immediate consumption proved is
 --     charged here too, so it counts attempts there and not failures only (see schema/README.md).
 --   * `active_slot`: 1 while a flow is live, NULL otherwise (this contract version allows

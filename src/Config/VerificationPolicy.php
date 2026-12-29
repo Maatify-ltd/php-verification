@@ -20,10 +20,11 @@ use Maatify\Verification\ValueObject\VerificationPurpose;
  * `maxAttempts` is kept per flow in a 16-bit column, so it is 1 to 65535.
  *
  * How strong a policy is remains the consumer's choice: there is deliberately no ceiling on the guess budget, on the
- * release allowance or on an issuance limit, and none on a counting window, so a consumer may pick values that make a
- * protection practically inert. The library's part is to enforce whatever valid policy it is given correctly,
- * including a window longer than the date range its arithmetic and storage can represent, which counts every recorded
- * entry instead of wrapping into the future.
+ * release allowance or on an issuance limit, and none on the cooldown window or an issuance window, so a consumer may
+ * pick values that make a protection practically inert. Only the flow lifetime and the guess-budget window have one, of
+ * 24 hours each. The library's part is to enforce whatever valid policy it is given correctly, including a window
+ * longer than the date range its arithmetic and storage can represent, which counts every recorded entry instead of
+ * wrapping into the future.
  */
 final readonly class VerificationPolicy
 {

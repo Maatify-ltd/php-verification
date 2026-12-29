@@ -19,8 +19,8 @@ use Maatify\Verification\ValueObject\ActorType;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
- * The policy contract has no ceiling for a counting window (design 3.2), so a very large value is the consumer's
- * choice. What the library owes is that such a value is represented and computed correctly: a window longer than
+ * The policy contract has no ceiling for the cooldown window or an issuance window (design 3.7), so a very large value
+ * is the consumer's choice. What the library owes is that such a value is represented and computed correctly: a window longer than
  * the date range the arithmetic and the `DATETIME(6)` columns can represent means "everything that was ever
  * recorded is inside it", never a date that wrapped into the future and made the protection vanish.
  */

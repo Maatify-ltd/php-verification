@@ -8,17 +8,19 @@ The three tables are fixed by the approved design: `verification_codes`, `verifi
 
 One name per concept, used by the design, the code and the DDL. A column listed here may only change through a documented contract change.
 
-### `verification_scopes` — one row per `(actor_type, actor_id, purpose)`; the lock point of every operation
+### `verification_scopes` — one row per `(actor_type, actor_id, purpose)`; the row that serializes a scope
 
 | Column | Meaning |
 |---|---|
 | `id` | Scope identifier. |
 | `actor_type`, `actor_id`, `purpose` | The scope key. Byte-exact binary collation; formats of `ActorType`, `ActorKey` and `VerificationPurpose`. |
 | `latest_flow_id` | Pointer to the newest flow, which `latestFlow` reads. It is never a validity criterion. |
-| `failure_total` | Monotonic count of charged attempts; never decreases. Failed attempts are charged; under an eligibility-neutral policy the attempt that an immediate consumption proved is charged too, so there the column counts attempts, not failures only (`DEC-008`). |
+| `failure_total` | Monotonic count of charged attempts; never decreases. Failed attempts are charged; under an eligibility-neutral policy the attempt that an immediate consumption proved is charged too, so there the column counts attempts, not failures only. |
 | `failure_base` | Non-decreasing reset base. A neutral immediate success leaves the base unchanged during a running window. The first charge after expiry sets it to the previous total, including when that charge is a neutral immediate success. The effective count is zero outside the window and otherwise equals `failure_total - failure_base`; it is not a column. |
 | `failure_window_started_at` | Start of the fixed guess-budget window, set when an attempt is charged and no window is running. |
 | `created_at` | UTC time the scope row was created. |
+
+Every operation that starts, prepares, verifies, releases an issuance, invalidates or erases locks this row before the flows and codes of the scope. `inspect` and `latestFlow` lock nothing, `finalizeConsumption` and `releaseConsumption` lock only the flow's row, and the purge deletes ended flows without this lock (the [Package Reference](../VERIFICATION_PACKAGE_REFERENCE.md#the-core-engine) has the full rule).
 
 ### `verification_issuance_ledger` — one row per accepted flow
 
@@ -27,7 +29,7 @@ One name per concept, used by the design, the code and the DDL. A column listed 
 | `id` | The flow identifier (`FlowId`). A smaller id in a scope means an older flow. |
 | `scope_id` | Owning scope. |
 | `state` | A `FlowStateEnum` backing value, listed below. |
-| `active_slot` | `1` while the flow is live, `NULL` otherwise. Inside the transaction that starts a flow after an earlier one, the row holds a higher number for one statement and then moves to `1` (`DEC-011`); no other transaction sees that number. |
+| `active_slot` | `1` while the flow is live, `NULL` otherwise. Inside the transaction that starts a flow after an earlier one, the row holds a higher number for one statement and then moves to `1`; no other transaction sees that number. |
 | `created_at`, `expires_at`, `ended_at` | Start, expiry (start plus the policy TTL) and the time a terminal state was reached. |
 | `flow_attempts`, `max_attempts` | Attempts used on this flow and the policy limit it was created with; 16-bit, so `VerificationPolicy` accepts `maxAttempts` from 1 to 65535. |
 | `code_id` | Link to the stored code once one is issued; `NULL` before issuance for flows that never get a code, including one prepared without a code, and after the code was used under an eligibility-neutral policy. |
@@ -63,7 +65,7 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 | `released` | no | no | yes | Released after a confirmed delivery failure, or an issuance that failed before any secret left the library. |
 | `consume_unconfirmed` | no | no | yes | A reservation ended, or its flow expired, with no known commit and no confirmed release. **Never restored**; it frees the slot. |
 
-`consume_unconfirmed` is reached only from `consuming`. The database invariant the DDL must enforce is `(state IN ('open','active','consuming')) = (active_slot IS NOT NULL)` together with `UNIQUE(scope_id, active_slot)` and `active_slot` limited to `1` in this contract version, except for an `open` flow while it is being started.
+`consume_unconfirmed` is reached only from `consuming`. The database invariant is `(state IN ('open','active','consuming')) = (active_slot IS NOT NULL)` together with `UNIQUE(scope_id, active_slot)` and `active_slot` limited to `1` in this contract version, except for an `open` flow while it is being started.
 
 ## Database guarantees (verified on MariaDB 11.4)
 
@@ -83,8 +85,6 @@ There is no attempts column on a code: attempts live on the flow and the shared 
 | A code is a 32-byte fingerprint of a known kind and key version, expiring after issue | `chk_maa_verification_codes_fingerprint`, `_kind`, `_key_version`, `_expiry` |
 | One code per flow, and one flow per code | `uq_maa_verification_codes_flow`, `uq_maa_verification_ledger_code` |
 
-Decisions that go beyond the design text: the physical table prefix; no foreign keys (the design's concurrency evidence used none, and a foreign key adds parent-row locks that evidence does not cover); `DATETIME(6)` UTC columns written from the library's clock; `consume_token` as `VARCHAR(64)`; the fingerprint as a raw 32-byte `VARBINARY(32)` (HMAC-SHA256); and the `ended_at`, `code_link` and `reservation` invariants above.
-
-A table created from an earlier version of the file must be changed before the code is upgraded; the statement is in [`CHANGELOG.md`](../CHANGELOG.md).
+Storage choices: the physical table prefix; no foreign keys (a foreign key adds parent-row locks that the concurrency tests do not cover); `DATETIME(6)` UTC columns written from the library's clock; `consume_token` as `VARCHAR(64)`; the fingerprint as a raw 32-byte `VARBINARY(32)` (HMAC-SHA256); and the `ended_at`, `code_link` and `reservation` invariants above.
 
 The state transitions themselves are statements of the repositories (`src/Repository/Pdo/`, internal): each is a conditional `UPDATE` naming the state it leaves, and the constraints above make a half-done transition impossible.
