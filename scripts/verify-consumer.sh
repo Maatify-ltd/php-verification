@@ -81,6 +81,12 @@ JSON
     composer check-platform-reqs --no-dev
     composer audit --no-dev --no-interaction --abandoned=fail
     php_without_redis consumer.php
+
+    # A shipped example, run from where Composer installed it: it must find this project's autoloader.
+    export VERIFICATION_EXAMPLE_DSN="${VERIFICATION_INTEGRATION_DB_DSN:?}"
+    export VERIFICATION_EXAMPLE_DB_USER="${VERIFICATION_INTEGRATION_DB_USER:?}"
+    export VERIFICATION_EXAMPLE_DB_PASSWORD="${VERIFICATION_INTEGRATION_DB_PASSWORD:-}"
+    php_without_redis vendor/maatify/php-verification/examples/01-issue-and-verify.php
 }
 
 # The consumer must work with NEITHER ext-redis NOR Predis (the layer is optional). Predis is a dev dependency and the

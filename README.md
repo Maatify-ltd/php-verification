@@ -95,7 +95,7 @@ A raw code or key never reaches a log, a message or a serialization; the fingerp
 
 ## Examples
 
-[`examples/`](examples/) holds six runnable examples (issue and verify, an eligibility-neutral recovery flow, consuming in your own transaction, the read cache, the optional Redis layer, releasing an undelivered code and the purge). They use the public API and the production autoloader; `composer verify:examples` runs them against a disposable database.
+[`examples/`](examples/) holds runnable examples (issue, resend and verify, an eligibility-neutral recovery flow, consuming in your own transaction, the read cache, the optional Redis layer, releasing an undelivered code and the purge, a link with a token). They use the public API and the production autoloader; `composer verify:examples` runs them against a disposable database.
 
 ## Documentation
 
