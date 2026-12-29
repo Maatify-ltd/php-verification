@@ -14,7 +14,7 @@
 
 ## Context
 
-The Package Building Standard (§15) asks for operational reads across actors, and the management search answers it: it reports what every flow is. Among the statuses, `Reserved`, `Consumed` and `ConsumeUnconfirmed` are reached only by a flow whose right code was presented. Under an eligibility-neutral policy verified with `TransactionalConsume` they therefore show that a code existed, and so, where the Host issues codes only to accounts, that an account exists. An external review of pull request #71 showed that the documents of that change still said no read tells whether a code was issued.
+The Package Building Standard (§15) asks for operational reads across actors, and the management search answers it: it reports what every flow is. Among the statuses, `Reserved`, `Consumed` and `ConsumeUnconfirmed` are reached only by a flow whose right code was presented. Under an eligibility-neutral policy verified with `TransactionalConsume` they therefore show that a code existed, and so, where the Host issues codes only to accounts, that an account exists. A review of pull request #71 by an agent separate from its author showed that the documents of that change still said no read tells whether a code was issued.
 
 ---
 

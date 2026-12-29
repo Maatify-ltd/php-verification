@@ -14,6 +14,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-artifact-${{ github.sha }}-${{ inputs.target }}
+  # A run that keeps evidence is never cancelled.
+  cancel-in-progress: false
+
 jobs:
   verify:
     name: Release artifact (mechanical)
