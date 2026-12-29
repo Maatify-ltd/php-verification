@@ -1,6 +1,6 @@
 # Usage Guide — maatify/php-verification
 
-This guide is for an application that wants one-time verification flows (email or phone codes, recovery codes, tokens) without writing the state machine itself. The canonical contract is [`VERIFICATION_PACKAGE_REFERENCE.md`](../../VERIFICATION_PACKAGE_REFERENCE.md); the guide shows how to use it. Runnable code is in [`examples/`](../../examples/). The package is **unreleased**: nothing here is a supported release line yet.
+This guide is for an application that wants one-time verification flows (email or phone codes, recovery codes, tokens) without writing the state machine itself. The canonical contract is [`VERIFICATION_PACKAGE_REFERENCE.md`](../../VERIFICATION_PACKAGE_REFERENCE.md); the guide shows how to use it. Runnable code is in [`examples/`](../../examples/). This version is a **release candidate**: it does not establish a supported Stable release line.
 
 ## Fit
 

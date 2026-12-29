@@ -40,11 +40,11 @@ final class ReferenceStageAccountingTest extends TestCase
         }
     }
 
-    public function testTheContractStatusDistinguishesAvailabilityProvisionalityAndTheSignaturePin(): void
+    public function testTheContractStatusDistinguishesAvailabilityTheReleaseCandidateAndTheSignaturePin(): void
     {
         $reference = (string) file_get_contents(dirname(__DIR__, 3) . '/VERIFICATION_PACKAGE_REFERENCE.md');
 
-        foreach (['available and installable', 'provisional and unreleased', 'Public Contract Evolution Standard', 'already applies to it', 'not a release or a compatibility commitment'] as $term) {
+        foreach (['available and installable', 'that of a **release candidate**', 'does not establish a supported Stable release line', 'Public Contract Evolution Standard', 'applies to it', 'first versioned baseline', 'not a release or a compatibility commitment'] as $term) {
             self::assertStringContainsString($term, $reference, $term);
         }
 
