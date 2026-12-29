@@ -56,7 +56,7 @@ The Owner asked for the change to the constraint on 2026-12-29. The form above w
 
 - After a commit, a live flow holds `1` as before, and nothing a consumer reads changes.
 - The database alone now guarantees at most one flow in slot 1, and that only a flow in slot 1 can be given a code or be reserved. It no longer refuses, by itself, a second `open` flow under another number. Such a flow could never be given a code, and the library writes one only inside the transaction that moves it to slot 1.
-- **A table that already exists must be changed before the code is upgraded.** The code before this change works with the changed table. The code after it, on an unchanged table, still starts the first flow of a scope and fails every later one. The statement is in [`CHANGELOG.md`](../../CHANGELOG.md).
+- **A table that already exists must be changed before the code is upgraded.** The code before this change works with the changed table. The code after it, on an unchanged table, still starts the first flow of a scope and fails every later one. The statement is in [`CHANGELOG.md` as of `fc522d7`](https://github.com/Maatify-ltd/php-verification/blob/fc522d786e533a0b9f90e9806f72f277bce960d3/CHANGELOG.md#changed).
 - A start that follows another flow sends one more statement.
 - If more than one live flow per scope is ever enabled (D14), the numbers used while starting must stay above the highest slot.
 

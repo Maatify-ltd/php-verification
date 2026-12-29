@@ -30,7 +30,7 @@ The package needed a fixed identity: repository, Composer name and namespace.
 
 ### Owner Confirmation
 
-D5 is an Owner-approved decision recorded in the design (approved as part of D1–D22 on 2026-12-17). On 2026-12-17 the Owner also directed that the local working copy live at `/Users/mohamedabdulalim/MEGA/Maatify-ltd/php-verification`, tracking the remote `Maatify-ltd/php-verification`.
+D5 is an Owner-approved decision recorded in the design (approved as part of D1–D22 on 2026-12-17). On 2026-12-17 the Owner also directed that the local working copy track the remote `Maatify-ltd/php-verification`.
 
 ---
 
