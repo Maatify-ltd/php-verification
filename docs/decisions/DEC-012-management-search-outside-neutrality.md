@@ -53,7 +53,7 @@ Chosen by the Owner on 2026-12-29 in the working session, after the review. The 
 
 ## Rationale
 
-Neutrality keeps a requester from learning whether an account exists. The operator of the Host is not that requester: the Host itself decides which subject gets a code. Folding the statuses would have removed the search for successful and unconfirmed verifications of every purpose, the neutral and the others alike, to hide from the operator what the operator's own application knows.
+Neutrality keeps a requester from learning whether an account exists. The operator of the Host is not that requester: the Host itself decides which subject gets a code. Folding the statuses for every purpose would have removed the search for successful and unconfirmed verifications altogether, to hide from the operator what the operator's own application knows. Folding them for neutral purposes only was not among the options put to the Owner; it would hide less than it seems, because a confirmed consumption already shows under a neutral policy (`DEC-008`).
 
 ---
 

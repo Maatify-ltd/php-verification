@@ -322,7 +322,8 @@ final class ManagementSearchTest extends EngineTestCase
 
     public function testPagingAndSorting(): void
     {
-        foreach (['a', 'b', 'c', 'd', 'e'] as $id) {
+        // Out of alphabetical order, so a sort by actor cannot pass for one by id or by time.
+        foreach (['c', 'a', 'e', 'b', 'd'] as $id) {
             $this->issued($id);
             $this->clock->advance('+1 second');
         }
@@ -335,19 +336,20 @@ final class ManagementSearchTest extends EngineTestCase
         $first = $this->management()->searchFlows(new FlowSearchCriteria(new PageRequest(perPage: 2)));
         self::assertSame([5, 5, 1, 2, 3, true, false, 'id'], [$first->total, $first->filtered, $first->page, $first->perPage, $first->totalPages, $first->hasNext, $first->hasPrevious, $first->sortBy]);
 
-        self::assertSame(['e', 'd'], $page(new PageRequest(perPage: 2)), 'Newest first.');
-        self::assertSame(['c', 'b'], $page(new PageRequest(page: 2, perPage: 2)));
-        self::assertSame(['a'], $page(new PageRequest(page: 3, perPage: 2)));
-        self::assertSame(['e', 'd'], $page(new PageRequest(page: 9, perPage: 2)), 'A page past the last one reads as the first.');
-        self::assertSame(['a', 'b'], $page(new PageRequest(perPage: 2, sortBy: 'created_at', sortDirection: 'asc')));
-        self::assertSame(['e', 'd'], $page(new PageRequest(perPage: 2, sortBy: 'expires_at', sortDirection: 'DESC')));
-        self::assertSame(['e', 'd'], $page(new PageRequest(perPage: 2, sortBy: 'fingerprint')), 'An unknown key falls back to the default.');
+        self::assertSame(['d', 'b'], $page(new PageRequest(perPage: 2)), 'Newest first.');
+        self::assertSame(['e', 'a'], $page(new PageRequest(page: 2, perPage: 2)));
+        self::assertSame(['c'], $page(new PageRequest(page: 3, perPage: 2)));
+        self::assertSame(['d', 'b'], $page(new PageRequest(page: 9, perPage: 2)), 'A page past the last one reads as the first.');
+        self::assertSame(['c', 'a'], $page(new PageRequest(perPage: 2, sortBy: 'created_at', sortDirection: 'asc')));
+        self::assertSame(['d', 'b'], $page(new PageRequest(perPage: 2, sortBy: 'expires_at', sortDirection: 'DESC')));
+        self::assertSame(['d', 'b'], $page(new PageRequest(perPage: 2, sortBy: 'fingerprint')), 'An unknown key falls back to the default.');
 
         foreach (['id', 'created_at', 'expires_at', 'ended_at', 'flow_attempts', 'actor_id'] as $key) {
             self::assertSame($key, $this->management()->searchFlows(new FlowSearchCriteria(new PageRequest(sortBy: $key)))->sortBy);
         }
 
         self::assertSame(['a', 'b'], $page(new PageRequest(perPage: 2, sortBy: 'actor_id', sortDirection: 'asc')));
+        self::assertSame(['e', 'd'], $page(new PageRequest(perPage: 2, sortBy: 'actor_id', sortDirection: 'desc')));
 
         foreach (['id', 'created_at', 'actor_id', 'counted_attempts'] as $key) {
             self::assertSame($key, $this->management()->searchScopes(new ScopeSearchCriteria(new PageRequest(sortBy: $key)))->sortBy);
@@ -554,6 +556,25 @@ final class ManagementSearchTest extends EngineTestCase
 
         $this->clock->advance('+3600 seconds');
         self::assertSame(1, $this->scope('late')->countedAttempts, 'A reset still waits, so the window has not started.');
+    }
+
+    public function testAConfirmationThatClearsAnExhaustedBudgetShowsAtOnce(): void
+    {
+        $held = $this->issued();
+        $this->failTimes('42', $held, 2);
+        $reservation = $this->reserve('42', $held)->reservation;
+        self::assertNotNull($reservation);
+        $this->failTimes('42', $held, 3);
+        self::assertTrue($this->scope('42')->budgetExhausted);
+
+        $this->pdo->beginTransaction();
+        $this->service->finalizeConsumption($reservation);
+        $this->pdo->commit();
+
+        // The row still holds all five charges until the next write; the reads apply the reset at once.
+        self::assertSame([5, 0], [$this->intCol($this->scopeRow(), 'failure_total'), $this->intCol($this->scopeRow(), 'failure_base')]);
+        self::assertSame([3, false], [$this->scope('42')->countedAttempts, $this->scope('42')->budgetExhausted]);
+        $this->assertBudgetAgrees('after the confirmation', '42');
     }
 
     public function testTheExactInstantAFlowExpiresIsPastIt(): void
