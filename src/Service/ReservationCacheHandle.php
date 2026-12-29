@@ -13,7 +13,8 @@ use Throwable;
 
 /**
  * The handle `finalizeConsumption` returns: drops the actor's cached views when the consumer calls it after its own
- * commit. Without a cache it does nothing; a cache failure of any kind is swallowed and logged, never raised: the consumption it follows is final.
+ * commit. Without a cache it does nothing; a cache failure of any kind is swallowed and logged, never raised: the
+ * consumption it follows is final.
  *
  * @internal
  */
@@ -25,6 +26,7 @@ final readonly class ReservationCacheHandle implements CacheInvalidationHandleIn
         private LoggerInterface $logger,
     ) {}
 
+    /** Drops the actor's cached views. It never throws, and calling it again is harmless. */
     public function invalidate(): void
     {
         if ($this->cache === null || $this->actor === null) {

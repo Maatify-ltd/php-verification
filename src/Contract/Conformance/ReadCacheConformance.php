@@ -17,13 +17,13 @@ use Maatify\Verification\ValueObject\VerificationPurpose;
 use Throwable;
 
 /**
- * The behavioral checks every {@see VerificationReadCacheInterface} must pass before it is used for `Cached`
- * reads (design D17, F19-03). It is plain PHP with no test framework, so a package that ships its own adapter
- * can run it from its own tests: `failures(...)` returns what went wrong, and an empty list means conformant.
+ * The behavioral checks every {@see VerificationReadCacheInterface} must pass before it is used for `Cached` reads. It
+ * is plain PHP with no test framework, so a package that ships its own adapter can run it from its own tests:
+ * `failures(...)` returns what went wrong, and an empty list means conformant.
  *
- * It proves the sequential contract: the generation guard, the isolation of actors and purposes, the lifetime and
- * the fidelity of a stored view. The atomicity of `put` under real concurrency cannot be shown from one process:
- * the adapter's own tests must race `put` against `invalidateActor` on the real backend.
+ * It proves the sequential contract: the generation guard, the isolation of actors and purposes, the lifetime and the
+ * fidelity of a stored view. The atomicity of `put` under real concurrency cannot be shown from one process: the
+ * adapter's own tests must race `put` against `invalidateActor` on the real backend.
  */
 final class ReadCacheConformance
 {

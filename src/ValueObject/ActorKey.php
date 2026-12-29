@@ -15,6 +15,7 @@ use Maatify\Verification\Exception\InvalidIdentifierException;
  */
 final readonly class ActorKey
 {
+    /** Longest actor id, in bytes. */
     public const MAX_ID_LENGTH = 64;
 
     private const ID_PATTERN = '/\A[A-Za-z0-9._:-]+\z/';
@@ -47,9 +48,9 @@ final readonly class ActorKey
     /**
      * Length-prefixed canonical form `v1:<len(type)>:<type>:<len(id)>:<id>`.
      *
-     * It is the single unambiguous encoding used wherever the actor becomes a key (cache keys and generations,
-     * lock keys), so two different actors can never produce the same string: `(type_a, 12)` differs from
-     * `(type_b, 12)` and from `(type_a, 123)`.
+     * It is the single unambiguous encoding used wherever the actor becomes a key (the keys and generations of the
+     * read cache, the keys of the Redis throttle), so two different actors can never produce the same string:
+     * `(type_a, 12)` differs from `(type_b, 12)` and from `(type_a, 123)`.
      */
     public function canonical(): string
     {

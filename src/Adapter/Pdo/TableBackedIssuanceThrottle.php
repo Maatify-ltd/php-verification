@@ -29,14 +29,13 @@ use PDOException;
 /**
  * The built-in issuance throttle: counts the actor's flows in the ledger, in every state, released ones included.
  *
- * For each `window => allowed` pair of the policy, `allowed` flows may be created in any `window` seconds. This
- * class only reads, so it is safe to re-run: its "consumption" is the ledger entry of the flow the engine then
- * inserts in the same transaction, which is why the engine evaluates it inside the first stage, under the scope
- * lock, on the same connection (design 3.2, D10). A refusal carries the exact wait until the oldest entry that
- * must leave the window has left it.
+ * For each `window => allowed` pair of the policy, `allowed` flows may be created in any `window` seconds. This class
+ * only reads, so it is safe to re-run: its "consumption" is the ledger entry of the flow the engine then inserts in
+ * the same transaction, which is why the engine evaluates it inside the first stage, under the scope lock, on the same
+ * connection. A refusal carries the exact wait until the oldest entry that must leave the window has left it.
  *
- * It is the only throttle the engine evaluates inside the transaction; any other implementation is called once
- * before it.
+ * It is the only throttle the engine evaluates inside the transaction; any other implementation is called once before
+ * it.
  */
 final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInterface
 {
@@ -55,9 +54,14 @@ final readonly class TableBackedIssuanceThrottle implements IssuanceThrottleInte
     }
 
     /**
+     * Refuses when a window of the policy is full, at the current time of the clock. It writes nothing: a call outside
+     * the engine consumes no attempt.
+     *
      * @throws VerificationRateLimitedException When any window of the policy is full.
      * @throws PolicyNotRegisteredException When no policy is registered for the pair.
-     * @throws VerificationInfrastructureException When the ledger read failed with a deadlock, or with a lock wait timeout while no transaction is open; retryable. A lock wait timeout inside an open (consumer) transaction rolls back only the statement and is not classified: it propagates as the original PDOException.
+     * @throws VerificationInfrastructureException When the ledger read failed with a deadlock, or with a lock wait
+     *     timeout while no transaction is open; retryable. A lock wait timeout inside an open (consumer) transaction
+     *     rolls back only the statement and is not classified: it propagates as the original PDOException.
      * @throws VerificationInternalException When the ledger returns a row of an unexpected shape.
      * @throws PDOException Any other storage failure, unchanged.
      */

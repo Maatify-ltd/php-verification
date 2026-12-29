@@ -21,29 +21,33 @@ use Maatify\Verification\ValueObject\FlowId;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
- * The Redis implementation of {@see VerificationReadCacheInterface} (design D17, 3.2). Each operation that touches
- * the generation is ONE Lua script, so Redis runs it without interleaving: the compare-and-set of `put` cannot be
- * split by an invalidation. Single node only: the scripts derive keys inside, so it is not Redis Cluster safe.
+ * The Redis implementation of {@see VerificationReadCacheInterface}. Each operation that touches the generation is ONE
+ * Lua script, so Redis runs it without interleaving: the compare-and-set of `put` cannot be split by an invalidation.
+ * Single node only: the scripts derive keys inside, so it is not Redis Cluster safe.
  *
  * Keys: `g:<actor>` the generation (a random value; its absence is a generation nobody holds), `e:<actor>:<purpose>`
  * an entry, `p:<actor>` the purposes that have an entry, all under the consumer's `prefix`. An entry carries the
- * generation it was stored under and `get` serves it only while that generation is current, so an entry never
- * outlives its generation. Every key has a lifetime: an entry at most {@see self::MAX_ENTRY_SECONDS}, the
- * generation and the index {@see self::KEY_SECONDS}.
+ * generation it was stored under and `get` serves it only while that generation is current, so an entry never outlives
+ * its generation. Every key has a lifetime: an entry at most {@see self::MAX_ENTRY_SECONDS}, the generation and the
+ * index {@see self::KEY_SECONDS}.
  *
- * Replies are validated here (design 3.2, replies): a miss is `null`, a refused compare-and-set is `false`, and anything
- * the script should not return is a {@see VerificationInfrastructureException}, which the engine logs and survives.
- * `invalidateActor` removes the actor's keys of the declared history (see {@see ErasureScope}) and fails unless
- * that history is attested complete, so an incomplete erasure is never reported as done.
+ * Replies are validated here: a miss is `null`, a refused compare-and-set is `false`, and anything the script should
+ * not return is a {@see VerificationInfrastructureException}, which the engine logs and survives. `invalidateActor`
+ * removes the actor's keys of the declared history (see {@see ErasureScope}) and fails unless that history is attested
+ * complete, so an incomplete erasure is never reported as done.
  */
 final readonly class RedisReadCache implements VerificationReadCacheInterface
 {
     /** The longest entry lifetime accepted. */
     public const int MAX_ENTRY_SECONDS = 3600;
 
-    /** The lifetime of the generation and the purposes index, renewed by every `put`. */
+    /**
+     * The lifetime of the generation and the purposes index. A stored `put` renews both; `beginRead` renews the
+     * generation.
+     */
     public const int KEY_SECONDS = 86400;
 
+    /** KEYS: generation, entry. Replies with both values, or nil when either is missing. */
     private const string FETCH = <<<'LUA'
         local generation = redis.call('GET', KEYS[1])
         if not generation then
@@ -56,6 +60,10 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         return {generation, raw}
         LUA;
 
+    /**
+     * KEYS: generation. ARGV: a new random generation, stored only when there is none. Replies with the current one.
+     * The lifetime in the script is {@see self::KEY_SECONDS}.
+     */
     private const string BEGIN = <<<'LUA'
         local g = redis.call('GET', KEYS[1])
         if not g then
@@ -66,6 +74,12 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         return g
         LUA;
 
+    /**
+     * KEYS: generation, entry, purposes index. ARGV: the token's generation, the encoded view, its lifetime in
+     * seconds, the purpose. Replies `1` when stored and `0` when the generation moved. A wrong-typed index is refused
+     * before the first write, because a script is not rolled back. The lifetimes in the script are
+     * {@see self::KEY_SECONDS}.
+     */
     private const string PUT = <<<'LUA'
         if redis.call('GET', KEYS[1]) ~= ARGV[1] then
             return 0
@@ -82,12 +96,21 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
 
     private const string CORRUPT = 'The Redis cache returned a corrupt entry.';
 
+    /** Where this adapter may have written, for the erasure. */
     private ErasureScope $history;
 
     /**
-     * @param array<mixed> $history The mandatory declaration of key history, see {@see ErasureScope::fromArray()}.
+     * @param VerificationPolicyRegistry $policies Names the purposes an erasure covers.
+     * @param string $prefix The non-empty start of every key; not shared with another component or application.
+     * @param array<mixed> $history The mandatory declaration of where this deployment ever wrote under the adapter:
+     *     `array{complete: bool, retired: list<array{prefix: string, purposes: list<string>, maxTtlSeconds: int}>}`.
+     *     Each `retired` entry is an earlier prefix with the purposes written under it and the longest lifetime, in
+     *     seconds, a key could carry there. `complete` attests that every key is under the current prefix and purposes
+     *     or under a `retired` entry; while it is `false` an erasure deletes what it knows and is still reported as
+     *     failed.
      *
-     * @throws InvalidValueException When the prefix is empty or the history declaration is missing a part or malformed.
+     * @throws InvalidValueException When the prefix is empty or the history declaration is missing a part or
+     *     malformed.
      */
     public function __construct(
         private ScriptClientInterface $client,
@@ -102,6 +125,11 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         $this->history = ErasureScope::fromArray($history);
     }
 
+    /**
+     * The actor's generation, created now when there is none.
+     *
+     * @throws VerificationInfrastructureException When Redis cannot answer or returns no generation.
+     */
     public function beginRead(ActorKey $actor): ReadToken
     {
         $generation = $this->run(self::BEGIN, [$this->generationKey($actor)], [bin2hex(random_bytes(12))]);
@@ -113,6 +141,12 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         return new ReadToken($actor, $generation);
     }
 
+    /**
+     * The cached view, or `null` on a miss; an entry stored under another generation is a miss.
+     *
+     * @throws VerificationInfrastructureException When Redis cannot answer, or the entry is not exactly what this
+     *     class stores.
+     */
     public function get(ActorKey $actor, VerificationPurpose $purpose): ?FlowViewDTO
     {
         $reply = $this->run(self::FETCH, [$this->generationKey($actor), $this->entryKey($actor, $purpose)], []);
@@ -128,6 +162,14 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         return self::decode($reply[1], $reply[0]);
     }
 
+    /**
+     * Stores the view only while the actor's generation is still the token's, in one atomic script.
+     *
+     * @return bool `true` when stored; `false` when the generation moved, or when the lifetime is not 1 to
+     *     {@see self::MAX_ENTRY_SECONDS} seconds.
+     *
+     * @throws VerificationInfrastructureException When Redis cannot answer or answers anything but a documented reply.
+     */
     public function put(ReadToken $token, VerificationPurpose $purpose, FlowViewDTO $view, int $ttlSeconds): bool
     {
         if ($ttlSeconds < 1 || $ttlSeconds > self::MAX_ENTRY_SECONDS) {
@@ -147,6 +189,13 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         };
     }
 
+    /**
+     * Deletes the generation and every entry of the actor, under the current prefix and the declared history.
+     *
+     * @throws VerificationInfrastructureException When Redis cannot answer, a key was left or had a lifetime outside
+     *     the declared bounds, or the history is not attested complete. Keys may have been deleted all the same; it is
+     *     safe to repeat.
+     */
     public function invalidateActor(ActorKey $actor): void
     {
         $this->history->erase(
@@ -189,6 +238,10 @@ final readonly class RedisReadCache implements VerificationReadCacheInterface
         return $this->prefix . 'e:' . $actor->canonical() . ':' . $purpose->value;
     }
 
+    /**
+     * The stored form of a view, the only one {@see self::decode()} accepts. The generation is stored inside, so an
+     * entry tells which one it belongs to.
+     */
     private static function encode(string $generation, FlowViewDTO $view): string
     {
         $utc = new DateTimeZone('UTC');

@@ -18,7 +18,10 @@ namespace Maatify\Verification\Tooling;
  */
 final class PhpInterpreterGuard
 {
+    /** The only major release inside the technical range of `composer.json` (`^8.4`). */
     private const TECHNICAL_MAJOR = 8;
+
+    /** The lowest minor release of that range. */
     private const TECHNICAL_MINIMUM_MINOR = 4;
 
     /**
@@ -68,7 +71,9 @@ final class PhpInterpreterGuard
     }
 
     /**
-     * @param list<string> $lines
+     * @param list<string> $lines The report so far; the failed outcome is added as its last line.
+     * @param string $error Why the interpreter is refused.
+     *
      * @return array{ok: false, lines: list<string>, error: string}
      */
     private function fail(array $lines, string $error): array

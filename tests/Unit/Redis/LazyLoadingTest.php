@@ -7,7 +7,7 @@ namespace Maatify\Verification\Tests\Unit\Redis;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The layer is dormant (design 3.2 أ): loading every class of it must never ask the autoloader for a Redis client
+ * The layer is dormant (design 3.2): loading every class of it must never ask the autoloader for a Redis client
  * library, so an application that installs none keeps working. Proven in a clean process with a recording autoloader
  * placed in front of Composer's, so an accidental `use`-time or signature-time dependency would show up as a request.
  */

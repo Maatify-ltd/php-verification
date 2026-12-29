@@ -46,7 +46,8 @@ interface VerificationReadCacheInterface
      * @param FlowViewDTO $view The view that was read.
      * @param int $ttlSeconds Positive lifetime, the ceiling on how stale the entry can become.
      *
-     * @return bool `true` when stored; `false` when the generation moved and the entry was refused.
+     * @return bool `true` when stored; `false` when nothing was, because the generation moved or the implementation does
+     *              not accept the lifetime.
      */
     public function put(ReadToken $token, VerificationPurpose $purpose, FlowViewDTO $view, int $ttlSeconds): bool;
 

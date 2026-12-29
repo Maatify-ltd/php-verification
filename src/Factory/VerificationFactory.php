@@ -34,18 +34,29 @@ use Psr\Log\NullLogger;
 final class VerificationFactory
 {
     /**
+     * Builds the service on `$pdo`, ready to use. It runs no statement and opens no transaction.
+     *
      * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`. Repositories, runner and the default
-     *                 throttle all use it.
+     *     throttle all use it.
+     * @param VerificationPolicyRegistry $policies The rules of every `(actor type, purpose)` pair you use; the
+     *     operations that need a policy refuse any other pair.
+     * @param HashKeyProviderInterface $keys Supplies the master keys that the code fingerprints are derived from.
+     * @param ClockInterface $clock The engine's only source of time.
      * @param IssuanceThrottleInterface|null $throttle `null` selects the built-in table-backed throttle on `$pdo`.
-     * @param VerificationReadCacheInterface|null $cache The optional read cache.
+     * @param LoggerInterface|null $logger Receives the failures the library handles or converts: the class of the
+     *     exception, the operation and the flow id, never a code, a key or an actor id. `null` logs nothing.
      * @param int $maxDeadlockRetries Deadlock replays of a library-owned transaction, 0 to 3; the persistence
-     *                                package's runner refuses any other value when it is built here.
-     * @param int $consumeReservationSeconds 1 to {@see CoreVerificationService::MAX_RESERVATION_SECONDS}.
-     * @param int $readCacheTtlSeconds 1 to {@see CoreVerificationService::MAX_READ_CACHE_TTL_SECONDS}; unused without a cache.
+     *     package's runner refuses any other value when it is built here.
+     * @param VerificationReadCacheInterface|null $cache The optional cache of `Cached` reads; `null` answers them from
+     *     the database.
+     * @param int $consumeReservationSeconds How long a `TransactionalConsume` reservation lasts, 1 to
+     *     {@see CoreVerificationService::MAX_RESERVATION_SECONDS}.
+     * @param int $readCacheTtlSeconds How long a cached view may be served, 1 to
+     *     {@see CoreVerificationService::MAX_READ_CACHE_TTL_SECONDS}; unused without a cache.
      *
      * @throws InvalidValueException When `$pdo` is not in exception error mode or a length is out of range.
      * @throws \Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException When
-     *         `$maxDeadlockRetries` is outside 0 to 3; the persistence package's exception, passed on unwrapped.
+     *     `$maxDeadlockRetries` is outside 0 to 3; the persistence package's exception, passed on unwrapped.
      */
     public static function fromPdo(
         PDO $pdo,
@@ -86,15 +97,22 @@ final class VerificationFactory
     }
 
     /**
+     * Builds the periodic purge on `$pdo`; the host schedules its runs. It runs no statement and opens no transaction.
+     *
      * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`.
+     * @param VerificationPolicyRegistry $policies The policies the service uses: their longest counting window is the
+     *     shortest retention the purge accepts, so one that is missing here is not protected.
+     * @param ClockInterface $clock The purge's only source of time; the same as the service's.
+     * @param LoggerInterface|null $logger Receives the failures the purge converts: the class of the exception.
+     *     `null` logs nothing.
      * @param int $batchSize Rows locked per batch, 1 to 1000.
      * @param int $maxBatches Batches per phase in one run, at least 1.
      * @param int $maxDeadlockRetries Deadlock replays of a transaction, 0 to 3; the persistence package's runner
-     *                                refuses any other value when it is built here.
+     *     refuses any other value when it is built here.
      *
      * @throws InvalidValueException When `$pdo` is not in exception error mode, or a size is out of range.
      * @throws \Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException When
-     *         `$maxDeadlockRetries` is outside 0 to 3; the persistence package's exception, passed on unwrapped.
+     *     `$maxDeadlockRetries` is outside 0 to 3; the persistence package's exception, passed on unwrapped.
      */
     public static function purgeFromPdo(
         PDO $pdo,

@@ -20,9 +20,10 @@ use Throwable;
  * engine can tell a backend that is down from a programming error; the throttle then fails closed and the cache
  * fails open.
  *
- * Retryable is a classification, not a default: a deadlock, a snapshot conflict, or a lock wait timeout in a library-owned transaction (the work was rolled back, so
- * nothing is half-done), and a scope purged while it was being created are retryable; a reply the library does not accept is not
- * (see {@see self::permanent()}). An error the library cannot classify is not converted into this class at all.
+ * Retryable is a classification, not a default: a deadlock, a snapshot conflict, or a lock wait timeout in a
+ * library-owned transaction (the work was rolled back, so nothing is half-done), and a scope purged while it was being
+ * created are retryable; a reply the library does not accept is not (see {@see self::permanent()}). An error the
+ * library cannot classify is not converted into this class at all.
  */
 class VerificationInfrastructureException extends SystemMaatifyException implements VerificationExceptionInterface
 {

@@ -81,10 +81,10 @@ final class Column
     /**
      * A non-negative integer the database returned, as an `int`, or `null` when it is not one or does not fit.
      *
-     * Every integer column of the schema is unsigned, so a negative value is refused whether the driver returns it
-     * as an `int` or as a string; `0` and `PHP_INT_MAX` are kept. Drivers may return integers as strings. A cast would turn an unsigned value above `PHP_INT_MAX` into
-     * `PHP_INT_MAX` itself, so one stored id would stand for another; only a string that converts back to itself
-     * is accepted.
+     * Every integer column of the schema is unsigned, so a negative value is refused whether the driver returns it as
+     * an `int` or as a string; `0` and `PHP_INT_MAX` are kept. Drivers may return integers as strings. A cast would
+     * turn an unsigned value above `PHP_INT_MAX` into `PHP_INT_MAX` itself, so one stored id would stand for another;
+     * only a string that converts back to itself is accepted.
      */
     public static function exactInt(mixed $value): ?int
     {

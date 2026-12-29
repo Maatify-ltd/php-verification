@@ -44,28 +44,30 @@ use SensitiveParameter;
 /**
  * The public operations of the verification library.
  *
- * A verification flow is the unit the library manages for one scope `(actor type, actor id, purpose)`: it
- * starts `open`, becomes `active` when a code is issued for it, and ends in one terminal state (see
- * {@see \Maatify\Verification\Enum\FlowStateEnum}). The code is only a means of proving the flow. At most one flow is live per scope in
- * this contract version.
+ * A verification flow is the unit the library manages for one scope `(actor type, actor id, purpose)`: it starts
+ * `open`, becomes `active` when a code is issued for it, and ends in one terminal state (see
+ * {@see \Maatify\Verification\Enum\FlowStateEnum}). The code is only a means of proving the flow. At most one flow is
+ * live per scope in this contract version.
  *
  * Contract status: this interface fixes the shape and the documented semantics of the twelve operations.
  * {@see CoreVerificationService} implements them; the status and the guarantees per operation are in
  * `VERIFICATION_PACKAGE_REFERENCE.md`.
  *
  * Transactions: `issue`, `materialize`, `prepareWithoutCode` and `verify` always run in a transaction the library owns
- * and refuse an already open one. `startFlow`, `releaseIssuance` and `invalidateAllFor` accept either ownership. The library
- * never begins, commits or replays inside a consumer-owned transaction. `finalizeConsumption` runs only inside
+ * and refuse an already open one. `startFlow`, `releaseIssuance` and `invalidateAllFor` accept either ownership. The
+ * library never begins, commits or replays inside a consumer-owned transaction. `finalizeConsumption` runs only inside
  * the consumer's transaction, and `releaseConsumption`, `eraseActor` and the periodic purge only in the library's.
  *
- * Failure model: expected refusals of starting a flow are results ({@see StartOutcomeInterface}, {@see IssueOutcomeInterface});
- * a refused verification, and a misuse the library detects, is an exception from the
- * {@see \Maatify\Verification\Exception\VerificationExceptionInterface} family. Not every failure is: only the
- * failures the library classifies join that family, as described next. A storage failure after which nothing is left half-done (a deadlock or a snapshot conflict (the server rolls the whole transaction back) or, in a library-owned transaction, a lock wait timeout (the runner rolled it back)) throws a retryable
- * {@see VerificationInfrastructureException} that keeps the original as its cause. A failure the library cannot
- * classify is not converted: a storage error of another kind (a lost connection whose commit outcome is unknown, a
- * missing table) reaches the caller as the original `PDOException`, and a programming error as the original `Error`.
- * An exception that a shared dependency owns (for example the transaction runner's) is not wrapped either.
+ * Failure model: expected refusals of starting a flow are results ({@see StartOutcomeInterface},
+ * {@see IssueOutcomeInterface}); a refused verification, and a misuse the library detects, is an exception from the
+ * {@see \Maatify\Verification\Exception\VerificationExceptionInterface} family. Not every failure joins that family,
+ * only the failures the library classifies. A storage failure after which nothing is left half-done throws a retryable
+ * {@see VerificationInfrastructureException} that keeps the original as its cause: a deadlock or a snapshot conflict,
+ * for which the server rolls the whole transaction back, or a lock wait timeout in a library-owned transaction, which
+ * the library rolled back. A failure the library cannot classify is not converted: a storage error of another kind (a
+ * lost connection whose commit outcome is unknown, a missing table) reaches the caller as the original `PDOException`,
+ * and a programming error as the original `Error`. An exception that a shared dependency owns (for example the
+ * transaction runner's) is not wrapped either.
  *
  * Secrets: the raw code is carried only by the {@see IssuedCode} that `materialize` returns and that `issue` returns
  * inside its `IssuedDTO`, where `reveal()` reads it as often as it is called. No other result carries it, and no
@@ -123,7 +125,8 @@ interface VerificationServiceInterface
      * @throws ReservationExpiredException When it expired, no longer exists, or was released before a code was issued.
      * @throws FlowInvalidatedException When the consumer invalidated it.
      * @throws FlowExhaustedException When it used all of its attempts.
-     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not ended in one of the states above.
+     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not
+     *     ended in one of the states above.
      * @throws PolicyNotRegisteredException When no policy is registered for the flow's actor type and purpose.
      * @throws VerificationKeyUnavailableException When no fingerprint key is available.
      * @throws ActiveTransactionException Inside an open transaction.
@@ -157,7 +160,8 @@ interface VerificationServiceInterface
      * @throws ReservationExpiredException When it expired, no longer exists, or was released before it was prepared.
      * @throws FlowInvalidatedException When the consumer invalidated it.
      * @throws FlowExhaustedException When it used all of its attempts.
-     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not ended in one of the states above.
+     * @throws FlowAlreadyMaterializedException When it was already prepared, with a code or without one, and has not
+     *     ended in one of the states above.
      * @throws PolicyNotRegisteredException When no policy is registered for the flow's actor type and purpose.
      * @throws VerificationKeyUnavailableException When no fingerprint key is available.
      * @throws ActiveTransactionException Inside an open transaction.
@@ -204,13 +208,12 @@ interface VerificationServiceInterface
      *
      * The submitted code is compared in constant time to the stored fingerprint. Every genuine failure (wrong
      * code, no live flow, expired flow, flow that never had a code, attempts reached) is charged to the shared
-     * guess budget before the exception is thrown, so a thrown failure never cancels its own count; the missing-
-     * code case performs a dummy comparison so it is charged and timed like a wrong code. Only a wrong code for
-     * a live (`open` or `active`) flow also costs that flow an attempt, prepared without a code or not; the other refusals cost the budget only.
-     * When the budget is already exhausted the call is refused before any comparison and charges nothing more.
-     * A flow being consumed
-     * by another consumer is refused without waiting, charged to the budget like a wrong code, and yields the
-     * neutral `InvalidVerificationCodeException`.
+     * guess budget before the exception is thrown, so a thrown failure never cancels its own count; the missing-code
+     * case performs a dummy comparison so it is charged and timed like a wrong code. Only a wrong code for a live
+     * (`open` or `active`) flow also costs that flow an attempt, prepared without a code or not; the other refusals
+     * cost the budget only. When the budget is already exhausted the call is refused before any comparison and charges
+     * nothing more. A flow being consumed by another consumer is refused without waiting, charged to the budget like a
+     * wrong code, and yields the neutral `InvalidVerificationCodeException`.
      * Storage and configuration failures roll back and charge nothing.
      *
      * With `ImmediateConsume` (default) a correct code is consumed in the same transaction and the budget is
@@ -263,8 +266,10 @@ interface VerificationServiceInterface
      *
      * @return CacheInvalidationHandleInterface A handle the consumer may call after its own commit to drop cached views.
      *
-     * @throws ConsumptionNotReservedException When nothing changed (invalidated, erased, expired, superseded or
-     *                                         already released); the consumer must roll back its own effect.
+     * @throws ConsumptionNotReservedException When nothing changed, because the flow is no longer reserved under this
+     *                                         reservation (already finalized or released, invalidated, erased, or the
+     *                                         reservation or the flow is past its end); the consumer must roll back its
+     *                                         own effect.
      * @throws NoActiveTransactionException Without an open transaction.
      */
     public function finalizeConsumption(
@@ -277,11 +282,12 @@ interface VerificationServiceInterface
      * transaction.
      *
      * The flow keeps its slot. The database, not the consumer's claim, decides: it succeeds only if the flow is
-     * still `consuming` under this reservation and still valid (not invalidated, expired or superseded, and
-     * before `consumeUntil`). A flow that was consumed, or whose outcome cannot be established, is never
-     * restored. The restoration is justified only when the consumption and the consumer's functional effect were
-     * in the same database transaction (design D20); an exception reaching the consumer does not by itself prove
-     * the rollback, and the library cannot verify that the effect shared the transaction.
+     * still `consuming` under this reservation, before `consumeUntil` and before the flow's own expiry. A flow that
+     * was consumed, or whose outcome cannot be established, is never restored; while a transaction that finalized it
+     * is still open the call does not wait and restores nothing. The restoration is justified only when the
+     * consumption and the consumer's functional effect were in the same database transaction; an exception reaching
+     * the consumer does not by itself prove the rollback, and the library cannot verify that the effect shared the
+     * transaction.
      *
      * @param ConsumeReservation $reservation The reservation returned by `verify`; kept out of stack traces.
      *
@@ -383,7 +389,7 @@ interface VerificationServiceInterface
      * not invalidated. A consumer that needs a stronger guarantee blocks `startFlow` and `verify` for the account
      * first, then calls this. The library never invalidates on its own initiative.
      *
-     * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
+     * @param ActorKey $actor The actor whose live flows are invalidated.
      * @param VerificationPurpose|null $purpose One purpose, or `null` for all of the actor's purposes.
      * @param TransactionOwnershipEnum $ownership `Library` (default) or `Consumer`.
      *
@@ -401,17 +407,18 @@ interface VerificationServiceInterface
 
     /**
      * Erases every verification record of the actor: codes, flows, ledger entries and scopes, per scope under its
-     * lock, in batches that skip rows locked by a consumer and retry them after commit. It is idempotent, safe to
-     * rerun after an interruption, and runs only in library-owned transactions (never inside an open one).
+     * lock, in batches. A flow whose row another transaction holds is skipped and tried again a few times; when it
+     * stays locked the report's `database` is `Failed` and the row remains until a rerun. The operation is idempotent,
+     * safe to rerun after an interruption, and runs only in library-owned transactions (never inside an open one).
      *
-     * The report covers the database, the optional read cache and the throttle separately; complete erasure is
-     * claimed only when `isComplete()` is true. A rerun retries `Failed` components and can fail again, so its
-     * report is checked; `NotErasable` is not changed by a rerun. A failure part-way propagates instead of a
-     * report: what was erased stays erased, and a drop of the actor's cached views is attempted first. Erasing removes the actor's protection history, so a later use
-     * of the same id starts fresh; the consumer decides when to erase, and must stop `startFlow` and `verify`
-     * for the id first, because a call during or after erasure creates new state.
+     * The report covers the database, the optional read cache and the throttle separately; complete erasure is claimed
+     * only when `isComplete()` is true. A rerun retries `Failed` components and can fail again, so its report is
+     * checked; `NotErasable` is not changed by a rerun. A failure part-way propagates instead of a report: what was
+     * erased stays erased, and a drop of the actor's cached views is attempted first. Erasing removes the actor's
+     * protection history, so a later use of the same id starts fresh; the consumer decides when to erase, and must
+     * stop `startFlow` and `verify` for the id first, because a call during or after erasure creates new state.
      *
-     * @param ActorKey $actor The actor whose scope (actor type, actor id, purpose) the operation works on.
+     * @param ActorKey $actor The actor to erase, in every scope it has, whatever the purpose.
      *
      * @throws ActiveTransactionException Inside an open transaction.
      */

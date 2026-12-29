@@ -15,12 +15,12 @@ use SensitiveParameter;
 /**
  * A freshly issued code, returned to the caller that issued it and to nobody else.
  *
- * The raw secret is delivered once, in the result of its issuance; the library never returns it again elsewhere.
- * The secret is reachable only through {@see self::reveal()} and the fingerprint
- * only through {@see self::fingerprint()}; the object is not `Stringable`, is not serializable, exposes only its
- * non-secret fields to `json_encode` and shows both as redacted in `var_dump` and `print_r`. `var_export` and an `(array)` cast read raw properties and are not covered by that, so the secret must not
- * be exported or logged. The identity (`flowId` and the fingerprint) is what `releaseIssuance` needs to target
- * exactly this issuance and no later one.
+ * The raw secret is delivered once, in the result of its issuance; the library never returns it again elsewhere. The
+ * secret is reachable only through {@see self::reveal()} and the fingerprint only through {@see self::fingerprint()};
+ * the object is not `Stringable`, is not serializable, exposes only its non-secret fields to `json_encode` and shows
+ * both as redacted in `var_dump` and `print_r`. `var_export` and an `(array)` cast read raw properties and are not
+ * covered by that, so the secret must not be exported or logged. The identity (`flowId` and the fingerprint) is what
+ * `releaseIssuance` needs to target exactly this issuance and no later one.
  */
 final readonly class IssuedCode implements JsonSerializable
 {

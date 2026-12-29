@@ -19,11 +19,11 @@ use SensitiveParameter;
 /**
  * Named SQL over the issuance ledger (one row per flow).
  *
- * Every transition is a conditional `UPDATE` whose `WHERE` names the state it moves from, so a stale caller
- * changes nothing and learns that from the `false` return; the database CHECK constraints then guarantee that
- * the state, the live slot and the end time move together. Reservation transitions are here too (`reserve`,
- * `finalize`, `restore`, `endDueReservations`, `markUnconfirmed`), each conditional on the state it leaves. Storage failures propagate as the original
- * `PDOException`; transactions belong to the caller.
+ * Every transition is a conditional `UPDATE` whose `WHERE` names the state it moves from, so a stale caller changes
+ * nothing and learns that from the `false` return; the database CHECK constraints then guarantee that the state, the
+ * live slot and the end time move together. Reservation transitions are here too (`reserve`, `finalize`, `restore`,
+ * `endDueReservations`, `markUnconfirmed`), each conditional on the state it leaves. Storage failures propagate as the
+ * original `PDOException`; transactions belong to the caller.
  *
  * @internal
  */
@@ -73,6 +73,7 @@ final readonly class FlowRepository
         return $flowId;
     }
 
+    /** The flow, or `null` when it does not exist. Plain read; takes no lock. */
     public function find(int $flowId): ?FlowRowDTO
     {
         return $this->fetchOne('WHERE `id` = :id', ['id' => $flowId]);
@@ -561,8 +562,8 @@ final readonly class FlowRepository
     }
 
     /**
-     * The scope's ledger entries created after `$since` (all of them when it is `null`), oldest first, in any state: the input of the cooldown
-     * ladder and the floor.
+     * The scope's ledger entries created after `$since` (all of them when it is `null`), oldest first, in any state:
+     * the input of the cooldown ladder and the floor.
      *
      * @return list<LedgerEntryDTO>
      */
@@ -626,7 +627,7 @@ final readonly class FlowRepository
 
     /**
      * Charges one attempt to an `open` or `active` flow that still has attempts left; returns whether it was
-     * charged. A flow without a code yet is charged like one with a wrong code (design 3.7).
+     * charged. A flow without a code yet is charged like one with a wrong code.
      */
     public function chargeAttempt(int $flowId): bool
     {

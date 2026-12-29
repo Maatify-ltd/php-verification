@@ -24,7 +24,7 @@ use PHPUnit\Framework\TestCase;
 use Throwable;
 
 /**
- * The shipped Redis layer on a real Redis, without the engine (design 3.2 ب-هـ, plan 4أ items 4-7, 9, 11): the
+ * The shipped Redis layer on a real Redis, without the engine (design 3.2, plan 4a items 4-7, 9, 11): the
  * lifetime invariant and the throttle index lifetime (E3), the erasure under a declared history, the hazards of a
  * rolled-back server, an outage and its recovery, and memory pressure. Everything that flushes or reconfigures
  * runs on the disposable instance the orchestration started.
@@ -85,7 +85,7 @@ final class RedisLayerBehaviorTest extends TestCase
         return new VerificationPolicyRegistry([Policies::email(limits: [60 => 5]), Policies::reset()]);
     }
 
-    // ----- E3 and the lifetime invariant (3.2 هـ) -------------------------------------------------------
+    // ----- E3 and the lifetime invariant (3.2) ----------------------------------------------------------
 
     /** The target witness of E3: a short-window purpose after a long-window one must not shorten the index. */
     public function testTheThrottleIndexNeverExpiresBeforeAKeyItPointsTo(): void
@@ -134,7 +134,7 @@ final class RedisLayerBehaviorTest extends TestCase
         self::assertCount(5, $seen);
     }
 
-    // ----- erasure under a declared history (3.2 هـ) ----------------------------------------------------
+    // ----- erasure under a declared history (3.2) -------------------------------------------------------
 
     /** Keys as an older version would have left them: a retired prefix with a purpose the registry no longer lists. */
     private function legacyKeys(string $old, int $ttlSeconds = 3000): void
@@ -304,7 +304,7 @@ final class RedisLayerBehaviorTest extends TestCase
         self::assertNotSame('another-generation', $token->generation);
     }
 
-    // ----- rollback of the server's history (3.2 د) -----------------------------------------------------
+    // ----- rollback of the server's history (3.2) -------------------------------------------------------
 
     public function testARolledBackServerCanServeAStaleEntryAndOnlyRotatingThePrefixOrNoCacheClosesIt(): void
     {
@@ -346,7 +346,7 @@ final class RedisLayerBehaviorTest extends TestCase
         self::assertNotSame('', $cache->beginRead($this->actor)->generation, 'A fresh generation is issued and the cache refills from the database.');
     }
 
-    // ----- outage and recovery (4أ 4 and 7) -------------------------------------------------------------
+    // ----- outage and recovery (4a 4 and 7) -------------------------------------------------------------
 
     public function testAnOutageFailsEachOperationOnceNeverReplaysItAndTheLayerWorksAgainAtOnce(): void
     {
@@ -394,7 +394,7 @@ final class RedisLayerBehaviorTest extends TestCase
         self::assertNull($this->consume($throttle, $this->email()), 'The counts are volatile (documented): the limit is weaker here, nowhere stricter.');
     }
 
-    // ----- memory pressure (4أ 11) ----------------------------------------------------------------------
+    // ----- memory pressure (4a 11) ----------------------------------------------------------------------
 
     private function usedMemory(): int
     {

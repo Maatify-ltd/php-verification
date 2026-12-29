@@ -17,7 +17,7 @@ use Throwable;
 
 /**
  * The engine's only door to the optional read cache, used by `inspect(..., ReadConsistencyEnum::Cached)` and by nothing
- * that decides (design D17). A cache that cannot answer signals it with a `VerificationInfrastructureException`; that
+ * that decides. A cache that cannot answer signals it with a `VerificationInfrastructureException`; that
  * failure is swallowed and logged and the caller then reads the database, so a missing, slow or broken cache never
  * changes an outcome. Any other throwable (a programming error in the cache, an unclassified failure) is not hidden: it
  * reaches the caller.
@@ -86,6 +86,7 @@ final readonly class ReadCacheAccess
         }
     }
 
+    /** Logs a failure of the cache by class; a logger that throws is ignored, so the read goes on. */
     private function failed(string $operation, VerificationInfrastructureException $exception): void
     {
         try {

@@ -16,7 +16,7 @@ use Maatify\Verification\Tests\Support\Redis\RespClient;
 use Maatify\Verification\Tests\Support\Redis\RespScriptClient;
 
 /**
- * Plan 4أ items 4, 5 and 7 through the real engine, for what the whole-outage test does not reach: one Redis
+ * Plan 4a items 4, 5 and 7 through the real engine, for what the whole-outage test does not reach: one Redis
  * operation failing in the middle of a call (`beginRead`, `put`, the invalidation after commit), a stale view after a
  * failed invalidation until its lifetime ends, and everything that lives in the database surviving the loss of Redis.
  */

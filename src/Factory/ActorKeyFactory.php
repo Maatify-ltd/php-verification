@@ -12,7 +12,7 @@ use Maatify\Verification\Exception\InvalidPolicyException;
 use Maatify\Verification\Config\VerificationPolicyRegistry;
 
 /**
- * Resolves the optional actor type (design D11) into an explicit {@see ActorKey} before any operation is called.
+ * Resolves the optional actor type into an explicit {@see ActorKey} before any operation is called.
  *
  * Every operation of {@see \Maatify\Verification\Service\VerificationServiceInterface} takes an explicit `ActorKey`, so
  * the core always works with an explicit type and the stored row always carries it; a default is never stored. This

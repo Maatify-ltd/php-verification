@@ -19,7 +19,7 @@ final class FakeNow
 }
 
 /**
- * The shared throttle suite must accept a correct throttle and catch each way of being wrong (plan 4أ item 12):
+ * The shared throttle suite must accept a correct throttle and catch each way of being wrong (plan 4a item 12):
  * a suite that cannot fail proves nothing.
  */
 final class IssuanceThrottleConformanceTest extends TestCase

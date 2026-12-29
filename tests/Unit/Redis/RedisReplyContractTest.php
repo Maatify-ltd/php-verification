@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
 /**
- * The pinned reply table of the Redis layer (design 3.2 ج): what each script may answer, what is an ordinary miss
+ * The pinned reply table of the Redis layer (design 3.2): what each script may answer, what is an ordinary miss
  * or a legal refusal, and what must become a failure. No Redis is involved: the adapter is fed every reply,
  * including the ones a real server never sends, so an unexpected shape can never become a silent success.
  */
