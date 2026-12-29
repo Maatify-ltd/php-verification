@@ -112,10 +112,10 @@ Everything below is public and provisional. Anything not listed (the repositorie
 The usual sequence, with the runnable file for each variant in [`examples/`](examples/):
 
 1. `VerificationFactory::fromPdo(...)` once, with your policies, keys and clock ([`bootstrap.php`](examples/bootstrap.php)).
-2. `issue(actor, purpose)` returns `IssuedDTO`, `CooldownActiveDTO` or `AlreadyActiveDTO`; you deliver `IssuedDTO->code->reveal()` yourself ([`01-issue-and-verify.php`](examples/01-issue-and-verify.php)), and call `releaseIssuance` when the delivery is confirmed to have failed ([`06-release-and-purge.php`](examples/06-release-and-purge.php)). For a flow that must not reveal whether an account exists, `startFlow`, then `materialize` for the flow you send a code for and `prepareWithoutCode` for the one you do not ([`02-eligibility-neutral-reset.php`](examples/02-eligibility-neutral-reset.php)).
+2. `issue(actor, purpose)` returns `IssuedDTO`, `CooldownActiveDTO` or `AlreadyActiveDTO`; you deliver `IssuedDTO->code->reveal()` yourself ([`01-issue-and-verify.php`](examples/01-issue-and-verify.php), as a token in a link: [`07-token-link.php`](examples/07-token-link.php)), and call `releaseIssuance` when the delivery is confirmed to have failed ([`06-release-and-purge.php`](examples/06-release-and-purge.php)). For a flow that must not reveal whether an account exists, `startFlow`, then `materialize` for the flow you send a code for and `prepareWithoutCode` for the one you do not ([`02-eligibility-neutral-reset.php`](examples/02-eligibility-neutral-reset.php)).
 3. `verify(actor, purpose, code)` returns `VerificationSuccessDTO` or throws; with `TransactionalConsume` it reserves the flow, you `finalizeConsumption` inside your own transaction, and release on rollback ([`03-transactional-consume.php`](examples/03-transactional-consume.php)).
 4. `inspect` shows the neutral state, optionally cached ([`04-read-cache.php`](examples/04-read-cache.php), Redis: [`05-redis-layer.php`](examples/05-redis-layer.php)); `latestFlow` reports the newest flow after it has ended too ([`01-issue-and-verify.php`](examples/01-issue-and-verify.php)).
-5. `invalidateAllFor`, `eraseActor`, and a scheduled `PurgeExpiredCodes::run` ([`06-release-and-purge.php`](examples/06-release-and-purge.php)) maintain the state.
+5. `invalidateAllFor` ([`04-read-cache.php`](examples/04-read-cache.php)), `eraseActor` ([`01-issue-and-verify.php`](examples/01-issue-and-verify.php)), and a scheduled `PurgeExpiredCodes::run` ([`06-release-and-purge.php`](examples/06-release-and-purge.php)) maintain the state.
 
 ## Entities and fields
 
@@ -274,7 +274,7 @@ Nothing requires Redis, and nothing in the core knows it exists. The layer is a 
 ## Verification of the contract
 
 - Unit tests pin the signatures of every exposed interface (`tests/Unit/Contract/PublicSurfaceTest.php`), and cover the constructors and invariants of the value, policy and result types, the identity rules, the policy constraints, the secrecy of secret-carrying types and the exception hierarchy.
-- The Consumer Verification Harness (`composer verify:consumer`, two clean states) loads the contract through the production autoloader of an installed package, builds policies, implements the extension points from outside the package, applies the shipped schema, and runs a realistic workflow through `CoreVerificationService` (issue, cooldown refusal, inspect, wrong code, correct code, replay) with the observable results checked.
+- The Consumer Verification Harness (`composer verify:consumer`, two clean states) loads the contract through the production autoloader of an installed package, builds policies, implements the extension points from outside the package, applies the shipped schema, and runs a realistic workflow through `CoreVerificationService` (issue, cooldown refusal, inspect, wrong code, correct code, replay) with the observable results checked. It also runs the first shipped example from the installed package.
 
 ## Distribution
 
