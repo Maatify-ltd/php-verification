@@ -130,6 +130,10 @@ use Maatify\Verification\ValueObject\ActorType;
 use Maatify\Verification\ValueObject\FlowId;
 use Maatify\Verification\ValueObject\VerificationPurpose;
 use Maatify\Verification\Service\VerificationServiceInterface;
+use Maatify\PhpPersistence\Pagination\Criteria\PageRequest;
+use Maatify\Verification\Management\Criteria\FlowSearchCriteria;
+use Maatify\Verification\Management\Criteria\ScopeSearchCriteria;
+use Maatify\Verification\Management\Enum\FlowStatusEnum;
 
 foreach ([
     VerificationServiceInterface::class,
@@ -547,6 +551,13 @@ try {
     }
     sort($codes);
     check($codes === [0, 3], 'of two concurrent verifications of one code exactly one succeeds and the other is refused as invalid');
+
+    // Management search, with the paginator of the installed maatify/php-persistence.
+    $management = VerificationFactory::managementFromPdo($pdo, $registry, new SystemClock(new DateTimeZone('UTC')));
+    $invalidated = $management->searchFlows(new FlowSearchCriteria(actorId: $invalid->id, statuses: [FlowStatusEnum::Invalidated]));
+    check($invalidated->filtered === 1 && $invalidated->total > 1 && $invalidated->data[0]->actor->equals($invalid), 'the flow search finds the invalidated flow of one actor among all flows');
+    $listed = $management->searchScopes(new ScopeSearchCriteria(new PageRequest(perPage: 1), actorId: $invalid->id));
+    check($listed->filtered === 1 && $listed->data[0]->hasLiveFlow === false && $listed->data[0]->budgetExhausted === false, 'the scope search reports its guess budget and that no flow is live');
 
     // Erasure.
     $erase = new ActorKey(new ActorType('customer'), 'erase');

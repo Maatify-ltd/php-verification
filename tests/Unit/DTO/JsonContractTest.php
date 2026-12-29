@@ -29,6 +29,12 @@ use Maatify\Verification\ValueObject\ConsumeReservation;
 use Maatify\Verification\ValueObject\FlowId;
 use Maatify\Verification\ValueObject\IssuedCode;
 use PHPUnit\Framework\TestCase;
+use Maatify\Verification\Management\DTO\FlowListItemDTO;
+use Maatify\Verification\Management\DTO\ScopeListItemDTO;
+use Maatify\Verification\Management\Enum\FlowStatusEnum;
+use Maatify\Verification\ValueObject\ActorKey;
+use Maatify\Verification\ValueObject\ActorType;
+use Maatify\Verification\ValueObject\VerificationPurpose;
 
 /**
  * The public JSON of every result is a contract (B5, D3 decision 3): the shape the results have always encoded to is
@@ -58,6 +64,16 @@ final class JsonContractTest extends TestCase
         return new ConsumeReservation(new FlowId(7), self::TOKEN, self::at()->modify('+600 seconds'));
     }
 
+    private static function actor(): ActorKey
+    {
+        return new ActorKey(new ActorType('customer'), '42');
+    }
+
+    private static function purpose(): VerificationPurpose
+    {
+        return new VerificationPurpose('email_verification');
+    }
+
     /** @return array<string, JsonSerializable> */
     private static function results(): array
     {
@@ -84,6 +100,10 @@ final class JsonContractTest extends TestCase
             'ErasureReport' => new ErasureReportDTO(ErasureStatusEnum::Erased, ErasureStatusEnum::Failed, ErasureStatusEnum::NotApplicable),
             'InvalidationReport' => new InvalidationReportDTO(3, true),
             'PurgeReport' => new PurgeReportDTO(1, 2, 3, 4, 5),
+            'FlowListItem' => new FlowListItemDTO($flow, self::actor(), self::purpose(), FlowStatusEnum::Consumed, self::at(), $until, self::at()->modify('+5 seconds'), 1, 3),
+            'FlowListItemNoEnd' => new FlowListItemDTO($flow, self::actor(), self::purpose(), FlowStatusEnum::Pending, self::at(), $until, null, 0, 3),
+            'ScopeListItem' => new ScopeListItemDTO(self::actor(), self::purpose(), self::at(), $flow, true, 2, 5, false, $until),
+            'ScopeListItemNoPolicy' => new ScopeListItemDTO(self::actor(), self::purpose(), self::at(), null, false, null, null, null, null),
         ];
     }
 

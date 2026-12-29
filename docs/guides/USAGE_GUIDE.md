@@ -29,6 +29,7 @@ PHP `^8.4` with `ext-ctype`, `ext-pdo` and `ext-pdo_mysql`; **MariaDB 11.4** (th
 | Erase an actor and check the report | `eraseActor`, `ErasureReportDTO::isComplete()` | [5](#5-invalidate-erase-and-purge) | [`01-issue-and-verify.php`](../../examples/01-issue-and-verify.php), [`05-redis-layer.php`](../../examples/05-redis-layer.php) (with a cache and a throttle) |
 | Add a Redis read cache and an issuance throttle (optional) | `RedisReadCache`, `RedisIssuanceThrottle` through `PhpRedisScriptClient` or `PredisScriptClient` | [4](#4-the-optional-read-cache) | [`05-redis-layer.php`](../../examples/05-redis-layer.php) |
 | Remove expired rows on a schedule | `PurgeExpiredCodes::run` | [5](#5-invalidate-erase-and-purge) | [`06-release-and-purge.php`](../../examples/06-release-and-purge.php) |
+| Search, filter and count the flows and scopes of every actor (administration, support, monitoring) | `searchFlows`, `searchScopes` | [6](#6-search-across-actors) | [`08-management-search.php`](../../examples/08-management-search.php) |
 
 ## Setup once
 
@@ -75,7 +76,7 @@ $released = $service->releaseIssuance($outcome->code);
 
 ## 2. An eligibility-neutral recovery flow
 
-**Input** a subject you derived (for example an HMAC of the email) used as the actor id, and a policy built with `eligibilityNeutral: true` and `maxReleasesPerWindow: 0`. **Public call** `startFlow()` for every request; then, in the same place for both, `materialize($flowId)` when an account exists and `prepareWithoutCode($flowId)` when it does not. **Result** the subject with an account and the subject without one get the same results from the library in the outcomes the qualification tests exercise: the same flow, views, attempts, cooldown and refusals (which of the two prepared a flow is visible only to someone who reads the tables; nothing the library returns reports it). **Boundary** you decide whether an account exists, which command to call and whether to send; `releaseIssuance` is refused for this policy, so a failed delivery changes nothing the library reports. Keep your own responses and timing neutral too: that part is yours.
+**Input** a subject you derived (for example an HMAC of the email) used as the actor id, and a policy built with `eligibilityNeutral: true` and `maxReleasesPerWindow: 0`. **Public call** `startFlow()` for every request; then, in the same place for both, `materialize($flowId)` when an account exists and `prepareWithoutCode($flowId)` when it does not. **Result** the subject with an account and the subject without one get the same results from the library in the outcomes the qualification tests exercise: the same flow, views, attempts, cooldown and refusals (which of the two prepared a flow is visible to someone who reads the tables, and nothing the service returns reports it; the operator's [management search](#6-search-across-actors) is outside this). **Boundary** you decide whether an account exists, which command to call and whether to send; `releaseIssuance` is refused for this policy, so a failed delivery changes nothing the library reports. Keep your own responses and timing neutral too: that part is yours.
 
 ```php
 $account === null
@@ -143,6 +144,25 @@ $purged = VerificationFactory::purgeFromPdo($pdo, $registry, $clock)->run($reten
 ```
 
 **Result** `invalidateAllFor` ends every live flow of the actor, `consuming` ones included, so a changed password or email kills outstanding codes (a runnable use is in [`04-read-cache.php`](../../examples/04-read-cache.php)). `eraseActor` deletes the actor's rows and reports each component (database, cache, throttle) with `ErasureStatusEnum`; the erasure is complete only when `isComplete()` is true, that is every component is `Erased` or `NotApplicable`. A `Failed` component can be retried by rerunning `eraseActor` (idempotent), but a rerun does not promise success: check `isComplete()` after each run, and a component that stays `Failed` (rows still held, a cache or throttle still down) needs its cause fixed. `NotErasable` never changes on a rerun: the throttle holds the actor's data and cannot erase it, so you erase it there yourself or use a throttle that implements `ErasableIssuanceThrottleInterface`. `PurgeExpiredCodes::run($retentionSeconds)` ends flows past their time and deletes old rows in bounded batches (a runnable use is in [`06-release-and-purge.php`](../../examples/06-release-and-purge.php)). **Boundary** `eraseActor` runs only in `Library` ownership (outside an open transaction); you schedule the purge, and a retention shorter than the longest window your registered policies count over is refused (`RetentionTooShortException`).
+
+## 6. Search across actors
+
+**Input** any of the filters of `FlowSearchCriteria` or `ScopeSearchCriteria`, and a `PageRequest` of `maatify/php-persistence` for the page and the sort. **Public call**
+
+```php
+$management = VerificationFactory::managementFromPdo($pdo, $registry, $clock);
+
+$flows = $management->searchFlows(new FlowSearchCriteria(
+    pageRequest: new PageRequest(page: 1, perPage: 50, sortBy: 'created_at'),
+    actorType: new ActorType('customer'),
+    statuses: [FlowStatusEnum::Pending, FlowStatusEnum::Expired],
+    createdFrom: $since,
+));                                                                   // PageResultDTO<FlowListItemDTO>
+
+$spent = $management->searchScopes(new ScopeSearchCriteria(budgetExhausted: true)); // PageResultDTO<ScopeListItemDTO>
+```
+
+**Result** the items of the page, `total` on record and `filtered` matching, so a count is the `filtered` of a first page: flows started since midnight, flows that expired with no attempt (`statuses: [FlowStatusEnum::Expired]`, `maxAttemptsUsed: 0`), accounts that used up their guess budget. A status is what the flow is at the time of the read. Every filter is listed in the Reference ([Management search](../../VERIFICATION_PACKAGE_REFERENCE.md#management-search)). **Boundary** it reads only, sees what the purge and erasures have kept, and names actors: authorize the caller yourself and never serve it to the actor being verified. It is outside eligibility neutrality: for a neutral purpose verified with `TransactionalConsume`, a reserved or consumed status shows that a code existed.
 
 ## Boundaries and failure model
 

@@ -16,6 +16,7 @@ use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionParameter;
 use SensitiveParameter;
+use Maatify\Verification\Management\Service\VerificationManagementQueryInterface;
 
 /**
  * Pins the exposed interfaces (gate G1). Any change to a signature below is a contract change and must be made
@@ -101,6 +102,14 @@ final class PublicSurfaceTest extends TestCase
                 . '?FlowId $flowId = NULL, ConsumeModeEnum $mode = Maatify\Verification\Enum\ConsumeModeEnum::ImmediateConsume): '
                 . 'VerificationSuccessDTO',
         ], self::signatures(VerificationServiceInterface::class));
+    }
+
+    public function testTheManagementSearchExposesExactlyItsTwoReads(): void
+    {
+        self::assertSame([
+            'searchFlows' => 'searchFlows(FlowSearchCriteria $criteria): PageResultDTO',
+            'searchScopes' => 'searchScopes(ScopeSearchCriteria $criteria): PageResultDTO',
+        ], self::signatures(VerificationManagementQueryInterface::class));
     }
 
     public function testTheThrottleContract(): void

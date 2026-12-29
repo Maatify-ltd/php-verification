@@ -12,6 +12,8 @@ use Maatify\Verification\Contract\HashKeyProviderInterface;
 use Maatify\Verification\Contract\IssuanceThrottleInterface;
 use Maatify\Verification\Contract\VerificationReadCacheInterface;
 use Maatify\Verification\Exception\InvalidValueException;
+use Maatify\Verification\Management\Repository\Pdo\ManagementQueryRepository;
+use Maatify\Verification\Management\Service\VerificationManagementQuery;
 use Maatify\Verification\Repository\Pdo\CodeRepository;
 use Maatify\Verification\Repository\Pdo\Connection;
 use Maatify\Verification\Repository\Pdo\FlowRepository;
@@ -94,6 +96,24 @@ final class VerificationFactory
             $consumeReservationSeconds,
             $logger,
         );
+    }
+
+    /**
+     * Builds the management search on `$pdo`. It runs no statement and opens no transaction.
+     *
+     * @param PDO $pdo The connection of the library; in `PDO::ERRMODE_EXCEPTION`.
+     * @param VerificationPolicyRegistry $policies The policies the service uses: they give each scope its guess
+     *     budget.
+     * @param ClockInterface $clock The search's only source of time; the same as the service's.
+     *
+     * @throws InvalidValueException When `$pdo` is not in exception error mode.
+     */
+    public static function managementFromPdo(
+        PDO $pdo,
+        VerificationPolicyRegistry $policies,
+        ClockInterface $clock,
+    ): VerificationManagementQuery {
+        return new VerificationManagementQuery(new ManagementQueryRepository($pdo), $policies, $clock);
     }
 
     /**
