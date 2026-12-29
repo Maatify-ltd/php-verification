@@ -14,6 +14,7 @@ use Maatify\Verification\Exception\InvalidIdentifierException;
  */
 final readonly class VerificationPurpose
 {
+    /** Longest purpose, in bytes. */
     public const MAX_LENGTH = 64;
 
     private const PATTERN = '/\A[a-z][a-z0-9_]*\z/';

@@ -10,15 +10,15 @@ use Maatify\Verification\Config\VerificationPolicy;
 use Maatify\Verification\Repository\Pdo\Timestamp;
 
 /**
- * The scope's shared guess budget (design 3.7), as pure arithmetic over the scope row.
+ * The scope's shared guess budget, as pure arithmetic over the scope row.
  *
- * Two monotonic counters live on the row: `failure_total` never decreases and `failure_base` only rises; the
- * effective count is their difference. The fixed window starts when a charge is recorded while the count is zero
- * or the previous window has ended; a refusal because of the budget never starts one. A charge is a failed attempt
- * and, under an eligibility-neutral policy, also the attempt that an immediate consumption proved (DEC-008), where the
- * columns count attempts and nothing resets them early. In every other case a success ends the sequence: the engine
- * then sets the base to the total and clears the window. Once a window has ended the count is treated as zero even
- * though the stored values still differ, and the next charge rebases them.
+ * Two monotonic counters live on the row: `failure_total` never decreases and `failure_base` only rises; the effective
+ * count is their difference. The fixed window starts when a charge is recorded while the count is zero or the previous
+ * window has ended; a refusal because of the budget never starts one. A charge is a failed attempt and, under an
+ * eligibility-neutral policy, also the attempt that an immediate consumption proved, where the columns count attempts
+ * and nothing resets them early. In every other case a success ends the sequence: the engine then sets the base to the
+ * total and clears the window. Once a window has ended the count is treated as zero even though the stored values
+ * still differ, and the next charge rebases them.
  *
  * @internal
  */
@@ -46,6 +46,7 @@ final class GuessBudget
         return max(0, $scope->failureTotal - $scope->failureBase);
     }
 
+    /** Whether the charges of the current window have used up the budget; never once the window has ended. */
     public static function isExhausted(ScopeRowDTO $scope, VerificationPolicy $policy, DateTimeImmutable $now): bool
     {
         return self::count($scope, $policy, $now) >= $policy->verificationFailureBudget;

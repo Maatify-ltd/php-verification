@@ -29,8 +29,10 @@ final readonly class FlowViewDTO implements IteratorAggregate, JsonSerializable
     /**
      * @param array<mixed> $liveFlows The live flows, oldest first; empty when none; at most one in this version.
      * @param bool $exhausted Whether the scope's shared guess budget is currently exhausted.
-     * @param DateTimeImmutable|null $nextStartAllowedAt Earliest time a new flow can start, or `null` when one can
-     *                                                   start now.
+     * @param DateTimeImmutable|null $nextStartAllowedAt When the resend cooldown of the scope ends, or `null` when it
+     *                                                   holds nothing back now. It speaks for the cooldown only: a
+     *                                                   start can still be refused by the issuance throttle, or
+     *                                                   answered `AlreadyActiveDTO` for a live flow.
      *
      * @throws InvalidValueException When `$liveFlows` is not a dense list or holds anything other than `LiveFlowDTO` values.
      */
@@ -80,7 +82,7 @@ final readonly class FlowViewDTO implements IteratorAggregate, JsonSerializable
     }
 
     /**
-     * The public representation, unchanged from the properties the view has always exposed.
+     * The public representation: exactly the properties of the view.
      *
      * @return array<string, mixed>
      */

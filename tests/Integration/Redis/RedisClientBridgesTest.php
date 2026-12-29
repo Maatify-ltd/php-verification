@@ -24,7 +24,7 @@ use Throwable;
 use TypeError;
 
 /**
- * The two shipped client bridges on their REAL client libraries (design 3.2 ب, plan 4أ items 1, 8, 12): reply
+ * The two shipped client bridges on their REAL client libraries (design 3.2, plan 4a items 1, 8, 12): reply
  * normalization, failure mapping, what is refused at construction, that an ambiguous failure never re-runs a script,
  * and the shared conformance suites. The bridge claims nothing the real client was not seen to do.
  */

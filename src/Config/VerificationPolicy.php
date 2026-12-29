@@ -13,17 +13,17 @@ use Maatify\Verification\ValueObject\VerificationPurpose;
 /**
  * The rules of one `(actor type, purpose)` pair. Immutable and validated on construction.
  *
- * The constructor refuses every combination that would cancel or break a protection structurally: a cooldown
- * ladder that is empty, falling, above the hard cap or longer than its counting window; a guess budget smaller than
- * one flow's attempts; a release allowance on an eligibility-neutral policy; an empty or non-positive issuance
- * limit; or a live-flow limit other than one. Time values are seconds. It also refuses a value the schema cannot
- * store: `maxAttempts` is kept per flow in a 16-bit column, so it is 1 to 65535.
+ * The constructor refuses every combination that would cancel or break a protection structurally: a cooldown ladder
+ * that is empty, falling, above the hard cap or longer than its counting window; a guess budget smaller than one
+ * flow's attempts; a release allowance on an eligibility-neutral policy; an empty or non-positive issuance limit; or a
+ * live-flow limit other than one. Time values are seconds. It also refuses a value the schema cannot store:
+ * `maxAttempts` is kept per flow in a 16-bit column, so it is 1 to 65535.
  *
- * How strong a policy is remains the consumer's choice: there is deliberately no ceiling on the guess budget, on
- * the release allowance or on an issuance limit, and none on a counting window (design 3.2), so a consumer may
- * pick values that make a protection practically inert. The library's part is to enforce whatever valid policy it
- * is given correctly, including a window longer than the date range its arithmetic and storage can represent,
- * which counts every recorded entry instead of wrapping into the future.
+ * How strong a policy is remains the consumer's choice: there is deliberately no ceiling on the guess budget, on the
+ * release allowance or on an issuance limit, and none on a counting window, so a consumer may pick values that make a
+ * protection practically inert. The library's part is to enforce whatever valid policy it is given correctly,
+ * including a window longer than the date range its arithmetic and storage can represent, which counts every recorded
+ * entry instead of wrapping into the future.
  */
 final readonly class VerificationPolicy
 {
@@ -39,12 +39,16 @@ final readonly class VerificationPolicy
     /** Longest guess-budget window. */
     public const MAX_FAILURE_WINDOW_SECONDS = 86400;
 
-    /** Shortest and longest OTP, in digits. */
+    /** Shortest OTP, in digits. */
     public const MIN_OTP_LENGTH = 4;
+
+    /** Longest OTP, in digits. */
     public const MAX_OTP_LENGTH = 10;
 
-    /** Shortest and longest token, in random bytes. */
+    /** Shortest token, in random bytes (before encoding). */
     public const MIN_TOKEN_BYTES = 16;
+
+    /** Longest token, in random bytes (before encoding). */
     public const MAX_TOKEN_BYTES = 64;
 
     /** Default issuance windows of the built-in throttle: window seconds => allowed issuances. */
@@ -57,30 +61,33 @@ final readonly class VerificationPolicy
     public array $issuanceLimits;
 
     /**
+     * Builds the policy and validates it as a whole, so an invalid one never exists.
+     *
      * @param ActorType $actorType The actor type the policy applies to.
      * @param VerificationPurpose $purpose The purpose the policy applies to.
      * @param CodeKindEnum $codeKind The kind of secret issued.
      * @param int $codeLength Digits for an OTP (4 to 10) or random bytes for a token (16 to 64).
      * @param int $ttlSeconds Flow lifetime, 1 to {@see self::MAX_TTL_SECONDS}; measured from the flow start.
-     * @param int $maxAttempts Attempts allowed on one flow, 1 to 65535 (the range of the flow's stored attempt columns).
+     * @param int $maxAttempts Attempts allowed on one flow, 1 to 65535 (the range of the flow's stored attempt
+     *     columns).
      * @param int $verificationFailureBudget Failures allowed per scope across flows in one window; at least
-     *                                       `$maxAttempts`. On an eligibility-neutral policy it is a budget of
-     *                                       attempts: an immediate consumption also takes one unit and resets nothing.
+     *     `$maxAttempts`. On an eligibility-neutral policy it is a budget of attempts: an immediate consumption also
+     *     takes one unit and resets nothing.
      * @param int $failureBudgetWindowSeconds Fixed budget window, 1 to {@see self::MAX_FAILURE_WINDOW_SECONDS}.
-     * @param array<mixed> $resendCooldownSchedule Non-empty, non-decreasing positive waits before the next flow, one per
-     *                                          ladder step; the last value repeats and is at most
-     *                                          {@see self::MAX_COOLDOWN_SECONDS}. A single value is the fixed cooldown.
+     * @param array<mixed> $resendCooldownSchedule Non-empty list of non-decreasing positive waits before the next
+     *     flow, one per ladder step; the last value repeats and is at most {@see self::MAX_COOLDOWN_SECONDS}. A single
+     *     value is the fixed cooldown.
      * @param int $resendCooldownWindowSeconds Window the ladder is counted over; at least the last step.
      * @param int $maxReleasesPerWindow Releases that may be excluded from the ladder per window; 0 or more.
      * @param bool $eligibilityNeutral Whether the purpose must not reveal whether an account exists; it forbids
-     *                                 releases and requires `$maxReleasesPerWindow` to be 0, and an immediate
-     *                                 consumption uses up the code but leaves the flow and the budget counting.
+     *     releases and requires `$maxReleasesPerWindow` to be 0, and an immediate consumption uses up the code but
+     *     leaves the flow and the budget counting.
      * @param int $maxLiveFlows Live flows allowed per scope. Only 1 is supported in this contract version.
-     * @param array<mixed> $issuanceLimits Windows of the built-in throttle, window seconds => allowed issuances,
-     *                                        all positive and non-empty. To disable the built-in throttle a consumer
-     *                                        supplies a replacement throttle instead.
+     * @param array<mixed> $issuanceLimits Windows of the built-in throttle, window seconds => allowed issuances, all
+     *     positive and non-empty. To disable the built-in throttle a consumer supplies a replacement throttle instead.
      *
-     * @throws InvalidPolicyException When a value breaks a protection structurally (see the class description).
+     * @throws InvalidPolicyException When a value is outside the range given above, or breaks a protection
+     *     structurally (see the class description).
      * @throws UnsupportedPolicyException When `$maxLiveFlows` is not 1.
      */
     public function __construct(
@@ -119,8 +126,8 @@ final readonly class VerificationPolicy
     }
 
     /**
-     * The minimum gap between two consecutive flows of one actor, which is the first step. It holds even when a
-     * flow was released.
+     * The minimum gap between two consecutive flows of one scope (one actor and purpose), which is the first step. It
+     * holds even when a flow was released.
      */
     public function cooldownFloorSeconds(): int
     {

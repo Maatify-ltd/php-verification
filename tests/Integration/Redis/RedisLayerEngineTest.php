@@ -17,7 +17,7 @@ use Maatify\Verification\Tests\Support\Redis\Fixtures;
 use Maatify\Verification\Tests\Support\Redis\RespClient;
 
 /**
- * The Redis layer inside the real engine (design 3.2 أ, ج, و; plan 4أ items 3, 5, 10): the two adapters are
+ * The Redis layer inside the real engine (design 3.2; plan 4a items 3, 5, 10): the two adapters are
  * independent of each other in one engine, the erase report stays truthful, a flush costs only what is documented,
  * and no secret ever reaches Redis. The engine is built exactly as a consumer would build it: two optional
  * constructor arguments.

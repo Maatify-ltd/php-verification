@@ -9,7 +9,7 @@ use DateTimeImmutable;
 use Maatify\Verification\Enum\CodeKindEnum;
 
 /**
- * One `verification_codes` row: the stored proof of one issued code or, for a flow prepared without a code, random
+ * One `maa_verification_codes` row: the stored proof of one issued code or, for a flow prepared without a code, random
  * bytes that belong to no code. The fingerprint of an issued code is its raw 32-byte HMAC. Either way the value is a
  * secret (never the code itself, never in JSON, `var_dump` or logs); `keyVersion` names the current master key version
  * when the row was written. The JSON shows every field except `fingerprint`.

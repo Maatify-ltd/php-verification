@@ -14,6 +14,7 @@ use Maatify\Verification\Exception\InvalidIdentifierException;
  */
 final readonly class ActorType
 {
+    /** Longest actor type, in bytes. */
     public const MAX_LENGTH = 32;
 
     private const PATTERN = '/\A[a-z][a-z0-9_]*\z/';

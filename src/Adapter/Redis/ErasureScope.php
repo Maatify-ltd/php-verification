@@ -10,9 +10,9 @@ use Maatify\Verification\Config\VerificationPolicyRegistry;
 use Maatify\Verification\ValueObject\ActorKey;
 
 /**
- * The operator's attestation of where an adapter may have written (design 3.2, erasure), and the one erasure script both
- * adapters run. `Erased` is reported only when the script verified an empty scope AND the history is attested
- * complete; otherwise the call fails, so a result never claims more than was established.
+ * The operator's attestation of where an adapter may have written, and the one erasure script both adapters run.
+ * `Erased` is reported only when the script verified an empty scope AND the history is attested complete; otherwise
+ * the call fails, so a result never claims more than was established.
  *
  * @internal
  */
@@ -91,7 +91,12 @@ final readonly class ErasureScope
     ) {}
 
     /**
-     * @param array<mixed> $history `array{complete: bool, retired: list<array{prefix: string, purposes: list<string>, maxTtlSeconds: int}>}`
+     * @param array<mixed> $history The mandatory declaration of where this deployment ever wrote under the adapter:
+     *     `array{complete: bool, retired: list<array{prefix: string, purposes: list<string>, maxTtlSeconds: int}>}`.
+     *     Each `retired` entry is an earlier prefix with the purposes written under it and the longest lifetime, in
+     *     seconds, a key could carry there. `complete` attests that every key is under the current prefix and purposes
+     *     or under a `retired` entry; while it is `false` an erasure deletes what it knows and is still reported as
+     *     failed.
      *
      * @throws InvalidValueException When the declaration is missing a part or malformed.
      */
@@ -164,7 +169,8 @@ final readonly class ErasureScope
      * @param list<string> $currentPurposes The registry purposes of the actor type.
      * @param int $currentBoundSeconds The longest lifetime a key under the current prefix can carry.
      *
-     * @throws VerificationInfrastructureException When anything remains, the declaration is inconsistent or incomplete, or the reply is not `1`.
+     * @throws VerificationInfrastructureException When anything remains, the declaration is inconsistent or
+     *     incomplete, or the reply is not `1`.
      */
     public function erase(
         ScriptClientInterface $client,

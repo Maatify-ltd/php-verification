@@ -10,7 +10,7 @@ use Maatify\Verification\Enum\CodeKindEnum;
 use PDO;
 
 /**
- * Named SQL over `verification_codes`: the stored fingerprint, bound to one flow.
+ * Named SQL over `maa_verification_codes`: the stored fingerprint, bound to one flow.
  *
  * Only fingerprints are stored; the raw code never reaches this class. Storage failures propagate as the
  * original `PDOException`; transactions belong to the caller.
@@ -26,7 +26,8 @@ final readonly class CodeRepository
 
     /**
      * Stores the preparation row of a flow and returns its id: the fingerprint of the issued code, or for a flow
-     * prepared without a code a random value that belongs to no issued code. A second row for the same flow raises the original duplicate-key `PDOException`.
+     * prepared without a code a random value that belongs to no issued code. A second row for the same flow raises the
+     * original duplicate-key `PDOException`.
      */
     public function insert(
         int $flowId,
@@ -52,6 +53,7 @@ final readonly class CodeRepository
         return Connection::insertedId($this->pdo);
     }
 
+    /** The stored row of the flow, or `null` while the flow is not prepared. Plain read; takes no lock. */
     public function findByFlow(int $flowId): ?CodeRowDTO
     {
         $statement = $this->pdo->prepare(

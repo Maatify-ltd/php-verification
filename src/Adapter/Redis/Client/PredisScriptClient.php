@@ -82,6 +82,13 @@ final readonly class PredisScriptClient implements ScriptClientInterface
         return $parameters->{$name} ?? null;
     }
 
+    /**
+     * Runs the script and normalizes the reply. The scripts of the adapters return no status reply; Predis hands over
+     * a common one (`OK`) as an object, which is refused as an unsupported type, and any other as its text.
+     *
+     * @throws VerificationInfrastructureException When the command failed, the server rejected the script, or the
+     *     reply has an unsupported type; not retryable.
+     */
     public function eval(string $script, array $keys, array $arguments): int|string|array|null
     {
         try {

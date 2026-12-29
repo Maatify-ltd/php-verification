@@ -34,6 +34,10 @@ final class TransientFailure
 
     private function __construct() {}
 
+    /**
+     * Whether the failure is one of the classified ones. `$pdo` is the connection it happened on: a lock wait timeout
+     * is one only while no transaction is open there.
+     */
     public static function matches(Throwable $failure, PDO $pdo): bool
     {
         return match (self::driverCode($failure)) {

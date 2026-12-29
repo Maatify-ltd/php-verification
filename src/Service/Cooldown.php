@@ -11,7 +11,7 @@ use Maatify\Verification\Config\VerificationPolicy;
 use Maatify\Verification\Repository\Pdo\Timestamp;
 
 /**
- * The resend cooldown: the escalating ladder plus the floor (design 3.6), computed from the ledger alone.
+ * The resend cooldown: the escalating ladder plus the floor, computed from the ledger alone.
  *
  * The ledger entries of the scope created inside the policy's cooldown window, oldest first, are the input.
  *

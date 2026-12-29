@@ -63,7 +63,7 @@ final class ClockSourceTest extends TestCase
     private const string SERVER_CLOCK = '~redis\s*\.\s*p?call\s*\(\s*([\'"])\s*time\s*\1~i';
 
     /**
-     * The one sanctioned second clock (design 3.2 ز): the issuance throttle's CONSUME script reads the Redis
+     * The one sanctioned second clock (design 3.2): the issuance throttle's CONSUME script reads the Redis
      * server's `TIME`, so its window is judged by one clock inside one atomic script. The allowance is exact: one
      * occurrence, in `RedisIssuanceThrottle.php`, inside its CONSUME script, and nowhere else in `src/`.
      */

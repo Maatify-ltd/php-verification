@@ -25,6 +25,7 @@ final class Timestamp
 
     private function __construct() {}
 
+    /** The instant as the text a `DATETIME(6)` column stores, converted to UTC. */
     public static function toStorage(DateTimeImmutable $instant): string
     {
         return $instant->setTimezone(new DateTimeZone('UTC'))->format(self::FORMAT);
@@ -48,11 +49,11 @@ final class Timestamp
      * The start of the window of `$seconds` seconds that ends at `$instant`, or `null` when that start lies before the
      * earliest storable instant: the window then covers everything that could ever have been recorded.
      *
-     * A counting window has no ceiling (design 3.2), so `$seconds` may exceed the date range; plain date arithmetic
-     * would then wrap past the end of the range and land in the future, turning "everything recorded is inside the
-     * window" into "nothing is". The answer is exact otherwise, microseconds included, and `null` (no lower bound at
-     * all) is the exact answer beyond the range: a clamped date would wrongly exclude a record stored at the
-     * earliest instant itself when the comparison is strict.
+     * A counting window has no ceiling, so `$seconds` may exceed the date range; plain date arithmetic would then wrap
+     * past the end of the range and land in the future, turning "everything recorded is inside the window" into
+     * "nothing is". The answer is exact otherwise, microseconds included, and `null` (no lower bound at all) is the
+     * exact answer beyond the range: a clamped date would wrongly exclude a record stored at the earliest instant
+     * itself when the comparison is strict.
      */
     public static function windowStart(DateTimeImmutable $instant, int $seconds): ?DateTimeImmutable
     {

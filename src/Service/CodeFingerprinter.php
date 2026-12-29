@@ -14,7 +14,7 @@ use SensitiveParameter;
 /**
  * The fingerprint of a code: HMAC-SHA-256 over an unambiguous frame, under a key derived per kind and key version.
  *
- * Design 3.9. The frame is a list of fields, each prefixed by its length (4 bytes, big-endian), in this order: the
+ * The frame is a list of fields, each prefixed by its length (4 bytes, big-endian), in this order: the
  * fixed tag, actor type, actor id, purpose, flow id, kind, key version, the code. No separator character exists,
  * so two different field lists can never produce the same frame. The master key is never used directly: a
  * sub-key is derived with HKDF-SHA-256 from the tag, the kind and the key version, so one key version yields
@@ -42,10 +42,11 @@ final readonly class CodeFingerprinter
     public function __construct(private HashKeyProviderInterface $keys) {}
 
     /**
-     * The provider's current version, checked to be 1 to 65535: a version outside that range could not be stored
-     * with the code, so it is a configuration fault, refused before a key is derived or the code row is written.
+     * The provider's current version, checked to be 1 to 65535: a version outside that range could not be stored with
+     * the code, so it is a configuration fault, refused before a key is derived or the code row is written.
      *
-     * @throws VerificationKeyUnavailableException From the provider unchanged, or {@see VerificationKeyUnavailableException::invalid()} (not retryable) for a version outside the range.
+     * @throws VerificationKeyUnavailableException From the provider unchanged, or
+     *     {@see VerificationKeyUnavailableException::invalid()} (not retryable) for a version outside the range.
      */
     public function currentKeyVersion(): int
     {
@@ -107,6 +108,11 @@ final readonly class CodeFingerprinter
         return $frame;
     }
 
+    /**
+     * The sub-key of one kind and key version, derived from the provider's master key as the class describes.
+     *
+     * @throws VerificationKeyUnavailableException When the provider cannot supply the master key, or it is too short.
+     */
     private function derive(CodeKindEnum $kind, int $keyVersion): string
     {
         $master = $this->keys->masterKey($keyVersion);

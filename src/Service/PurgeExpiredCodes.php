@@ -26,7 +26,7 @@ use Psr\Log\NullLogger;
 use Throwable;
 
 /**
- * The periodic purge (design 3.3): ends what is past its time, then deletes what no protection needs any more.
+ * The periodic purge: ends what is past its time, then deletes what no protection needs any more.
  *
  * One run, in library-owned transactions only and on one instant read once from the injected clock:
  *
@@ -38,8 +38,9 @@ use Throwable;
  *    flow whose budget reset is still pending (its `budget_mark` is above the scope's `failure_base`) is kept. A
  *    live flow is never deleted, a reserved one is never touched before its end, and a row locked by a consumer
  *    is skipped.
- * 3. A scope row is deleted only when no ledger row refers to it and its guess-budget window is over, both checked
- *    again under its own lock taken with `SKIP LOCKED`.
+ * 3. A scope row is deleted only when no ledger row refers to it and nothing of its guess budget can still count (no
+ *    failure is recorded, or its window started before `now - retention`), both checked again under its own lock taken
+ *    with `SKIP LOCKED`.
  *
  * Steps 2 and 3 pick their candidates with a plain read before the transaction, and the transaction locks before it
  * reads anything else: a commit of another session in between is met as a changed row, never as a snapshot conflict.
@@ -47,14 +48,15 @@ use Throwable;
  *
  * The retention must cover the longest counting window of the registered policies (cooldown, guess budget and
  * issuance limits), because those counters read the ledger; a shorter one is refused and nothing is deleted. A
- * window raised later needs the retention raised first (design 3.3).
+ * window raised later needs the retention raised first.
  *
  * The host schedules the run; the library never runs it on its own.
  */
 final class PurgeExpiredCodes
 {
     /**
-     * Takes already-built collaborators; {@see VerificationFactory::purgeFromPdo()} builds them on one connection.
+     * Takes already-built collaborators; {@see \Maatify\Verification\Factory\VerificationFactory::purgeFromPdo()}
+     * builds them on one connection.
      *
      * @param PDO $pdo The one connection the repositories and the transaction runner were built on; in
      *                 `PDO::ERRMODE_EXCEPTION`.
@@ -82,7 +84,8 @@ final class PurgeExpiredCodes
     }
 
     /**
-     * The shortest retention the registered policies allow, in seconds: their longest counting window.
+     * The shortest retention the registered policies allow, in seconds: their longest counting window, or 0 when no
+     * policy is registered.
      */
     public function minimumRetentionSeconds(): int
     {
@@ -96,11 +99,17 @@ final class PurgeExpiredCodes
     }
 
     /**
+     * Runs the purge once, as the class describes, and reports what it ended and deleted.
+     *
+     * It can be repeated at any time: what a run leaves, because it reached its batch limit or because the rows were
+     * locked elsewhere, is the next run's work.
+     *
      * @param int $retentionSeconds How long ended records are kept, at least {@see self::minimumRetentionSeconds()}.
      *
      * @throws RetentionTooShortException When the retention is below the minimum; nothing is changed.
      * @throws ActiveTransactionException Inside an open transaction.
-     * @throws VerificationInfrastructureException When a step was rolled back (a deadlock or a snapshot conflict, or a lock wait timeout in the purge's own transaction); retryable, and what was done before stays done.
+     * @throws VerificationInfrastructureException When a step was rolled back (a deadlock or a snapshot conflict, or a
+     *     lock wait timeout in the purge's own transaction); retryable, and what was done before stays done.
      * @throws \PDOException Any other storage failure, unchanged; what was done before stays done.
      */
     public function run(int $retentionSeconds): PurgeReportDTO
@@ -225,6 +234,7 @@ final class PurgeExpiredCodes
         return [$flows, $codes];
     }
 
+    /** @return int Scopes deleted. */
     private function deleteIdleScopes(DateTimeImmutable $cutoff): int
     {
         $deleted = 0;

@@ -15,11 +15,10 @@ use PDOStatement;
 use SensitiveParameter;
 
 /**
- * Named SQL over `verification_scopes`: the lock point of every operation on a scope.
+ * Named SQL over `maa_verification_scopes`: the lock point of every operation on a scope.
  *
  * Storage failures propagate as the original `PDOException`; this class converts nothing. Transactions belong
- * to the caller (the engine stages): `lock()` only means something inside one, because the row lock lasts until
- * that transaction ends.
+ * to the caller: `lock()` only means something inside one, because the row lock lasts until that transaction ends.
  *
  * @internal
  */
@@ -322,9 +321,9 @@ final readonly class ScopeRepository
     }
 
     /**
-     * Points the scope at its newest flow, which `latestFlow` reads; it is never a validity criterion. Returns whether the row **changed**: it
-     * is `false` both for a missing scope and for a scope that already pointed at this flow, because MariaDB
-     * counts changed rows, not matched ones.
+     * Points the scope at its newest flow, which `latestFlow` reads; it is never a validity criterion. Returns whether
+     * the row **changed**: it is `false` both for a missing scope and for a scope that already pointed at this flow,
+     * because MariaDB counts changed rows, not matched ones.
      */
     public function setLatestFlow(int $scopeId, int $flowId): bool
     {

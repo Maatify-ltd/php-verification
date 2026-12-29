@@ -12,13 +12,13 @@ use Maatify\Verification\ValueObject\VerificationPurpose;
 use Throwable;
 
 /**
- * The sequential checks every {@see IssuanceThrottleInterface} must pass (design D10, D17): consumption up to the
- * limit, a refusal that carries a positive wait, no consumption by a refused call, isolation of actors and
- * purposes, and reopening of the window as time passes. It is plain PHP with no test framework, so a package that
- * ships its own throttle can run it: `failures(...)` returns what went wrong, and an empty list means conformant.
+ * The sequential checks every {@see IssuanceThrottleInterface} that sets a limit must pass: consumption up to the
+ * limit, a refusal that carries a positive wait, no consumption by a refused call, isolation of actors and purposes,
+ * and reopening of the window as time passes. It is plain PHP with no test framework, so a package that ships its own
+ * throttle can run it: `failures(...)` returns what went wrong, and an empty list means conformant.
  *
- * It cannot prove atomicity between concurrent callers or fail-closed behaviour of a backend: the adapter's own
- * tests must race real processes against the real backend and break its connection.
+ * It cannot prove atomicity between concurrent callers or fail-closed behaviour of a backend: the adapter's own tests
+ * must race real processes against the real backend and break its connection.
  */
 final class IssuanceThrottleConformance
 {
@@ -27,7 +27,7 @@ final class IssuanceThrottleConformance
      *        for the actor type `customer` and the purposes `email_verification` and `password_reset` are the
      *        given `window seconds => allowed attempts`; called once per check.
      * @param Closure(int): void|null $passSeconds Lets `$seconds` pass for the throttle (advance its clock or
-     *        sleep); without it the reopening check is skipped.
+     *        sleep); without it the two checks that need time to pass are skipped.
      *
      * @return list<string> One line per violated rule; empty when the throttle conforms.
      */

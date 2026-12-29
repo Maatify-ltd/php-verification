@@ -15,12 +15,12 @@ use Maatify\Verification\Adapter\Redis\ScriptClientInterface;
  *
  * The consumer owns the connection: AUTH, TLS, the database, reconnection and closing. The bridge refuses at
  * construction what the client reports reliably as unsafe for the adapters: a client-side key prefix (the scripts
- * derive keys inside, so a prefix would split them), a serializer or compression, and unlimited (non-positive)
- * connect or read timeouts. A script that changes state may already have run when a call ends ambiguously and must
- * never run twice: the integration tests prove that this client, with its default retry option, does not re-run it
- * (design 3.2, bridges), so the option is accepted within the tested range 0..{@see self::MAX_RETRIES} and refused beyond it.
- * The configuration is read once, at construction: changing the client's options while it is wired is outside what
- * the bridge can see and is not supported. What the client does not report stays a documented precondition.
+ * derive keys inside, so a prefix would split them), a serializer or compression, and unlimited (non-positive) connect
+ * or read timeouts. A script that changes state may already have run when a call ends ambiguously and must never run
+ * twice: the integration tests prove that this client, with its default retry option, does not re-run it, so the
+ * option is accepted within the tested range 0..{@see self::MAX_RETRIES} and refused beyond it. The configuration is
+ * read once, at construction: changing the client's options while it is wired is outside what the bridge can see and
+ * is not supported. What the client does not report stays a documented precondition.
  */
 final readonly class PhpRedisScriptClient implements ScriptClientInterface
 {
@@ -36,7 +36,8 @@ final readonly class PhpRedisScriptClient implements ScriptClientInterface
      * @param object $redis A connected `\Redis` (phpredis).
      *
      * @throws CapabilityUnavailableException When `ext-redis` is not loaded (it is an optional prerequisite).
-     * @throws InvalidValueException When the object is not a phpredis client, is not connected, or is configured in a way the adapters cannot use.
+     * @throws InvalidValueException When the object is not a phpredis client, is not connected, or is configured in a
+     *     way the adapters cannot use.
      */
     public function __construct(object $redis)
     {
@@ -84,6 +85,13 @@ final readonly class PhpRedisScriptClient implements ScriptClientInterface
         return $redis->getOption($option);
     }
 
+    /**
+     * Runs the script once and normalizes the reply. phpredis reports nil as `false`, which becomes `null`, and a
+     * status reply as `true`, which is refused like any other unsupported type.
+     *
+     * @throws VerificationInfrastructureException When the command failed, the server rejected the script, or the
+     *     reply has an unsupported type; not retryable.
+     */
     public function eval(string $script, array $keys, array $arguments): int|string|array|null
     {
         $this->redis->clearLastError();
