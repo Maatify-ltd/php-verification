@@ -35,9 +35,13 @@ $reserve = static function () use ($service, $purpose): array {
     $actor = exampleActor();
     $issued = $service->issue($actor, $purpose);
     $code = $issued instanceof IssuedDTO ? $issued->code->reveal() : '';
-    $reserved = $service->verify($actor, $purpose, $code, mode: ConsumeModeEnum::TransactionalConsume);
+    $reservation = $service->verify($actor, $purpose, $code, mode: ConsumeModeEnum::TransactionalConsume)->reservation;
 
-    return [$actor, $code, $reserved->reservation ?? throw new LogicException('No reservation.')];
+    if ($reservation === null) {
+        exampleFail('TransactionalConsume always returns a reservation; only ImmediateConsume returns none');
+    }
+
+    return [$actor, $code, $reservation];
 };
 
 $liveFlows = static fn(ActorKey $actor): int => count($service->inspect($actor, $purpose)->liveFlows);

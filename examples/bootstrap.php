@@ -42,11 +42,16 @@ function exampleStep(string $text): void
     echo $text . PHP_EOL;
 }
 
+function exampleFail(string $what): never
+{
+    fwrite(STDERR, 'EXAMPLE FAILED: ' . $what . PHP_EOL);
+    exit(1);
+}
+
 function exampleExpect(bool $condition, string $what): void
 {
     if (!$condition) {
-        fwrite(STDERR, 'EXAMPLE FAILED: ' . $what . PHP_EOL);
-        exit(1);
+        exampleFail($what);
     }
 
     echo '  ok: ' . $what . PHP_EOL;
