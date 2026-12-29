@@ -32,10 +32,8 @@ final readonly class PublishedArtifactVerifier
             'sha' => $sha,
             'channel' => $channel,
             'evidenceSha256' => $evidenceSha256,
-            'integrity' => 'NOT PASS',
-            'cause' => 'undetermined',
-            'problem' => 'not finished',
         ];
+        $cause = 'undetermined';
         $workspace = null;
 
         try {
@@ -69,20 +67,23 @@ final readonly class PublishedArtifactVerifier
             }
 
             $this->requireSoundContent($workspace, $target, $directory, $files);
-            $report = [...$report, 'integrity' => 'PASS', 'cause' => null, 'problem' => null];
+            $cause = null;
+            $problem = null;
         } catch (PublicationFault $fault) {
-            $report = [...$report, 'cause' => $fault->cause, 'problem' => $fault->getMessage()];
+            $cause = $fault->cause;
+            $problem = $fault->getMessage();
         } catch (Throwable $exception) {
-            $report['problem'] = $exception->getMessage();
+            $problem = $exception->getMessage();
         }
 
         try {
             $workspace?->remove();
         } catch (Throwable $exception) {
-            $report = [...$report, 'integrity' => 'NOT PASS', 'cause' => 'undetermined', 'problem' => trim(($report['problem'] ?? '') . ' ' . $exception->getMessage())];
+            $cause ??= 'undetermined';
+            $problem = trim($problem . ' ' . $exception->getMessage());
         }
 
-        return $report;
+        return [...$report, 'integrity' => $problem === null ? 'PASS' : 'NOT PASS', 'cause' => $cause, 'problem' => $problem];
     }
 
     /** The tag of the version is the qualified commit, and the evidence is the accepted one for it. */

@@ -257,6 +257,22 @@ final class PublishedArtifactVerifierTest extends TestCase
         self::assertNotPass('undetermined', '`composer update` failed', $report);
     }
 
+    /**
+     * @param array<array-key, mixed> $values
+     * @return list<string>
+     */
+    private static function options(array $values): array
+    {
+        $options = [];
+
+        foreach ($values as $name => $value) {
+            self::assertIsString($value);
+            $options[] = '--' . $name . '=' . $value;
+        }
+
+        return $options;
+    }
+
     public function testTheCommandAcceptsOnlyCompleteArgumentsAndAPlainHttpsChannel(): void
     {
         $fixture = $this->release();
@@ -269,7 +285,7 @@ final class PublishedArtifactVerifierTest extends TestCase
             'evidence-sha256' => str_repeat('0', 64),
             'report' => $fixture->directory . '/report.json',
         ];
-        $run = static fn(array $values): array => $fixture->command('verify-published-artifact.php', ...array_map(static fn(string $name, string $value): string => '--' . $name . '=' . $value, array_keys($values), $values));
+        $run = static fn(array $values): array => $fixture->command('verify-published-artifact.php', ...self::options($values));
 
         foreach ([['target' => '^1.0'], ['sha' => 'main'], ['channel' => 'http://example.invalid'], ['channel' => 'file:///tmp'], ['channel' => 'https://user:secret@example.invalid'], ['channel' => 'https://example.invalid/?token=1'], ['evidence' => '/nonexistent'], ['evidence-sha256' => 'x']] as $change) {
             self::assertSame(64, $run([...$arguments, ...$change])['status'], (string) json_encode($change));
