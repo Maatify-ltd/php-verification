@@ -4,7 +4,7 @@ All notable changes to this package are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [1.0.0-rc.1]
+## [1.0.0-rc.1] - 2026-12-29
 
 The first release candidate. It carries no Stable compatibility commitment. The contract itself is in the [Package Reference](VERIFICATION_PACKAGE_REFERENCE.md).
 
@@ -27,3 +27,5 @@ The first release candidate. It carries no Stable compatibility commitment. The 
 - **The schema**: three tables in `schema/001_verification_tables.sql` for MariaDB 11.4, the only qualified database. Your own migration process applies the file; the package has no migration runner.
 - **Requirements**: PHP `^8.4` (tested on 8.4, 8.5 and 8.6) with `ext-ctype`, `ext-pdo` and `ext-pdo_mysql`; `maatify/exceptions` `^1.0`, `maatify/php-persistence` `^1.1`, `maatify/shared-common` `^1.0` and `psr/log` `^3.0`.
 - **Documentation**: the README, the Package Reference, the [Usage Guide](docs/guides/USAGE_GUIDE.md), the [schema notes](schema/README.md), `llms.txt`, and a runnable file in [`examples/`](examples/) for every capability.
+
+[1.0.0-rc.1]: https://github.com/Maatify-ltd/php-verification/releases/tag/v1.0.0-rc.1

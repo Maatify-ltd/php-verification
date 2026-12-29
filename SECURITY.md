@@ -3,13 +3,9 @@
 [![Maatify PHP Verification](https://img.shields.io/badge/Maatify-PHP_Verification-blue?style=for-the-badge)](https://github.com/Maatify-ltd/php-verification)
 [![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-9C27B0?style=for-the-badge)](https://github.com/Maatify-ltd)
 
-## Release artifact
-
-This security policy accompanies the Release Candidate target `1.0.0-rc.1`.
-
 ## Supported versions
 
-At qualification, no version of `maatify/php-verification` was published and no Stable release line was supported. A release candidate does not establish one.
+Release Candidate `1.0.0-rc.1` of `maatify/php-verification` is published. No Stable release line is supported; a release candidate does not establish one.
 
 A published version is never changed, so a security fix is delivered in a new version. The [security policy on the default branch](https://github.com/Maatify-ltd/php-verification/blob/main/SECURITY.md) states the current support.
 

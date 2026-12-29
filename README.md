@@ -8,12 +8,15 @@
   <img alt="Maatify.dev" src="https://www.maatify.dev/company-profile/maatify_logo_dark.svg">
 </picture>
 
-[![Status at qualification: Development](https://img.shields.io/badge/Status_at_qualification-Development-blue)](#release-artifact)
-[![Release artifact: 1.0.0-rc.1](https://img.shields.io/badge/Release_artifact-1.0.0--rc.1-blue)](#installation)
+[![Status: Release Candidate](https://img.shields.io/badge/Status-Release_Candidate-blue)](#release-status)
+[![Version: 1.0.0-rc.1](https://img.shields.io/badge/Version-1.0.0--rc.1-blue)](https://github.com/Maatify-ltd/php-verification/releases/tag/v1.0.0-rc.1)
 [![PHP](https://img.shields.io/badge/PHP-%5E8.4-8892BF)](composer.json)
 [![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE)
 [![PHPStan](https://img.shields.io/badge/PHPStan-Level_Max-brightgreen)](#quality-status)
 
+[![Packagist](https://img.shields.io/badge/Packagist-Distribution-blue)](https://packagist.org/packages/maatify/php-verification)
+[![Monthly Downloads](https://img.shields.io/packagist/dm/maatify/php-verification)](https://packagist.org/packages/maatify/php-verification)
+[![Total Downloads](https://img.shields.io/packagist/dt/maatify/php-verification)](https://packagist.org/packages/maatify/php-verification)
 [![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)
 
 [![Usage Guide](https://img.shields.io/badge/Docs-Usage_Guide-blue)](docs/guides/USAGE_GUIDE.md)
@@ -33,11 +36,9 @@ One-time verification flows (OTP and tokens) for any actor, with retry limits, c
 
 A standalone Composer library that issues short-lived one-time codes to a generic actor `(actor_type, actor_id)` and verifies them once. The database is the only source of truth: the library takes a row lock per scope, stores only a keyed fingerprint of each code, and makes every decision with the clock you inject. It does not deliver codes, know whether an account exists, or depend on any framework or Host code.
 
-## Release Artifact
+## Release Status
 
-This release artifact targets Release Candidate `1.0.0-rc.1`.
-
-Publication state at qualification: unpublished. At that point no version of this package was published and no Stable release line was supported. A release candidate does not establish a supported Stable release line and carries no Stable compatibility commitment.
+Release Candidate [`1.0.0-rc.1`](https://github.com/Maatify-ltd/php-verification/releases/tag/v1.0.0-rc.1) is published on [Packagist](https://packagist.org/packages/maatify/php-verification) (2026-12-29). No Stable release line is supported. A release candidate does not establish a supported Stable release line and carries no Stable compatibility commitment.
 
 ## Key Features
 
@@ -59,13 +60,11 @@ Publication state at qualification: unpublished. At that point no version of thi
 
 ## Installation
 
-The install command resolves only after this exact version is published.
-
 ```bash
 composer require maatify/php-verification:1.0.0-rc.1
 ```
 
-The distribution channel is [Packagist](https://packagist.org/). Your own migration process then applies the [schema](#schema).
+The distribution channel is [Packagist](https://packagist.org/packages/maatify/php-verification). Your own migration process then applies the [schema](#schema).
 
 ## Quick Usage
 
